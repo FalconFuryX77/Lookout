@@ -2,11 +2,11 @@
 // A plain download comes first; pages that only fill in after their JavaScript runs are read with a
 // headless browser (src/browser.mjs). It stays on your site (up to 10 pages, one link deep), respects
 // robots.txt, and stops at pages that ask for a human check rather than trying to get past them.
-import { htmlToText, decodeEntities } from './util.mjs';
+import { htmlToText, decodeEntities, APP_VERSION } from './util.mjs';
 import { extractSkills } from '../public/skills.mjs';
 import { githubTarget } from './github.mjs';
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lookout/2.1 (personal job-search tracker)';
+const UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lookout/${APP_VERSION} (personal job-search tracker)`;
 const SKIP_EXT = /\.(pdf|png|jpe?g|gif|webp|svg|ico|mp4|webm|mp3|zip|gz|dmg|exe|apk|docx?|pptx?|xlsx?|css|js|json|xml|txt)(\?|#|$)/i;
 const DEMO_HOSTS = /\.(vercel\.app|netlify\.app|github\.io|pages\.dev|web\.app|firebaseapp\.com|herokuapp\.com|onrender\.com|fly\.dev|railway\.app|streamlit\.app|hf\.space|surge\.sh|glitch\.me|replit\.app|repl\.co)$/i;
 const CHALLENGE = /just a moment|verify you are human|checking your browser|enable javascript and cookies|are you a robot|captcha|access denied|attention required/i;

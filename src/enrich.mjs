@@ -1,9 +1,24 @@
 // Turns raw postings into structured, filterable records: skills, requirements, role type,
 // seniority, specialty/field, country, remote flag, salary, visa, years, pay.
 import { deepAttributes, payOf } from './taxonomy.mjs';
-import { extractSkills, requirementLines } from '../public/skills.mjs';
+import { extractSkills, requirementLines, postingSkills, skillInfo, isKnownSkill, sectionsOf } from '../public/skills.mjs';
 // skill and requirement reading live with the shared skill vocabulary, so the browser extension uses the same code
 export { extractSkills, requirementLines };
+/**
+ * A posting's skills (R-4.1-03 to R-4.1-07): read by section from its title and text, each with where it was found and
+ * how sure, plus the board's own tags (group "Listed", R-4.1-06), which count only when the vocabulary knows them or
+ * they look technical. `given`: the tags a source sent (or, for a stored role, the tags kept from it).
+ */
+export function readSkills(job, given = (job.skills || []).filter(s => typeof s === 'string' || s?.group === 'Listed')) {
+  const found = postingSkills({ title: job.title, description: job.description || '', company: job.company });
+  const m = new Map(found.map(s => [s.name.toLowerCase(), s]));
+  for (const g of given) {
+    const name = typeof g === 'string' ? g : g?.name; if (!name || m.has(name.toLowerCase())) continue;
+    const i = skillInfo(name); if (m.has(i.canonical.toLowerCase())) continue;
+    m.set(name.toLowerCase(), { name, group: 'Listed', where: 'listed', sure: i.tech || isKnownSkill(name) });
+  }
+  return [...m.values()];
+}
 
 /** Keep a pay string only if it parses as pay (or is clearly an Indian CTC/stipend we can't normalize). */
 export function cleanSalary(s, type) {
@@ -17,9 +32,13 @@ export function cleanSalary(s, type) {
 const INTERN_TITLE = /\b(?:interns?|internships?|intership|co-?op|working student|summer (?:analyst|associate|student)|industrial training|student (?:researcher|developer|engineer|assistant|worker)|stagiaire|estagi[aá]ri[oa]|est[aá]gio|pasant[ií]a|becari[oa])\b|\bwerkstudent|\bpraktik(?:um|ant)|\b(?:meewerk|afstudeer)stage\b|^\s*stage\b(?! manager)|\bstage (?:de |en |-|–|:|\()/i;
 const APPRENTICE_TITLE = /\b(?:apprentice(?:ship)?|trainee|jovem aprendiz|alternance|alternant(?:e)?|ausbildung|auszubildende[rn]?|azubi)\b/i;
 // Titles that are plainly not student roles, whatever a source's "type" field claims.
-const SENIOR_PLUS_TITLE = /\b(?:principal|distinguished|(?<!technical |of |chief of )staff(?! accountant| nurse| auditor| attorney| writer| assistant| member)|director|head(?: of\b|,| -)|s?vp|evp|vice president|chief(?! of staff (?:associate|intern))|president|lead(?! gen)|architect|senior manager|engineering manager|manager,? (?:of )?engineering)\b|^\s*(?:co-?founder\b|c[etfopm]o\b(?!'s| office))/i;
-const SENIOR_TITLE = /\b(?:senior|sr\.?|expert|iii|iv|(?:engineer|developer|analyst|scientist|designer|specialist) (?:3|4|5))\b/i;
-const MID_TITLE = /\bmid[- ]level\b|\b(?:engineer|developer|analyst|scientist|designer|specialist) (?:ii|2)\b/i;
+// (R-4.1-10) "lead" alone is Senior, and Senior+ only with principal, staff, director and the like; "Lead Associate" is
+// decided by the years; "architect" alone is Senior and "Associate Architect" Mid
+const SENIOR_PLUS_TITLE = /\b(?:principal|distinguished|(?<!technical |of |chief of )staff(?! accountant| nurse| auditor| attorney| writer| assistant| member)|director|head(?: of\b|,| -)|s?vp|evp|vice president|chief(?! of staff (?:associate|intern))|president|senior manager|engineering manager|manager,? (?:of )?engineering)\b|^\s*(?:co-?founder\b|c[etfopm]o\b(?!'s| office))/i;
+const SENIOR_TITLE = /\b(?:senior|sr\.?|expert|iii|iv|(?:engineer|developer|analyst|scientist|designer|specialist) (?:3|4|5)|lead(?! gen| associate)|(?<!associate )architect)\b/i;
+const MID_TITLE = /\bmid[- ]level\b|\b(?:engineer|developer|analyst|scientist|designer|specialist) (?:ii|2)\b|\bassociate architect\b/i;
+/** What a role's level is when nothing says (R-4.1-10): never a guessed "Mid". */
+export const LEVEL_NOT_STATED = 'Not stated';
 const ENTRY_TITLE = /\b(?:new grad(?:uate)?s?|graduate|entry[- ]level|junior|jr\.?|fresher|early[- ]career|university grad(?:uate)?|campus hire|associate (?:software |product |data |ml |ai )?(?:engineer|developer|product manager|analyst|consultant|designer|scientist)|(?:engineer|developer|analyst|scientist|designer) (?:i|1))\b/i;
 
 export function inferType(title = '', hint = '', text = '') {
@@ -60,7 +79,7 @@ export function normLevel(hint = '') {
 
 /**
  * Seniority, in order of trust: what the title says, what the source says, the years it asks for,
- * then wording in the posting. "Mid" is the fallback when nothing says otherwise.
+ * then wording in the posting. When nothing says, the level is "Not stated" (R-4.1-10), never a guessed "Mid".
  */
 export function inferLevel(title = '', text = '', { hint = '', years = undefined } = {}) {
   const t = String(title);
@@ -76,7 +95,7 @@ export function inferLevel(title = '', text = '', { hint = '', years = undefined
   if (/\bfounding\b/i.test(t) && (y === null || y >= 2)) return y !== null && y >= 7 ? 'Senior+' : 'Senior';
   if (y !== null && y !== undefined) { if (y <= 1) return 'Entry'; if (y <= 3) return 'Mid'; if (y <= 6) return 'Senior'; return 'Senior+'; }
   if (/\b(new grads?|entry[- ]level|no experience|fresh graduates?|recent graduates?)\b/i.test(text)) return 'Entry';
-  return 'Mid';
+  return LEVEL_NOT_STATED;
 }
 /** Recompute level on a stored job (after a source told us more, or the rules improved). */
 export function relevel(job) {
@@ -131,6 +150,10 @@ export function inferCountry(location = '') {
   if (/\(IN\)|^IN\b|\bIN \/|, India\b/.test(raw)) return 'India';
   // Canadian cities first: "Toronto, CA" is Canada, not California.
   if (COUNTRY_RULES[1][1].test(s) || /, (?:ON|BC|QC|AB|MB|NS)\b/.test(raw)) return 'Canada';
+  // A two-letter code that is also the country code of the city before it is that country, not a US state ("Berlin, DE"
+  // is Germany, not Delaware; "Pune, IN" is India, not Indiana) (R-4.1-15)
+  const code = raw.match(/,\s*([A-Z]{2})\s*(?:$|[;|)·])/)?.[1];
+  if (code && ISO2[code.toLowerCase()] && ISO2[code.toLowerCase()] !== 'United States') { const c = ISO2[code.toLowerCase()]; const rule = COUNTRY_RULES.find(([n]) => n === c); if (rule && rule[1].test(s)) return c; }
   // Uppercase US state codes ("Manchester, NH", "Paris, TX") beat same-named foreign cities.
   if (US_CODE.test(raw) || US_STATE_NAMES.test(s)) return 'United States';
   // Lowercase ISO-2 suffixes from ATS feeds ("Bogotá, co", "Perth, au").
@@ -140,8 +163,9 @@ export function inferCountry(location = '') {
   if (/\b(remote|anywhere|worldwide|global|distributed)\b/.test(s)) return 'Remote (global)';
   return 'Unknown';
 }
-export function isRemote(location = '', text = '') {
-  return /\b(remote|work from home|wfh|anywhere|distributed)\b/i.test(location) || /\b(fully remote|100% remote|remote[- ]first)\b/i.test(text.slice(0, 2000));
+/** Does the location field say the role is remote? (The posting's opening, often the company's own story, is not read.) */
+export function isRemote(location = '') {
+  return /\b(remote|work from home|wfh|anywhere|distributed)\b/i.test(location);
 }
 
 const AMOUNT_RE = /(?:[$€£₹]|\b(?:USD|INR|EUR|GBP|CAD|AUD|SGD|CHF|PHP|ZAR|JPY|PLN|SEK|AED|Rs\.?)[ \t]?)[ \t]?\d[\d,.]*(?:[ \t]?(?:k|K|LPA|lakhs?|L|cr)\b)?(?:[ \t]?(?:-|–|to)[ \t]?(?:[$€£₹]|USD|INR|CAD|EUR|GBP)?[ \t]?\d[\d,.]*(?:[ \t]?(?:k|K|LPA|lakhs?|L|cr)\b)?)?(?:[ \t]?(?:USD|CAD|AUD|EUR|GBP|INR|SGD|CHF)\b)?(?:[ \t]?(?:(?:\/|per|an?)[ \t]?(?:year|yr|annum|month|mo|hour|hr|week)\b|monthly|hourly|annually|yearly|p\.?a\.?\b|p\.?m\.?\b))?/g;
@@ -167,6 +191,41 @@ export function extractSalary(text = '') {
   return st && /\d/.test(st[1]) ? st[1].trim() : '';
 }
 
+// ---------------------------------------------------------------- pay from the pay part (R-4.1-16)
+// The pay section first; then any line that says it is about pay (salary, base, compensation, pay range, rate, OTE,
+// CTC, LPA, stipend), wherever it sits, since postings often put the salary under "Compensation & Benefits"; an amount
+// with its currency and its period ("$98,000 – $140,000 per year"); a line that is only a range and its currency code
+// ("$207,000 — $250,900 USD") or a bare figure right under a pay line. An amount next to a perk (a meal or home-office
+// stipend, a fertility HRA, a 401k match, a learning budget...) is never pay; nor a funding round. A range written with
+// a long dash, a double hyphen or "and", or a figure split after its comma ("£200, 000"), keeps both figures.
+const PAY_WORD = /\b(?:salary|salaries|pay|base|compensation|range|rate|ote|ctc|lpa|wages?|stipend)\b/i;
+const PERIOD_AMOUNT = /(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|CAD|AUD|SGD|CHF)\b)\s?\d[\d,.]*\s?[kK]?(?:\s?(?:-|–|—|to)\s?(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|CAD|AUD)\s?)?\d[\d,.]*\s?[kK]?)?\s?(?:USD|CAD|EUR|GBP)?\s?(?:\/\s?|per\s+|an?\s+)(?:year|yr|annum|hour|hr|month)\b/i;
+const RANGE_LINE = /^\s*[$€£₹]\s?\d[\d,.]*\s?[kK]?\s*(?:-|–|—|to)\s*[$€£₹]?\s?\d[\d,.]*\s?[kK]?\s*(?:USD|CAD|EUR|GBP|AUD|INR|SGD|CHF)\s*$/;
+const PERK = /\b(?:stipends?|budget|allowance|reimburse\w*|wellness|meal|lunch|gym|fertility|hra|401\s?\(?k\)?|match(?:ing)?|cap(?:ped)?|equipment|home\s+office|relocation|sign[- ]on|signing\s+bonus|referral|open\s+source|insurance|learning|education|tuition|commuter|phone|internet|childcare|vacation|pto|donation)\b/i;
+const tidyPay = l => String(l).replace(/(\d)\s*(?:—|--|–)\s*(?=[$€£₹\d])/g, '$1 - ').replace(/(\d),\s+(\d{3})\b/g, '$1,$2').replace(/(\d[\d,.]*\s*[kK]?)\s+and\s+(?=[$€£₹])/g, '$1 - ');
+/** The pay a posting states, read as above: { s: the amount as written, q: the line it came from }, or null. */
+export function extractPay(text = '', { company = '', intern = false } = {}) {
+  if (!/\d/.test(text)) return null;
+  const all = sectionsOf(text, { company });
+  const said = (x, i) => PAY_WORD.test(x.line) || PERIOD_AMOUNT.test(x.line) || RANGE_LINE.test(x.line) || (i > 0 && PAY_WORD.test(all[i - 1].line) && /^[\s$€£₹A-Z]{0,6}\d/.test(x.line));
+  const lines = [...all.filter(x => !x.head && x.kind === 'pay'), ...all.filter((x, i) => !x.head && x.kind !== 'pay' && said(x, i))];
+  for (const { line } of lines) {
+    const l = tidyPay(line);
+    for (const m of l.matchAll(AMOUNT_RE)) {
+      const before = l.slice(Math.max(0, m.index - 40), m.index), after = l.slice(m.index + m[0].length, m.index + m[0].length + 20);
+      if (/^\s*(?:m|mm|mn|b|bn|million|billion|trillion|\+? ?(?:customers|users|companies))\b/i.test(after) || NOT_PAY_BEFORE.test(l.slice(Math.max(0, m.index - 90), m.index))) continue;
+      const perk = PERK.exec(`${before} ${after}`)?.[0] || '';
+      if (perk && !(intern && /^stipends?$/i.test(perk))) continue; // an internship's own stipend is its pay
+      return { s: m[0].trim(), q: line.slice(0, 200) };
+    }
+    const lpa = l.match(/\b\d+(?:\.\d+)?\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:LPA|lakhs?(?: per annum)?)\b/i) || l.match(/\b\d+(?:\.\d+)?\s*LPA\b/i);
+    if (lpa) return { s: lpa[0].trim(), q: line.slice(0, 200) };
+    const st = l.match(/(?:stipend|salary|compensation|pay)[ \t]*[:\-=][ \t]*([^\n]{3,60})/i); // "Salary: 95k-125k", "Salary : 1500€ gross per month"
+    if (st && /\d/.test(st[1]) && !PERK.test(st[1])) return { s: st[1].trim(), q: line.slice(0, 200) };
+  }
+  return null;
+}
+
 export function extractEmails(text = '') {
   const raw = String(text).replace(/\s*\[\s*at\s*\]\s*|\s+\(at\)\s+|\s+at\s+(?=[a-z0-9-]+\s*(?:\[dot\]|\(dot\)|\.)\s*[a-z]{2,})/gi, '@').replace(/\s*\[\s*dot\s*\]\s*|\s*\(dot\)\s*/gi, '.');
   const list = raw.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,24}/gi) || [];
@@ -178,28 +237,25 @@ export function enrich(job) {
   const text = job.description || '';
   const levelHint = job.levelHint || job.level || '';   // a level the source supplied is evidence, the title still wins
   const type = job.type || (job.level === 'Intern' ? 'Internship' : inferType(job.title, job.typeHint, text));
-  const level = type === 'Internship' ? 'Intern' : (job.level || 'Mid');
+  const level = type === 'Internship' ? 'Intern' : (job.level || LEVEL_NOT_STATED);
   const locStr = Array.isArray(job.locations) ? job.locations.join('; ') : (job.location || '');
   const country = job.country || inferCountry(locStr || text.slice(0, 600));
-  const skills = (job.skills?.length ? mergeSkills(job.skills, extractSkills(text, job.title)) : extractSkills(text, job.title));
+  const skills = readSkills({ ...job, description: text }, job.skills || []);
+  const readPay = job.salary ? null : extractPay(text, { company: job.company, intern: type === 'Internship' });
   const out = {
     ...job,
     location: locStr,
     country,
-    remote: job.remote ?? isRemote(locStr, text),
+    // the source's own remote flag is kept as such (R-4.1-14); otherwise only the location's words say so
+    remote: job.remote ?? isRemote(locStr), remoteBy: job.remote === undefined || job.remote === null ? '' : 'source',
     level, levelHint: Array.isArray(levelHint) ? levelHint.join(' ') : String(levelHint),
     type,
     skills,
     requirements: job.requirements?.length ? job.requirements : requirementLines(text),
-    salary: cleanSalary(job.salary || extractSalary(text), type),
+    salary: cleanSalary(job.salary || readPay?.s || '', type), // R-4.1-16
     emails: [...new Set([...(job.emails || []), ...extractEmails(text)])],
   };
   Object.assign(out, deepAttributes(out));
   if (type !== 'Internship') { out.level = inferLevel(job.title, text, { hint: levelHint, years: out.yearsMin }); if (out.level === 'Intern') out.type = 'Internship'; }
   return out;
-}
-function mergeSkills(given, found) {
-  const m = new Map(found.map(s => [s.name.toLowerCase(), s]));
-  for (const g of given) { const name = typeof g === 'string' ? g : g.name; if (name && !m.has(name.toLowerCase())) m.set(name.toLowerCase(), { name, group: 'Listed' }); }
-  return [...m.values()];
 }

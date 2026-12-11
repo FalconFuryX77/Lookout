@@ -1,0 +1,124 @@
+# Experimental sources
+
+Six parts of Lookout are **experimental modules**. They are **switched off** in every copy of Lookout and stay off until the person using it switches them on, at their own discretion, in **Settings → Sources → Experimental sources**. Switching one on shows the site's terms first and asks for a yes.
+
+| Switch | What it reads when on |
+| --- | --- |
+| **LinkedIn** | LinkedIn's public job search, the pages anyone sees logged out, for the searches you set in **Settings → LinkedIn searches**; and a role found only on LinkedIn is looked at again on its public page to see whether it still takes applications. |
+| **YC company pages** | A YC company's public profile page on `ycombinator.com`: the roles listed there and the founders' names. |
+| **Wellfound company pages** | A company's public jobs page on `wellfound.com`: role title, place, pay if shown, and the link. |
+| **Bessemer portfolio page** | `bvp.com/portfolio`, once a day: company names only. |
+| **CRV portfolio page** | `crv.com/companies`, once a day: company names and their websites. |
+| **Peak XV portfolio page** | The list of company pages in `peakxv.com/sitemap.xml`, once a day: company names only. |
+
+Hacker News job posts and "Who is hiring" are not part of this: they are read through the [official Hacker News API](https://github.com/HackerNews/API), which Y Combinator publishes for that purpose.
+
+## Why they are off by default
+
+Because the sites' terms of use, as written, do not allow them. This file quotes those terms so nobody has to take our word for it. Read them in full before switching anything on; they may have changed since.
+
+### LinkedIn
+
+LinkedIn was read by default up to Lookout 2.4.2. From 3.0.0 it is off in a new copy of Lookout, with no searches set. A copy that already had LinkedIn searches keeps reading them, as if the person had switched it on, and says so once in its log; switch it off in Settings → Sources → Experimental sources.
+
+From the [User Agreement](https://www.linkedin.com/legal/user-agreement) ("Effective on November 3, 2025"; read on 12 December 2026), section 8.2, "Don'ts". "You agree that you will not:"
+
+> Develop, support or use software, devices, scripts, robots or any other means or processes
+
+to scrape or copy the Services (the item names crawlers, browser plugins and add-ons as examples), and
+
+> Use bots or other unauthorized automated methods to access the Services
+
+LinkedIn's [robots.txt](https://www.linkedin.com/robots.txt) on the same day said in its header that automated access without LinkedIn's express permission is prohibited, and its rules for the named search engines disallow `/jobs-guest/`, the path the public job search loads its results from.
+
+### Wellfound
+
+From the [Talent General Terms](https://wellfound.com/terms) (marked "last updated on June 5, 2020"; read on 6 December 2026). Users agree not to:
+
+> copy, disclose or distribute Content except as expressly permitted by the Terms (including through the use of automated or non-automated harvesting, collection or "scraping") or otherwise use the Site or Services for competitive purposes;
+
+> use any automated system (including a spider, robot, or offline reader) to access the Site or Services in a manner that takes more bandwidth or produces greater load on Wellfound's network or servers than a human can reasonably produce in the same period of time by using a conventional on-line web browser
+
+and
+
+> You agree not to copy, distribute or disclose any Content contained on the Site or accessible through the Services unless we have given you express written permission to do so.
+
+Wellfound's [robots.txt](https://wellfound.com/robots.txt) on the same day did not disallow company pages (`/company/…`); it disallows `/search`, sign-in and profile paths, which Lookout never requests.
+
+### Y Combinator
+
+From the [Terms of Use](https://www.ycombinator.com/legal/) (read on 6 December 2026), which cover "the Y Combinator website (including all subdomains)":
+
+> Except as expressly authorized by Y Combinator, you agree not to modify, copy, frame, scrape, rent, lease, loan, sell, distribute or create derivative works based on the Site or the Site Content, in whole or in part
+
+> In connection with your use of the Site you will not engage in or use any data mining, robots, scraping or similar data gathering or extraction methods.
+
+Y Combinator's [robots.txt](https://www.ycombinator.com/robots.txt) on the same day allowed company profile pages and disallowed only `/companies?…` search queries, which Lookout never requests.
+
+### Bessemer Venture Partners
+
+From the [Terms of Use](https://www.bvp.com/legal) ("Last revised on: May 8, 2023"; read on 7 December 2026). You agree not to:
+
+> engage in spidering, "screen scraping," "database scraping," harvesting of e-mail addresses or other personal information, or any other automatic or unauthorized means of accessing, logging-in or registering on this Site, or obtaining lists of users or other information from or through this Site
+
+Its [robots.txt](https://www.bvp.com/robots.txt) on the same day allowed the portfolio path.
+
+### CRV
+
+From the [Terms of Use](https://www.crv.com/terms-of-use) ("Effective date: April 22, 2026"; read on 7 December 2026). You will not use the services in a manner that:
+
+> "Crawls," "scrapes," or "spiders" any page, data, or portion of or relating to the Services or Content (through use of manual or automated means);
+
+> Copies or stores any significant portion of the Content;
+
+Its [robots.txt](https://www.crv.com/robots.txt) on the same day allowed every path.
+
+### Peak XV Partners
+
+From the [legal page](https://www.peakxv.com/legal) ("Last updated: 2 April 2026"; read on 7 December 2026). You shall not:
+
+> use any data scraping, robots, spiders, or similar data gathering and extraction tools to access the Website for any purpose, including indexing or commercially exploiting any portion of the Website
+
+Its [robots.txt](https://www.peakxv.com/robots.txt) on the same day said "AI crawlers are permitted, including training crawlers. Content here is public marketing material; visibility is the point." and allowed every path. The two disagree; Lookout goes by the stricter one, the terms, and keeps this switch off.
+
+### Not built: First Round Capital
+
+First Round's [terms](https://firstround.com/terms) say "You may not 'crawl,' 'scrape,' or 'spider' any portion of the Site (through use of manual or automated means)", and its robots.txt asks AI agents by name not to read the site. Lookout has no module for it.
+
+## Investor pages that are on by default
+
+Lookout also reads ten investors' public portfolio pages once a day, to notice newly backed companies: South Park Commons, Andreessen Horowitz, Sequoia Capital, Accel, Index Ventures, Greylock, Union Square Ventures, SV Angel, Khosla Ventures and Founders Fund. These are **not** experimental: when their terms and robots.txt were read on 7 December 2026, none forbade automated reading (several have no terms of use at all). That is not the same as permission in writing, so here is what was found that comes closest:
+
+- **Andreessen Horowitz**: content "should not be used, modified, or reproduced without our prior written consent."
+- **Sequoia Capital**: "you may download and use Materials solely for your own personal information."
+- **Accel**: no use "for public or commercial purposes without obtaining a license".
+- **Index Ventures**: content "should not be reproduced without our prior written consent."
+- **Founders Fund**: its robots.txt asks for 10 seconds between requests; Lookout makes one request a day.
+
+Lookout keeps only a company's name and, where the page gives it, the company's own website. It keeps no descriptions, logos or people, and republishes nothing. This reading stops when **Find new boards and lists on my own** is switched off. Any of these firms can ask for its page to be dropped or moved behind a switch, the same way as below.
+
+## Why they exist anyway
+
+This is the author's reasoning, written down at the time (December 2026) so that it is on the record and not something worked out afterwards.
+
+- **Lookout runs on one person's computer, for that one person's job search.** There is no server of ours in the middle. Nothing read from these sites is collected by us, sold, republished or shared with anyone. It stays in a file on the user's own disk.
+- **It sends people to the site, not away from it.** Every role links back to the page it came from, and applying happens on Wellfound or with the YC company itself. The only effect on those sites is more candidates reaching the roles their companies posted.
+- **It asks no more of the site than a person would.** These terms are aimed, as we read them, at bulk scrapers that overload servers or copy a site wholesale to resell it or to build profiles of people. Lookout does none of that (see the limits below).
+- **It is only public pages.** Nothing is logged in to. No account, cookie or key of the user's is used.
+
+We think that is a fair, good-faith use by an individual. We also accept that it is **not what the terms say**, which is why these modules are off, labelled, and each person's own decision. This is not legal advice, and switching one on is at your own risk: the site could block your connection or object.
+
+## Limits built into the code
+
+- **Off unless switched on**, one switch per site, and the app asks before switching either on. (`boardAllowed` in `src/discovery.mjs`; checked by `npm test`.)
+- **LinkedIn: only the searches you set**, at most 12, every 4 minutes, a pause between requests, and a 20-minute rest when LinkedIn says to slow down. Public pages only: no account, cookie or password is used or stored.
+- **Wellfound: one page at a time**, never two within 30 seconds, and each company at most once every six hours, whatever polling speed is set.
+- **Wellfound: only companies you add yourself, or whose own website links to their Wellfound page** and that Lookout has no other careers board for. Lookout does not crawl Wellfound's search, listings index or people's profiles.
+- **Honest name.** Requests to YC, Wellfound and the investor pages say they come from Lookout (`Lookout/<version> (personal job-search tracker; links back to sources)`, with the version from Lookout's `package.json`, such as `Lookout/3.0.0`), not from a browser. LinkedIn's public pages are asked for with an ordinary browser's user agent, as in every earlier version.
+- **A bot check is the answer.** If one of these sites responds with a security or browser check, Lookout reports it and stops reading that page. It never retries in disguise and never works around a check.
+- **Only what is listed above is kept:** role title, place, pay, link and, for YC, the founders' names shown on the company's own profile.
+- **Investor pages: one request per site per day**, sites at least 15 seconds apart. If a page stops holding a list Lookout understands (a bot check, a new layout), it is reported as an error and nothing is counted as new.
+
+## If you are one of these sites
+
+If you would rather Lookout did not offer this, open an issue or write to the repository owner and the module for your site will be removed. No argument, and no need to explain. If you would be willing to allow it, or to say what pace and pages are acceptable, that would be even better, and the code will follow whatever you set.

@@ -7,6 +7,7 @@
 #   .\release.ps1 -PfxPath .\my-cert.pfx            signed with a certificate file; asks for its password
 #
 # Only Lookout.exe is signed: the three WebView2 DLLs that ship beside it are already signed by Microsoft.
+# THIRD-PARTY-NOTICES.txt (from desktop\) names them and Node.js with their owners and licences.
 # A signature is timestamped, so it stays valid after the certificate itself expires.
 param(
     [string]$Thumbprint,
@@ -26,10 +27,18 @@ if (-not $SkipBuild) { $null = New-Item -ItemType Directory -Path (Split-Path $b
 # 1. Stage exactly what a user needs: the app, the scanner and the UI. Never anyone's data.
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 $null = New-Item -ItemType Directory -Path (Join-Path $stage 'desktop') -Force
-$files = 'Lookout.exe', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'server.mjs', 'package.json', 'README.md', 'LICENSE', 'setup-desktop.ps1'
+# RULES-FORMAT.md: the app's rule editor points to it in Lookout's folder; RULES.md: what RULES-FORMAT.md and the
+# connector's README refer to; the release notes of this version, for the person upgrading.
+$version = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+$files = 'Lookout.exe', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'server.mjs', 'package.json', 'README.md', 'EXPERIMENTAL.md', 'LICENSE', 'setup-desktop.ps1', 'RULES-FORMAT.md', 'RULES.md'
+$notes = "RELEASE-NOTES-$version.md"
+if (Test-Path (Join-Path $root $notes)) { $files += $notes }
 foreach ($f in $files) { Copy-Item (Join-Path $root $f) $stage }
 if (-not $SkipBuild) { Copy-Item $built (Join-Path $stage 'Lookout.exe') -Force }
 Copy-Item (Join-Path $root 'src') $stage -Recurse
+# the agent connector (its server, tools and playbooks) and the "lookout connect" command
+Copy-Item (Join-Path $root 'mcp') $stage -Recurse
+Copy-Item (Join-Path $root 'bin') $stage -Recurse
 # the extension uses the same skill code as the app: refresh its copy first
 & node (Join-Path $root 'extension\sync-shared.mjs')
 Copy-Item (Join-Path $root 'public') $stage -Recurse
@@ -49,6 +58,9 @@ $nodeLicense = Join-Path (Split-Path $nodeExe) 'LICENSE'
 if (Test-Path $nodeLicense) { Copy-Item $nodeLicense (Join-Path $stage 'runtime\LICENSE.node.txt') }
 else { Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/nodejs/node/$nodeVersion/LICENSE" -OutFile (Join-Path $stage 'runtime\LICENSE.node.txt') }
 Write-Host "Bundled Node.js $nodeVersion from $nodeExe."
+# Who owns what else ships here: Microsoft's three WebView2 files and Node.js, each under its own licence
+$notice = (Get-Content (Join-Path $root 'desktop\THIRD-PARTY-NOTICES.txt') -Raw -Encoding UTF8).Replace('{NODE_VERSION}', $nodeVersion)
+Set-Content -Path (Join-Path $stage 'THIRD-PARTY-NOTICES.txt') -Value $notice -Encoding UTF8 -NoNewline
 
 # 2. Sign
 $cert = $null

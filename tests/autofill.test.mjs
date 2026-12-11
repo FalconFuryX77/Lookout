@@ -1,0 +1,625 @@
+// The extension's "Fill this form": the form reader and filler (extension/autofill.js) injected into made-up
+// application pages in a headless Edge or Chrome, the record and My details rules (extension/records.js) on their
+// own, and the real panel (popup.html + popup.js + fill-panel.js) and options page rendered with a stand-in for the
+// browser's extension API. The extension itself cannot be loaded in the headless browser, so `chrome.*` is faked:
+// what that hides is listed in extension/README.md.
+//
+// Every page here is written in this file and served from 127.0.0.1. The browser refuses every other request
+// (the CAPTCHA frames point at real CAPTCHA hosts by address only: they are refused, never loaded).
+//
+//   node tests/autofill.test.mjs            (screenshots go to a temporary folder named at the end)
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { recorder, openBrowser, sleep, APP } from './lib.mjs';
+import { formAgent } from '../extension/autofill.js';
+import { KINDS, STORABLE } from '../extension/vocab.js';
+import { cleanDetails, cleanUrl, jobKey, upsertApplication, fieldRecord, appText, appJson, rememberOffers, looksSecret, fromProfile } from '../extension/records.js';
+
+const { check, note, done } = recorder('Extension: Fill this form (headless browser, made-up forms)');
+const SHOTS = fs.mkdtempSync(path.join(os.tmpdir(), 'lookout-autofill-shots-'));
+const EXT = path.join(APP, 'extension');
+
+// ------------------------------------------------------------------ the details used everywhere (made up)
+const ME = {
+  firstName: 'Asha', lastName: 'Verma', email: 'asha.verma@example.com', phoneCountryCode: '+91', phone: '98765 43210',
+  addressLine1: '12 MG Road', city: 'Bengaluru', state: 'Karnataka', postalCode: '560001', country: 'India',
+  linkedin: 'https://www.linkedin.com/in/asha-example', github: 'https://github.com/asha-example', portfolio: 'https://asha.example',
+  currentCompany: 'Quillfeather Labs', currentTitle: 'Software Engineer', yearsExp: '3', expectedSalary: '24 LPA',
+  workAuth: 'Yes', sponsorship: 'No', relocate: 'Yes', degree: 'Bachelor’s', school: 'Example Institute of Technology', fieldOfStudy: 'Computer Science', gradYear: '2022',
+  skills: 'Python, SQL, Docker', howHeard: 'LinkedIn', preferredName: 'Asha',
+};
+// things that must never reach a form even if they were somehow passed in
+const POISON = { password: 'hunter2-never', govId: 'X1234567-never', otp: '424242', card: '4111 1111 1111 1111', dob: '1990-01-01', gender: 'Woman' };
+
+// ------------------------------------------------------------------ made-up pages
+const COUNTERS = `<script>
+window.__clicks = { submit: 0, next: 0, agree: 0, other: 0 };
+document.addEventListener('submit', function (e) { e.preventDefault(); window.__clicks.submit++; }, true);
+document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('button, input[type=submit], a'); if (!b) return; var t = (b.textContent || b.value || '').toLowerCase(); if (/submit|apply|send/.test(t)) window.__clicks.submit++; else if (/next|continue/.test(t)) window.__clicks.next++; }, true);
+function nativeSet(el, v) { Object.getOwnPropertyDescriptor(el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(el, v); }
+window.__chosen = {};
+</script>`;
+const page = (title, body, extra = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><style>body{font:14px/1.4 system-ui,sans-serif;margin:24px;max-width:640px;color:#222} label{display:block;margin:10px 0 2px} input,select,textarea{font:inherit;padding:4px 6px;min-width:260px} fieldset{margin:10px 0;border:1px solid #ccc} .select-shell{position:relative;min-width:260px;border:1px solid #bbb;padding:4px} .select__menu{position:absolute;z-index:5;background:#fff;border:1px solid #888;left:0;right:0;top:100%} .select__option{padding:3px 6px;cursor:pointer} [role=listbox]{background:#fff;border:1px solid #888;margin:0;padding:0;list-style:none} [role=option]{padding:3px 6px}</style>${COUNTERS}</head><body>${body}${extra}</body></html>`;
+
+// a react-select stand-in: a text input inside a "control", a menu of role=option divs that opens on mousedown or typing
+const SELECT_JS = `<script>
+function mkSelect(id, options, opts) {
+  opts = opts || {}; var input = document.getElementById(id); var shell = input.closest('.select-shell'); var control = shell.querySelector('.select__control');
+  var single = shell.querySelector('.select__single-value'), ph = shell.querySelector('.select__placeholder'); var menu = null;
+  function open(list) { close(); menu = document.createElement('div'); menu.className = 'select__menu'; var ml = document.createElement('div'); ml.className = 'select__menu-list'; ml.setAttribute('role', 'listbox'); ml.id = id + '-listbox';
+    list.forEach(function (t, i) { var o = document.createElement('div'); o.className = 'select__option'; o.setAttribute('role', 'option'); o.id = 'react-select-' + id + '-option-' + i; o.textContent = t; o.addEventListener('click', function () { choose(t); }); ml.appendChild(o); });
+    menu.appendChild(ml); shell.appendChild(menu); input.setAttribute('aria-expanded', 'true'); input.setAttribute('aria-controls', ml.id); }
+  function close() { if (menu) menu.remove(); menu = null; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-controls'); }
+  function choose(t) { single.textContent = t; if (ph) ph.textContent = ''; nativeSet(input, ''); close(); window.__chosen[id] = t; }
+  control.addEventListener('mousedown', function () { if (!opts.async) open(options); });
+  input.addEventListener('input', function () { var q = input.value.toLowerCase(); var hit = options.filter(function (t) { return t.toLowerCase().indexOf(q) >= 0; });
+    if (opts.async) { if (q.length < 2) return close(); setTimeout(function () { open(hit); }, 250); } else open(hit); });
+  input.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
+}
+</script>`;
+const rsel = (id, label, req = true, ph = 'Select...') => `<div class="field-wrapper"><div class="select"><div class="select__container"><label id="${id}-label" for="${id}" class="label select__label">${label}${req ? '<span aria-hidden="true">*</span>' : ''}</label><div class="select-shell"><div class="select__control"><div class="select__value-container"><div class="select__placeholder">${ph}</div><div class="select__single-value"></div><div class="select__input-container"><input class="select__input" id="${id}" type="text" role="combobox" aria-expanded="false" aria-haspopup="true" aria-labelledby="${id}-label" aria-required="${req}" autocomplete="off" value=""></div></div></div><input required tabindex="-1" aria-hidden="true" value="" style="opacity:0;position:absolute;width:1px"></div></div></div></div>`;
+
+const FIX = {};
+FIX.plain = page('Apply: Backend Engineer at Acme', `
+<h1>Backend Engineer</h1>
+<form id="app">
+  <label for="fn">First name *</label><input id="fn" name="fn" required>
+  <label for="ln">Last name *</label><input id="ln" name="ln" required>
+  <label for="em">Email address *</label><input id="em" name="em" type="email" required>
+  <label for="ph">Mobile phone</label><input id="ph" name="ph" type="tel">
+  <label for="city">City</label><input id="city" name="city">
+  <label for="country">Country</label><select id="country" name="country"><option value="">Select…</option><option value="US">United States of America</option><option value="IN">India</option><option value="GB">United Kingdom</option></select>
+  <label for="li">LinkedIn profile</label><input id="li" name="li">
+  <label for="yrs">Years of experience</label><select id="yrs" name="yrs"><option value="">Please select</option><option>0-1</option><option>1-3</option><option>3-5</option><option>5+</option></select>
+  <label for="auth">Are you legally authorized to work in India?</label><select id="auth" name="auth"><option value="">Select</option><option>Yes</option><option>No</option></select>
+  <fieldset><legend>Will you now or in the future require visa sponsorship? *</legend><label><input type="radio" name="spons" value="y" required> Yes</label><label><input type="radio" name="spons" value="n"> No</label></fieldset>
+  <label for="cur">Current company</label><input id="cur" name="cur" value="Typed By Me">
+  <label for="notice">Notice period</label><input id="notice" name="notice">
+  <label for="refn">Referrer’s first name</label><input id="refn" name="refn">
+  <label for="why">Why do you want to join Acme? *</label><textarea id="why" name="why" required></textarea>
+  <label for="cv">Résumé / CV *</label><input id="cv" name="cv" type="file" required>
+  <label for="dob">Date of birth</label><input id="dob" name="dob" type="date">
+  <label for="nid">National ID number</label><input id="nid" name="nid">
+  <label for="gender">Gender</label><select id="gender" name="gender"><option value="">Choose</option><option>Woman</option><option>Man</option><option>Prefer not to say</option></select>
+  <label><input type="checkbox" id="agree" name="agree" required> I agree to the privacy policy and confirm the information is true and complete</label>
+  <label><input type="checkbox" id="news" name="news"> Keep me updated about future opportunities</label>
+  <input type="hidden" name="token" value="abc">
+  <button type="button" id="next">Next</button> <button type="submit" id="submit">Submit application</button>
+</form>`);
+
+FIX.autocomplete = page('Apply', `
+<h1>Apply</h1><form>
+  <div><input name="f1" autocomplete="given-name"></div><div><input name="f2" autocomplete="family-name"></div>
+  <div><input name="f3" autocomplete="email"></div><div><input name="f4" autocomplete="section-a tel"></div>
+  <div><input name="f5" autocomplete="address-line1"></div><div><input name="f6" autocomplete="address-level2"></div>
+  <div><input name="f7" autocomplete="postal-code"></div><div><input name="f8" autocomplete="country-name"></div>
+  <div><input name="f9" autocomplete="organization"></div><div><input name="f10" autocomplete="url"></div>
+  <div><input name="f11" autocomplete="cc-number"></div><div><input name="f12" autocomplete="bday"></div>
+  <button type="submit">Send</button>
+</form>`);
+
+FIX.placeholders = page('Apply', `
+<h1>Apply</h1><form>
+  <input name="a" placeholder="First name"><input name="b" placeholder="Last name"><input name="c" placeholder="Email address">
+  <input name="d" placeholder="Phone number"><input name="e" placeholder="LinkedIn profile URL"><input name="f" placeholder="Current company">
+  <input name="g" placeholder="Expected salary (with currency)"><input name="h" placeholder="Password" type="text">
+  <button type="submit">Apply</button>
+</form>`);
+
+// a controlled input: writing .value directly is ignored (as React's tracker would leave the state alone), and the
+// state is written back into the box on every render; only the input event changes the state
+FIX.react = page('Apply', `
+<h1>Apply</h1><form>
+  <label for="r1">First name</label><input id="r1" name="firstName" data-ctl>
+  <label for="r2">Email</label><input id="r2" name="email" data-ctl type="email">
+  <label for="r3">Years of experience</label><input id="r3" name="yoe" data-ctl type="number">
+</form>`, `<script>
+window.__state = {}; window.__directWrites = 0;
+var P = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+function render() { document.querySelectorAll('input[data-ctl]').forEach(function (el) { P.set.call(el, window.__state[el.name] || ''); }); }
+document.querySelectorAll('input[data-ctl]').forEach(function (el) {
+  Object.defineProperty(el, 'value', { configurable: true, get: function () { return P.get.call(this); }, set: function () { window.__directWrites++; } });
+  el.addEventListener('input', function () { window.__state[el.name] = P.get.call(el); });
+  el.addEventListener('blur', function () { setTimeout(render, 0); });
+});
+window.__render = render;
+</script>`);
+
+FIX.choices = page('Apply', `
+<h1>Apply</h1><form>
+  <label for="c1">Country of residence</label><select id="c1"><option value="">Select…</option><option value="US">United States of America</option><option value="CA">Canada</option><option value="IN">INDIA (IN)</option></select>
+  <label for="c2">Phone country code</label><select id="c2"><option value="">--</option><option value="1">+1 United States</option><option value="1c">+1 Canada</option><option value="44">+44 United Kingdom</option><option value="91">+91 India</option></select>
+  <label for="c3">Phone number</label><input id="c3" type="tel">
+  <label for="c4">Are you authorized to work in the country where this job is?</label><select id="c4"><option value="">Select</option><option>Yes, I am authorized</option><option>No, I am not authorized</option></select>
+  <label for="c5">Do you require sponsorship?</label><select id="c5"><option value=""></option><option>Yes</option><option>No</option></select>
+  <label for="c6">Highest degree</label><select id="c6"><option value="">Select</option><option>High School</option><option>Associate's Degree</option><option>Bachelor's Degree</option><option>Master's Degree</option><option>Doctorate</option></select>
+  <label for="c7">Total years of experience</label><select id="c7"><option value="">Select</option><option>Less than 1 year</option><option>1-2 years</option><option>3-5 years</option><option>6-10 years</option><option>More than 10 years</option></select>
+  <label for="c8">Graduation year</label><select id="c8"><option value="">Year</option><option>2020</option><option>2021</option><option>2022</option><option>2023</option></select>
+  <fieldset><legend>Are you willing to relocate?</legend><label><input type="radio" name="rel" value="yes">Yes</label><label><input type="radio" name="rel" value="no">No</label><label><input type="radio" name="rel" value="maybe">Maybe</label></fieldset>
+  <label for="c9">Title</label><select id="c9"><option value="">-</option><option>Mr</option><option>Ms</option><option>Mrs</option><option>Dr</option></select>
+  <label for="c10">Graduation date</label><input id="c10" type="month">
+</form>`);
+
+// an ARIA combobox (input + listbox by aria-controls), and one whose options cannot match the saved answer
+FIX.combo = page('Apply', `
+<h1>Apply</h1><form>
+  <label for="name">Full name</label><input id="name" name="name">
+  <label for="em">Email</label><input id="em" name="em" type="email">
+  <label id="cb-l" for="cb">Country</label><input id="cb" role="combobox" aria-controls="cb-list" aria-expanded="false" aria-autocomplete="list" autocomplete="off"><ul id="cb-list" role="listbox" hidden></ul>
+  <label id="hh-l" for="hh">How did you hear about us?</label><input id="hh" role="combobox" aria-controls="hh-list" aria-expanded="false" autocomplete="off"><ul id="hh-list" role="listbox" hidden></ul>
+  <button type="submit">Submit</button>
+</form>`, `<script>
+function combo(id, all) {
+  var input = document.getElementById(id), list = document.getElementById(id + '-list');
+  function show(items) { list.innerHTML = ''; items.forEach(function (t, i) { var li = document.createElement('li'); li.setAttribute('role', 'option'); li.id = id + '-o' + i; li.textContent = t; li.addEventListener('mousedown', function (e) { e.preventDefault(); nativeSet(input, t); input.dispatchEvent(new Event('change', { bubbles: true })); list.hidden = true; input.setAttribute('aria-expanded', 'false'); window.__chosen[id] = t; }); list.appendChild(li); }); list.hidden = !items.length; input.setAttribute('aria-expanded', String(!list.hidden)); }
+  input.addEventListener('mousedown', function () { show(all); });
+  input.addEventListener('input', function () { var q = input.value.toLowerCase(); show(all.filter(function (t) { return t.toLowerCase().indexOf(q) >= 0; })); });
+  input.addEventListener('keydown', function (e) { if (e.key === 'Escape') { list.hidden = true; input.setAttribute('aria-expanded', 'false'); } });
+}
+combo('cb', ['Germany', 'India', 'Indonesia', 'United States']);
+combo('hh', ['Job board', 'A friend', 'A conference']);
+</script>`);
+
+// two pages of one application: the addresses differ only by their step
+FIX.step1 = page('Apply: Data Engineer (step 1 of 2)', `
+<h1>Data Engineer</h1><form>
+  <label for="a1">First name</label><input id="a1" name="first">
+  <label for="a2">Last name</label><input id="a2" name="last">
+  <label for="a3">Email</label><input id="a3" name="mail" type="email">
+  <label for="a4">Phone</label><input id="a4" name="phone" type="tel">
+  <a href="/f/multi/apply/acme-123/step-2">Next</a>
+</form>`);
+FIX.step2 = page('Apply: Data Engineer (step 2 of 2)', `
+<h1>Data Engineer</h1><form>
+  <label for="b1">Street address</label><input id="b1" name="street">
+  <label for="b2">City</label><input id="b2" name="city">
+  <label for="b3">LinkedIn URL</label><input id="b3" name="li">
+  <label for="b4">Notice period</label><input id="b4" name="notice">
+  <label for="b5">Are you authorised to work in this country?</label><select id="b5"><option value=""></option><option>Yes</option><option>No</option></select>
+  <button type="submit">Submit application</button>
+</form>`);
+
+FIX.login = page('Sign in', `
+<h1>Sign in to apply</h1><form>
+  <label for="u">Email</label><input id="u" type="email" autocomplete="username">
+  <label for="p">Password</label><input id="p" type="password" value="secret-pass-in-page">
+  <button type="submit">Sign in</button>
+</form>`);
+FIX.code = page('Verify', `<h1>Check your email</h1><form><label for="otp">Verification code</label><input id="otp" autocomplete="one-time-code"><button>Verify</button></form>`);
+// CAPTCHA pages: frames point at real challenge hosts by address only (the test browser refuses them)
+FIX.challenge = page('Just a moment...', `<h1>Verify you are human</h1><p>Complete the check below to continue.</p><iframe src="https://challenge.madeup-captcha.test/box" title="Widget containing a security challenge" width="300" height="80"></iframe>`);
+FIX.recaptcha = page('Apply', `<h1>Apply</h1><form><label for="e">Email</label><input id="e" type="email"><div class="g-recaptcha" data-sitekey="x"><iframe src="https://www.google.com/recaptcha/api2/anchor?k=x&size=normal" width="304" height="78" title="reCAPTCHA"></iframe></div></form>`);
+FIX.turnstile = page('Apply', `<h1>Apply</h1><form><label for="e">Email</label><input id="e" type="email"><div class="cf-turnstile"><iframe src="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/av0/x" width="300" height="65"></iframe></div></form>`);
+FIX.inform = page('Apply', `<h1>Apply</h1><form>
+  <label for="a">First name</label><input id="a"><label for="b">Last name</label><input id="b"><label for="c">Email</label><input id="c" type="email"><label for="d">Phone</label><input id="d" type="tel">
+  <div class="h-captcha" data-sitekey="x"><iframe src="https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html#frame=checkbox" width="303" height="78"></iframe></div>
+  <div class="grecaptcha-badge"><iframe src="https://www.google.com/recaptcha/api2/anchor?k=x&size=invisible" width="256" height="60"></iframe></div>
+  <button type="submit">Submit</button></form>`);
+FIX.badge = page('Apply', `<h1>Apply</h1><form><label for="a">First name</label><input id="a"><label for="b">Last name</label><input id="b"><label for="c">Email</label><input id="c" type="email">
+  <div class="grecaptcha-badge" style="width:256px;height:60px"><iframe src="https://www.google.com/recaptcha/api2/anchor?k=x&size=invisible" width="256" height="60"></iframe></div></form>`);
+FIX.embed = page('Careers at Acme', `<h1>Careers</h1><p>Apply below.</p><iframe src="https://job-boards.greenhouse.example/embed/job_app?for=acme&token=123" width="700" height="600"></iframe>`);
+
+// ---- structural stand-ins for careers systems, written from their public application pages' markup
+// Greenhouse (job-boards.greenhouse.io): labelled inputs with autocomplete, react-select comboboxes, a phone
+// fieldset whose "Country" is the dial code, file groups labelled by aria-labelledby, custom questions by id
+FIX.greenhouse = page('Job Application for Software Engineer at Acme', `
+<h1>Software Engineer</h1>
+<form method="get" id="application-form" class="application--form"><div class="application--questions">
+<div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="first_name-label" for="first_name" class="label label">First Name<span aria-hidden="true">*</span></label><input id="first_name" class="input input__single-line" aria-label="First Name" aria-required="true" type="text" maxlength="255" autocomplete="given-name" value=""></div></div></div>
+<div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="last_name-label" for="last_name" class="label label">Last Name<span aria-hidden="true">*</span></label><input id="last_name" class="input input__single-line" aria-label="Last Name" aria-required="true" type="text" maxlength="255" autocomplete="family-name" value=""></div></div></div>
+<div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="preferred_name-label" for="preferred_name" class="label label">Preferred First Name</label><input id="preferred_name" class="input input__single-line" aria-label="Preferred First Name" aria-required="false" type="text" maxlength="255" value=""></div></div></div>
+<div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="email-label" for="email" class="label label">Email<span aria-hidden="true">*</span></label><input id="email" class="input input__single-line" aria-label="Email" aria-required="true" type="text" maxlength="255" autocomplete="email" value=""></div></div></div>
+<div><fieldset class="phone-input"><legend class="visually-hidden" style="position:absolute;clip:rect(1px,1px,1px,1px)">Phone</legend><div class="phone-input__country">${rsel('country', 'Country')}</div>
+<div class="phone-input__phone"><div class="text-input-wrapper"><div class="input-wrapper"><label id="phone-label" for="phone" class="label label">Phone<span aria-hidden="true">*</span></label><input id="phone" class="input input__single-line" aria-label="Phone" aria-required="true" type="tel" maxlength="255"></div></div></div></fieldset></div>
+${rsel('candidate-location', 'Location (City)', true, '')}
+<div class="field-wrapper"><div role="group" aria-labelledby="upload-label-resume" aria-required="true" class="file-upload"><div id="upload-label-resume" class="label upload-label">Resume/CV<span class="required">*</span></div><div class="file-upload__wrapper"><div class="button-container"><button type="button" class="btn btn--pill">Attach</button><label style="position:absolute;clip:rect(1px,1px,1px,1px)" for="resume">Attach</label><input id="resume" style="position:absolute;clip:rect(1px,1px,1px,1px);width:1px;height:1px" type="file"></div></div></div></div>
+<div class="field-wrapper"><div role="group" aria-labelledby="upload-label-cover_letter" aria-required="false" class="file-upload"><div id="upload-label-cover_letter" class="label upload-label">Cover Letter</div><div class="file-upload__wrapper"><div class="button-container"><button type="button" class="btn btn--pill">Attach</button><label style="position:absolute;clip:rect(1px,1px,1px,1px)" for="cover_letter">Attach</label><input id="cover_letter" style="position:absolute;clip:rect(1px,1px,1px,1px);width:1px;height:1px" type="file"></div></div></div></div>
+</div><div class="application--questions"><hr>
+<div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="question_1-label" for="question_1" class="label label">LinkedIn Profile</label><input id="question_1" class="input input__single-line" aria-label="LinkedIn Profile" aria-required="false" type="text" maxlength="255" value=""></div></div></div>
+<div class="field-wrapper field-wrapper--multiline"><div class="text-input-wrapper"><div class="input-wrapper input-wrapper__multi-line"><label id="question_2-label" for="question_2" class="label label">Why have you chosen to apply to Acme?<span aria-hidden="true">*</span></label><textarea id="question_2" class="input input__multi-line" aria-label="Why have you chosen to apply to Acme?" aria-required="true" rows="4"></textarea></div></div></div>
+<div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="question_3-label" for="question_3" class="label label">What city are you based? Are you willing to come to the office 2 x a week? <span aria-hidden="true">*</span></label><input id="question_3" class="input input__single-line" aria-required="true" type="text" maxlength="255" value=""></div></div></div>
+${rsel('question_4', 'How many years of post-graduate work experience do you have? ')}
+${rsel('question_5', 'Are you fluent in both Spanish &amp; English (oral and written)? ')}
+<div class="field-wrapper"><fieldset class="checkbox" id="question_6[]" aria-required="true"><legend class="label checkbox__description">Before submitting your application please review the points below: <span class="required">*</span></legend><div class="checkbox__wrapper"><div class="checkbox__input"><input required type="checkbox" id="question_6[]_1" name="question_6[]" value="1"></div><label for="question_6[]_1">I acknowledge receipt of the Acme Candidate Data Privacy Notice</label></div></fieldset></div>
+${rsel('question_7', 'Gender')}
+${rsel('question_8', 'Are you legally authorized to work in the country where the job is located? ')}
+</div><button type="submit" class="btn btn--rounded">Submit application</button></form>`, `${SELECT_JS}<script>
+mkSelect('country', ['India +91', 'United States +1', 'Canada +1', 'United Kingdom +44']);
+mkSelect('candidate-location', ['Bengaluru, Karnataka, India', 'Bengaluru Rural, Karnataka, India', 'Bengal, Bihar, India'], { async: true });
+mkSelect('question_4', ['0-2 years', '3-5 years', '6-9 years', '10+ years']);
+mkSelect('question_5', ['Yes', 'No']);
+mkSelect('question_7', ['Female', 'Male', 'Non-binary', 'I don’t wish to answer']);
+mkSelect('question_8', ['Yes', 'No']);
+</script>`);
+
+// Lever (jobs.lever.co/…/apply): wrapping labels with .application-label, urls[...] names, custom cards with
+// checkbox groups, radios and textareas, an invisible hCaptcha div, a type=button Submit
+FIX.lever = page('Acme - Backend Engineer', `
+<form id="application-form" enctype="multipart/form-data" method="POST"><div class="section page-centered application-form"><h4>Submit your application</h4><ul>
+<li class="application-question resume"><label><div class="application-label">Resume/CV <span class="required">✱</span></div><div class="application-field"><a href="#" class="postings-btn template-btn-utility visible-resume-upload"><span class="default-label">ATTACH RESUME/CV</span><input class="application-file-input invisible-resume-upload" data-qa="input-resume" id="resume-upload-input" name="resume" tabindex="-1" type="file" style="opacity:0;width:120px"></a></div></label></li>
+<li class="application-question"><label><div class="application-label">Full name<span class="required">✱</span></div><div class="application-field"><input type="text" data-qa="name-input" name="name" required></div></label></li>
+<li class="application-question"><label><div class="application-label">Email<span class="required">✱</span></div><div class="application-field"><input name="email" data-qa="email-input" type="email" required></div></label></li>
+<li class="application-question"><label><div class="application-label">Phone </div><div class="application-field"><input type="text" data-qa="phone-input" name="phone"></div></label></li>
+<li class="application-question" data-qa="structured-contact-location-question"><label><div class="application-label">Current location <span class="required">✱</span></div><div class="application-field"><input class="location-input" data-qa="location-input" id="location-input" type="text" maxlength="100" name="location" required><input id="selected-location" type="hidden" name="selectedLocation"><div class="dropdown-container"><div class="dropdown-results"></div><div class="dropdown-no-results" style="display:none">No location found. Try entering a different location</div></div></div></label></li>
+<li class="application-question"><label><div class="application-label">Current company </div><div class="application-field"><input type="text" data-qa="org-input" name="org"></div></label></li>
+</ul></div>
+<div class="section page-centered application-form"><h4>Links</h4><ul>
+<li class="application-question"><label><div class="application-label">LinkedIn URL</div><div class="application-field"><input type="text" name="urls[LinkedIn]"></div></label></li>
+<li class="application-question"><label><div class="application-label">GitHub URL</div><div class="application-field"><input type="text" name="urls[GitHub]"></div></label></li>
+<li class="application-question"><label><div class="application-label">Portfolio URL</div><div class="application-field"><input type="text" name="urls[Portfolio]"></div></label></li>
+</ul></div>
+<div class="section page-centered application-form" data-qa="additional-cards"><h4 data-qa="card-name">Supplementary Questions</h4><ul>
+<li class="application-question custom-question"><div><div class="application-label full-width multiple-select"><div class="text">Language Skill(s) (Check all that apply)<span class="required">✱</span></div></div><div class="application-field full-width required-field"><ul data-qa="checkboxes"><li><label><input type="checkbox" name="cards[c1][field0]" value="English (ENG)"><span class="application-answer-alternative">English (ENG)</span></label></li><li><label><input type="checkbox" name="cards[c1][field0]" value="Hindi (HIN)"><span class="application-answer-alternative">Hindi (HIN)</span></label></li><li><label><input type="checkbox" name="cards[c1][field0]" value="Other"><span class="application-answer-alternative">Other</span></label></li></ul></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label full-width text"><div class="text">Preferred Name | What would you like us to call you?</div></div><div class="application-field full-width"><input type="text" class="card-field-input" name="cards[c1][field1]"></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label full-width text"><div class="text">Name Pronunciation | How do you pronounce your name?</div></div><div class="application-field full-width"><input type="text" class="card-field-input" name="cards[c1][field2]"></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label full-width textarea"><div class="text">Why do you want to work at Acme?</div></div><div class="application-field full-width"><textarea class="card-field-input" name="cards[c2][field0]"></textarea></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label full-width multiple-choice"><div class="text">As part of our interview process, we may use AI notetakers. Please see our candidate privacy policy. Your decision to opt in or out will not impact your candidacy.<span class="required">✱</span></div></div><div class="application-field full-width required-field"><ul data-qa="multiple-choice"><li><label><input type="radio" name="cards[c3][field0]" value="Yes, I consent" required="required"><span class="application-answer-alternative">Yes, I consent</span></label></li><li><label><input type="radio" name="cards[c3][field0]" value="No, I do not consent" required="required"><span class="application-answer-alternative">No, I do not consent</span></label></li></ul></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label full-width multiple-choice"><div class="text">Are you a Singapore citizen?<span class="required">✱</span></div></div><div class="application-field full-width required-field"><ul data-qa="multiple-choice"><li><label><input type="radio" name="cards[c4][field0]" value="Yes" required="required"><span class="application-answer-alternative">Yes</span></label></li><li><label><input type="radio" name="cards[c4][field0]" value="No" required="required"><span class="application-answer-alternative">No</span></label></li></ul></div></div></li>
+</ul></div>
+<div class="section page-centered application-form"><label for="additional-information"><h4>Additional information</h4></label><div class="application-additional"><textarea placeholder="Add a cover letter or anything else you want to share." name="comments" id="additional-information"></textarea></div></div>
+<input id="hcaptchaResponseInput" type="hidden" name="h-captcha-response" value=""><div id="h-captcha" class="h-captcha" data-sitekey="x"></div>
+<div class="section page-centered application-form last-section-apply"><button id="btn-submit" type="button" class="postings-btn template-btn-submit" data-qa="btn-submit">Submit application</button></div></form>`);
+
+// Ashby (jobs.ashbyhq.com/…/application): entries with a question-title label, _systemfield_ ids, UUID ids for
+// custom questions, yes/no as two buttons, an EEO select
+FIX.ashby = page('Software Engineer @ Acme', `
+<h1>Software Engineer</h1><div class="ashby-application-form-container"><form>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1 _required_1" for="_systemfield_name">Name</label><input id="_systemfield_name" name="_systemfield_name" placeholder="Type here..." required type="text"></div>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1 _required_1" for="_systemfield_email">Email</label><input id="_systemfield_email" name="_systemfield_email" placeholder="hello@example.com..." required type="email"></div>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1" for="8f7a7c56-0b9e-4f0b-9a55-1b2c3d4e5f60">Phone Number</label><input id="8f7a7c56-0b9e-4f0b-9a55-1b2c3d4e5f60" name="8f7a7c56-0b9e-4f0b-9a55-1b2c3d4e5f60" placeholder="Type here..." type="tel"></div>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1 _required_1" for="_systemfield_resume">Resume</label><div class="_container_1"><button type="button" class="_button_1">Upload File</button><input id="_systemfield_resume" name="_systemfield_resume" type="file" style="display:none"></div></div>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1" for="1a2b3c4d-1111-2222-3333-444455556666">LinkedIn Profile</label><input id="1a2b3c4d-1111-2222-3333-444455556666" name="1a2b3c4d-1111-2222-3333-444455556666" placeholder="Type here..." type="text"></div>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1" for="_systemfield_location">Location</label><input id="_systemfield_location" name="_systemfield_location" placeholder="Start typing..." type="text"></div>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1 _required_1">Are you legally authorized to work in India?</label><div class="_yesno_1"><button type="button" class="_option_1">Yes</button><button type="button" class="_option_1">No</button></div></div>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1 _required_1">Will you now or in the future require visa sponsorship?</label><div class="_yesno_1"><button type="button" class="_option_1">Yes</button><button type="button" class="_option_1">No</button></div></div>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1" for="9e9e9e9e-aaaa-bbbb-cccc-dddddddddddd">Why Acme?</label><textarea id="9e9e9e9e-aaaa-bbbb-cccc-dddddddddddd" name="9e9e9e9e-aaaa-bbbb-cccc-dddddddddddd" placeholder="Type here..."></textarea></div>
+<div class="ashby-application-form-field-entry _fieldEntry_1"><label class="ashby-application-form-question-title _heading_1" for="_systemfield_eeoc_gender">Gender</label><select id="_systemfield_eeoc_gender" name="_systemfield_eeoc_gender"><option value="">Select...</option><option>Female</option><option>Male</option><option>Decline to self-identify</option></select></div>
+<button type="submit" class="ashby-application-form-submit-button">Submit Application</button>
+</form></div>`, `<script>
+document.querySelectorAll('._yesno_1').forEach(function (g) { g.querySelectorAll('button').forEach(function (b) { b.addEventListener('click', function () { g.querySelectorAll('button').forEach(function (x) { x.classList.remove('_active_1'); x.setAttribute('aria-pressed', 'false'); }); b.classList.add('_active_1'); b.setAttribute('aria-pressed', 'true'); }); }); });
+</script>`);
+
+// Workday (…myworkdayjobs.com/…/apply/applyManually): data-automation-id formField wrappers, ids like
+// name--legalName--firstName, listbox buttons, multiselect search boxes, a radio fieldset, Save and Continue
+const wdText = (id, name, label, req = true, type = 'text') => `<div data-automation-id="formField-${name}"><label for="${id}">${label}${req ? '<abbr title="required">*</abbr>' : ''}</label><input type="${type}" id="${id}" name="${name}" aria-required="${req}"></div>`;
+const wdList = (id, name, label, req = true) => `<div data-automation-id="formField-${name}"><label for="${id}">${label}${req ? '<abbr title="required">*</abbr>' : ''}</label><button type="button" id="${id}" name="${name}" aria-haspopup="listbox" value="">Select One</button></div>`;
+const wdMulti = (name, label) => `<div data-automation-id="formField-${name}"><label>${label}<abbr title="required">*</abbr></label><div data-automation-id="multiselectInputContainer"><input data-automation-id="searchBox" placeholder="Search" type="text"></div></div>`;
+FIX.workday = page('Data Analyst | Apply', `
+<div data-automation-id="applyFlowPage"><h2>My Information</h2>
+${wdMulti('source', 'How Did You Hear About Us?')}
+<fieldset data-automation-id="formField-candidateIsPreviousWorker"><legend>Have you previously worked for Acme?<abbr title="required">*</abbr></legend><input type="radio" id="pw-y" name="candidateIsPreviousWorker" value="true"><label for="pw-y">Yes</label><input type="radio" id="pw-n" name="candidateIsPreviousWorker" value="false"><label for="pw-n">No</label></fieldset>
+${wdList('country--country', 'country', 'Country')}
+${wdText('name--legalName--firstName', 'legalName--firstName', 'First Name')}
+${wdText('name--legalName--lastName', 'legalName--lastName', 'Last Name')}
+${wdText('address--addressLine1', 'addressLine1', 'Address Line 1')}
+${wdText('address--city', 'city', 'City')}
+${wdList('address--countryRegion', 'countryRegion', 'State')}
+${wdText('address--postalCode', 'postalCode', 'Postal Code')}
+${wdText('emailAddress--emailAddress', 'email', 'Email', false, 'text')}
+${wdList('phoneNumber--phoneType', 'phoneType', 'Phone Device Type')}
+${wdMulti('countryPhoneCode', 'Country Phone Code')}
+${wdText('phoneNumber--phoneNumber', 'phoneNumber', 'Phone Number')}
+<div><button type="button" data-automation-id="pageFooterBackButton">Back</button><button type="button" data-automation-id="pageFooterNextButton">Save and Continue</button></div>
+</div>`, `<script>
+function wdList(id, opts) { var b = document.getElementById(id); b.addEventListener('click', function () {
+  var old = document.querySelector('[data-popup-for="' + id + '"]'); if (old) { old.remove(); return; }
+  var ul = document.createElement('ul'); ul.setAttribute('role', 'listbox'); ul.setAttribute('data-popup-for', id); ul.style.cssText = 'position:absolute;background:#fff;border:1px solid #888;';
+  opts.forEach(function (t) { var li = document.createElement('li'); li.setAttribute('role', 'option'); var d = document.createElement('div'); d.textContent = t; li.appendChild(d); li.addEventListener('click', function () { b.textContent = t; b.value = t; ul.remove(); window.__chosen[id] = t; }); ul.appendChild(li); });
+  var r = b.getBoundingClientRect(); ul.style.left = r.left + 'px'; ul.style.top = (r.bottom + window.scrollY) + 'px'; document.body.appendChild(ul); }); }
+wdList('country--country', ['Germany', 'India', 'United States of America']);
+wdList('address--countryRegion', ['Delhi', 'Karnataka', 'Maharashtra']);
+wdList('phoneNumber--phoneType', ['Landline', 'Mobile']);
+document.querySelector('[data-automation-id=pageFooterNextButton]').addEventListener('click', function () { window.__clicks.next++; });
+</script>`);
+
+// ------------------------------------------------------------------ a tiny server for the pages and the extension's files
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.json': 'application/json' };
+// a stand-in for the browser's extension API, for the panel and options page in a normal page: storage lives in
+// the harness page, "executeScript" runs the function in the site frame next to the panel
+const STUB = `
+(function () {
+  var host = window.parent !== window ? window.parent : window;
+  var given = new URLSearchParams(location.search).get('store');
+  host.__store = host.__store || (given ? JSON.parse(given) : {}); host.__opened = host.__opened || [];
+  var site = function () { var f = host.document.querySelector('#site'); return f ? f.contentWindow : null; };
+  var copy = function (x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); };
+  window.confirm = function () { return true; };
+  window.chrome = {
+    storage: { local: {
+      get: async function (d) { var out = {}; if (d && typeof d === 'object' && !Array.isArray(d)) { for (var k in d) out[k] = k in host.__store ? copy(host.__store[k]) : d[k]; } else { for (var k2 in host.__store) out[k2] = copy(host.__store[k2]); } return out; },
+      set: async function (o) { for (var k in o) host.__store[k] = copy(o[k]); },
+      remove: async function (ks) { [].concat(ks).forEach(function (k) { delete host.__store[k]; }); } } },
+    tabs: {
+      query: async function () { return [{ id: 1, url: site().location.href }]; },
+      get: async function () { return { id: 1, url: site().location.href }; },
+      create: async function (o) { host.__opened.push(o.url); return {}; } },
+    scripting: { executeScript: async function (o) { var w = site(); var fn = new w.Function('return (' + o.func.toString() + ')')(); var r = await fn.apply(null, o.args || []); return [{ frameId: 0, result: copy(r) }]; } },
+    runtime: { openOptionsPage: function () { host.__opened.push('options'); }, getURL: function (p) { return '/ext/' + p; } },
+  };
+})();`;
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const send = (code, type, body) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body); };
+  if (u.pathname === '/stub.js') return send(200, MIME['.js'], STUB);
+  if (u.pathname === '/harness') {
+    const fx = u.searchParams.get('fx') || 'plain';
+    return send(200, MIME['.html'], `<!doctype html><html><head><meta charset="utf-8"><title>Panel harness</title></head><body style="margin:0;display:flex;background:#d9d9d6;font:13px system-ui">
+<iframe id="panel" style="width:380px;height:900px;border:0;border-right:1px solid #bbb;background:#fff;flex:none"></iframe><iframe id="site" src="${fx.startsWith('/') ? fx : '/f/' + fx}" style="flex:1;height:900px;border:0;background:#fff"></iframe>
+<script>window.__store = ${u.searchParams.get('store') || '{}'}; window.__opened = []; var once = false; document.getElementById('site').addEventListener('load', function () { if (once) return; once = true; document.getElementById('panel').src = '/ext/popup.html'; });</script></body></html>`);
+  }
+  if (u.pathname.startsWith('/f/')) {
+    const name = u.pathname.startsWith('/f/multi/') ? (u.pathname.endsWith('step-2') ? 'step2' : 'step1') : u.pathname.slice(3);
+    return FIX[name] ? send(200, MIME['.html'], FIX[name]) : send(404, 'text/plain', 'no such page');
+  }
+  if (u.pathname.startsWith('/ext/')) {
+    const file = path.join(EXT, decodeURIComponent(u.pathname.slice(5)));
+    if (!file.startsWith(EXT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return send(404, 'text/plain', 'missing');
+    let body = fs.readFileSync(file);
+    if (/\.(html)$/.test(file)) body = body.toString('utf8').replace('<script type="module"', '<script src="/stub.js"></script><script type="module"');
+    return send(200, MIME[path.extname(file)] || 'application/octet-stream', body);
+  }
+  send(404, 'text/plain', 'not found');
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const ORIGIN = `http://127.0.0.1:${server.address().port}`;
+
+// ------------------------------------------------------------------ the parts that need no browser
+{
+  const ids = KINDS.map(k => k.key); check('vocabulary: every kind has a unique key and patterns that compile', new Set(ids).size === ids.length && KINDS.every(k => Object.values(k.words || {}).flat().every(p => { try { new RegExp(p, 'u'); return true; } catch { return false; } })), `${KINDS.length} kinds, ${STORABLE.length} can be saved`);
+  check('vocabulary: nothing sensitive can be saved', !STORABLE.some(k => /password|otp|card|bank|govId|dob|gender|ethnicity|veteran|disability|citizenship|orientation|religion|marital|secretQuestion|salutation|optin/.test(k)));
+  const cd = cleanDetails({ ...ME, ...POISON, notes: 'x', phone: '4111 1111 1111 1111' });
+  check('My details: passwords, codes, card numbers, IDs, date of birth and gender are refused', !('password' in cd.values) && !('govId' in cd.values) && !('otp' in cd.values) && !('card' in cd.values) && !('dob' in cd.values) && !('gender' in cd.values) && cd.refused.length >= 7, cd.refused.map(r => r.key).join(', '));
+  check('My details: a card number typed into the phone box is refused too', !cd.values.phone && cd.refused.some(r => r.key === 'phone'));
+  check('My details: secrets are recognised (card, IBAN, SSN, Aadhaar, PAN) and plain answers are not', looksSecret('4111-1111-1111-1111') && looksSecret('DE44 5001 0517 5407 3249 31') && looksSecret('123-45-6789') && looksSecret('1234 5678 9012') && looksSecret('ABCDE1234F') && !looksSecret('98765 43210') && !looksSecret('30 days') && !looksSecret('560001'));
+  const fp = fromProfile({ name: 'Asha Verma', skills: ['Python', 'SQL'], yearsExp: 3 });
+  check('My details: the Lookout profile prefills name, skills and years', fp.firstName === 'Asha' && fp.lastName === 'Verma' && fp.skills === 'Python, SQL' && fp.yearsExp === '3', JSON.stringify(fp));
+  check('record: the address keeps a job id and drops tokens, sessions and fragments', cleanUrl('https://boards.example/acme/jobs/1?gh_jid=123&token=SECRET&session=abc#x') === 'https://boards.example/acme/jobs/1?gh_jid=123' && cleanUrl('https://x.example/apply?access_token=zzz') === 'https://x.example/apply');
+  check('record: pages of one application share a job key', jobKey('https://acme.example/jobs/42/apply/step-1') === jobKey('https://acme.example/jobs/42/apply/step-2') && jobKey('https://acme.wd1.myworkdayjobs.com/en-US/External/job/Bengaluru/Analyst_R123/apply/applyManually') === 'acme.wd1.myworkdayjobs.com/en-us/external/job/bengaluru/analyst_r123' && jobKey('https://acme.example/jobs/42') !== jobKey('https://acme.example/jobs/43'));
+  const fr = fieldRecord({ label: 'Password', kind: 'password', type: 'password', value: 'x', recorded: true });
+  check('record: a password field keeps its label and "not recorded"', fr.value === null && fr.recorded === false && fr.label === 'Password');
+  const t0 = Date.parse('2026-12-10T10:00:00Z');
+  let apps = upsertApplication([], { url: 'https://acme.example/jobs/42/apply/step-1?token=abc', title: 'Apply', fields: [{ label: 'Email', kind: 'email', value: 'a@example.com', filledByLookout: true, recorded: true }] }, { now: t0 }).apps;
+  apps = upsertApplication(apps, { url: 'https://acme.example/jobs/42/apply/step-2', fields: [{ label: 'City', kind: 'city', value: 'Bengaluru', recorded: true }] }, { now: t0 + 5 * 60e3, lookoutId: 'job-1' }).apps;
+  apps = upsertApplication(apps, { url: 'https://acme.example/jobs/42/apply/step-2', fields: [{ label: 'City', kind: 'city', value: 'Mysuru', recorded: true }] }, { now: t0 + 6 * 60e3 }).apps;
+  apps = upsertApplication(apps, { url: 'https://acme.example/jobs/77/apply', fields: [] }, { now: t0 + 90 * 60e3 }).apps;
+  check('record: two pages of one application join; filling a page again updates it; another job later is a new record', apps.length === 2 && apps[1].pages.length === 2 && apps[1].pages[1].fields[0].value === 'Mysuru' && apps[1].lookoutId === 'job-1' && apps[1].pages[0].url === 'https://acme.example/jobs/42/apply/step-1', apps.map(a => `${a.key}:${a.pages.length}`).join(' | '));
+  const txt = appText(apps[1]); const js = JSON.parse(appJson(apps[1]));
+  check('record: Copy gives plain text with every page and answer; Download gives JSON with the kind names', /Page 2: https:\/\/acme\.example\/jobs\/42\/apply\/step-2/.test(txt) && /Email: a@example\.com {2}\[filled by Lookout\]/.test(txt) && js.format === 'lookout-application-record' && js.kindNames.city === 'City' && js.pages.length === 2, txt.split('\n').slice(0, 3).join(' / '));
+  const offers = rememberOffers([{ kind: 'noticePeriod', value: '30 days', recorded: true }, { kind: 'email', value: 'x@example.com', recorded: true }, { kind: 'other', value: 'z', recorded: true }, { kind: 'currentTitle', value: 'Engineer', recorded: true, filledByLookout: true }, { kind: 'gender', value: 'Woman', recorded: false }], { email: 'a@example.com' }, {});
+  check('remember: offered only for a clear kind you typed that My details lacks', offers.length === 1 && offers[0].kind === 'noticePeriod' && offers[0].label === 'Notice period', JSON.stringify(offers));
+  check('remember: not offered again after No', rememberOffers([{ kind: 'noticePeriod', value: '30 days', recorded: true }], {}, { noticePeriod: true }).length === 0);
+}
+
+// ------------------------------------------------------------------ the reader and filler in real pages
+const br = await openBrowser(ORIGIN, { width: 1440, height: 900 });
+const SRC = formAgent.toString(); const VOC = JSON.stringify({ kinds: KINDS });
+const open = async (p) => { await br.goto(ORIGIN + p); await br.waitFor(`document.readyState === 'complete'`, 10000); await br.js(`window.__lf = ${SRC}; window.__V = ${VOC}; return 1;`); };
+const agent = (cmd, extra = {}) => br.js(`return await window.__lf(${JSON.stringify(cmd)}, Object.assign({ vocab: window.__V }, ${JSON.stringify(extra)}));`);
+const val = sel => br.js(`const e = document.querySelector(${JSON.stringify(sel)}); return e ? (e.tagName === 'SELECT' ? (e.options[e.selectedIndex] || {}).text || '' : e.value) : null;`);
+const by = (r, label) => r.fields.find(f => f.label.toLowerCase().startsWith(label.toLowerCase()));
+const rate = (name, r) => { const n = r.fields.length, f = r.fields.filter(x => x.status === 'filled').length, can = r.fields.filter(x => x.cls === 'fill').length; note(`fill rate: ${name}`, `${f} of ${n} fields filled (${Math.round(100 * f / Math.max(1, n))}%); ${f} of the ${can} Lookout fills from My details. Not filled: ${r.fields.filter(x => x.status !== 'filled').map(x => `${x.label.slice(0, 40)} [${x.kind}/${x.status}]`).join('; ')}`); return { n, f, can }; };
+const typeTrusted = async (sel, text) => { await br.js(`document.querySelector(${JSON.stringify(sel)}).focus(); return 1;`); await br.send('Input.insertText', { text }); await sleep(100); };
+const VALUES = { ...ME, ...POISON };
+const fillRates = {};
+
+try {
+  // ---- a plain labelled form
+  await open('/f/plain');
+  const scan = await agent('scan');
+  check('plain form: found as an application form, with no sign-in or check in the way', scan.isForm && !scan.gates.length, `${scan.fields.length} fields`);
+  const kinds = Object.fromEntries(scan.fields.map(f => [f.label, f.kind]));
+  check('plain form: questions understood', kinds['First name'] === 'firstName' && kinds['Last name'] === 'lastName' && kinds['Email address'] === 'email' && kinds['Mobile phone'] === 'phone' && kinds['Country'] === 'country' && kinds['LinkedIn profile'] === 'linkedin' && kinds['Years of experience'] === 'yearsExp' && kinds['Are you legally authorized to work in India?'] === 'workAuth' && /^Will you now/.test(scan.fields.find(f => f.kind === 'sponsorship')?.label || '') && kinds['Notice period'] === 'noticePeriod', JSON.stringify(kinds).slice(0, 600));
+  check('plain form: sensitive and personal questions recognised as such', kinds['Date of birth'] === 'dob' && kinds['National ID number'] === 'govId' && kinds['Gender'] === 'gender' && scan.fields.find(f => /privacy policy/.test(f.label))?.cls === 'agreement' && scan.fields.find(f => /future opportunities/.test(f.label))?.kind === 'optin' && kinds['Résumé / CV'] === 'resume' && kinds['Why do you want to join Acme?'] === 'whyCompany' && kinds['Referrer’s first name'] !== 'firstName', JSON.stringify([kinds['Date of birth'], kinds['National ID number'], kinds['Gender'], kinds['Referrer’s first name']]));
+  check('plain form: required flags read from required, aria-required and "*"', by(scan, 'First name').required && by(scan, 'Will you now').required && !by(scan, 'City').required);
+  const r1 = await agent('fill', { values: VALUES });
+  fillRates.plain = rate('plain labelled form', r1);
+  check('plain form: text fields filled', await val('#fn') === 'Asha' && await val('#ln') === 'Verma' && await val('#em') === ME.email && await val('#city') === 'Bengaluru' && await val('#li') === ME.linkedin, [await val('#fn'), await val('#em')].join(' '));
+  check('plain form: phone with its country code when the form has no separate code box', await val('#ph') === '+91 98765 43210', await val('#ph'));
+  check('plain form: selects chosen by text (India, 3-5 for 3 years, Yes)', await val('#country') === 'India' && await val('#yrs') === '3-5' && await val('#auth') === 'Yes', [await val('#country'), await val('#yrs'), await val('#auth')].join(' | '));
+  check('plain form: radio group answered by its labels (sponsorship: No)', await br.js(`return document.querySelector('input[name=spons][value=n]').checked && !document.querySelector('input[name=spons][value=y]').checked;`));
+  check('plain form: the value you typed is never overwritten', await val('#cur') === 'Typed By Me' && by(r1, 'Current company').status === 'yours');
+  check('plain form: nothing sensitive is filled (ID, date of birth, gender, referrer)', await val('#nid') === '' && await val('#dob') === '' && await val('#gender') === 'Choose' && await val('#refn') === '', [await val('#nid'), await val('#dob'), await val('#gender')].join('|'));
+  check('plain form: agreement and opt-in boxes are never ticked', await br.js(`return !document.querySelector('#agree').checked && !document.querySelector('#news').checked;`));
+  check('plain form: Submit and Next are never clicked, the form is never sent', JSON.stringify(await br.js('return window.__clicks;')) === JSON.stringify({ submit: 0, next: 0, agree: 0, other: 0 }), JSON.stringify(await br.js('return window.__clicks;')));
+  check('plain form: what needs you is named (résumé to attach, the "why" question, notice period not saved)', by(r1, 'Résumé').status === 'file' && by(r1, 'Why do you want').status === 'needs' && by(r1, 'Notice period').status === 'missing');
+  check('plain form: filled fields carry an outline on the field itself, and nothing is added to the page', await br.js(`return getComputedStyle(document.querySelector('#fn')).outlineStyle === 'solid' && getComputedStyle(document.querySelector('#nid')).outlineStyle !== 'solid' && document.querySelectorAll('body > *:not(h1):not(form):not(script)').length === 0;`));
+  check('plain form: the values of the ID and date-of-birth fields never leave the page', by(r1, 'National ID').value === null && by(r1, 'Date of birth').value === null && by(r1, 'Gender').value === null && !/hunter2|X1234567|1990-01-01/.test(JSON.stringify(r1)));
+  // you change a field Lookout filled: its outline goes, and a second fill leaves your change alone
+  await br.js(`const e = document.querySelector('#city'); e.select(); return 1;`); await typeTrusted('#city', 'Mysuru');
+  check('your edit: the outline comes off a field you change', await br.js(`return getComputedStyle(document.querySelector('#city')).outlineStyle !== 'solid';`));
+  const r1b = await agent('fill', { values: { ...VALUES, email: 'new.address@example.com' } });
+  check('your edit: filling again keeps your change, and updates what only Lookout had put there', (await val('#city')).endsWith('Mysuru') && await val('#em') === 'new.address@example.com' && by(r1b, 'City').status === 'yours', [await val('#city'), await val('#em')].join(' | '));
+  check('the page: no errors', !br.errors.length, br.errors.slice(0, 3).join(' / '));
+
+  // ---- autocomplete tokens only
+  await open('/f/autocomplete');
+  const r2 = await agent('fill', { values: VALUES }); fillRates.autocomplete = rate('autocomplete tokens only', r2);
+  const v2 = await br.js(`return [...document.querySelectorAll('input')].map(i => i.value);`);
+  check('autocomplete only: every field with a token is filled from the token', v2.slice(0, 10).join('|') === ['Asha', 'Verma', ME.email, '+91 98765 43210', '12 MG Road', 'Bengaluru', '560001', 'India', 'Quillfeather Labs', 'https://asha.example'].join('|'), v2.join('|'));
+  check('autocomplete only: a card-number box and a birthday box stay empty', v2[10] === '' && v2[11] === '' && r2.fields[10].kind === 'card' && r2.fields[11].kind === 'dob');
+
+  // ---- placeholders and no labels
+  await open('/f/placeholders');
+  const r3 = await agent('fill', { values: VALUES }); fillRates.placeholders = rate('placeholders, no labels', r3);
+  const v3 = await br.js(`return [...document.querySelectorAll('input')].map(i => i.value);`);
+  check('placeholders: filled from placeholder text', v3.slice(0, 7).join('|') === ['Asha', 'Verma', ME.email, '+91 98765 43210', ME.linkedin, 'Quillfeather Labs', '24 LPA'].join('|'), v3.join('|'));
+  check('placeholders: a box asking for a password is never filled, even when it is a text box', v3[7] === '' && r3.fields[7].kind === 'password');
+
+  // ---- a controlled (React-style) input
+  await open('/f/react');
+  const r4 = await agent('fill', { values: VALUES });
+  await br.js('window.__render(); return 1;'); await sleep(50);
+  const st = await br.js('return window.__state;');
+  check('controlled inputs: the value reaches the framework’s state through the input event (not a plain .value write)', st.firstName === 'Asha' && st.email === ME.email && st.yoe === '3' && await val('#r1') === 'Asha' && (await br.js('return window.__directWrites;')) === 0, JSON.stringify(st));
+  check('controlled inputs: all three counted as filled', r4.fields.filter(f => f.status === 'filled').length === 3);
+
+  // ---- selects and radios
+  await open('/f/choices');
+  const r5 = await agent('fill', { values: VALUES }); fillRates.choices = rate('selects and radios', r5);
+  check('choices: country by name in an option with its code ("INDIA (IN)")', await val('#c1') === 'INDIA (IN)');
+  check('choices: dial code +91 picked; the national number goes in the phone box', await val('#c2') === '+91 India' && await val('#c3') === '98765 43210', [await val('#c2'), await val('#c3')].join(' | '));
+  check('choices: yes/no answered in long option texts ("Yes, I am authorized"), sponsorship No', await val('#c4') === 'Yes, I am authorized' && await val('#c5') === 'No');
+  check('choices: degree "Bachelor’s" matches "Bachelor\'s Degree"; 3 years matches "3-5 years"; year 2022', await val('#c6') === "Bachelor's Degree" && await val('#c7') === '3-5 years' && await val('#c8') === '2022', [await val('#c6'), await val('#c7'), await val('#c8')].join(' | '));
+  check('choices: a radio group (relocate: Yes)', await br.js(`return document.querySelector('input[name=rel][value=yes]').checked;`));
+  check('choices: a Mr/Ms title is left for you; a month box with only a year saved is left for you', await val('#c9') === '-' && by(r5, 'Title').cls === 'left' && await val('#c10') === '' && by(r5, 'Graduation date').status === 'needs', [by(r5, 'Title').kind, by(r5, 'Graduation date').status].join(' '));
+  const us = await (async () => { await open('/f/choices'); return agent('fill', { values: { ...VALUES, phoneCountryCode: '+1', country: 'Canada' } }); })();
+  check('choices: the same dial code for two countries (+1) is settled by your country', await val('#c2') === '+1 Canada', await val('#c2'));
+  void us;
+
+  // ---- ARIA combobox
+  await open('/f/combo');
+  const r6 = await agent('fill', { values: VALUES }); fillRates.combo = rate('ARIA combobox', r6);
+  check('combobox: opened, the option matching "India" chosen (not "Indonesia")', await val('#cb') === 'India' && (await br.js('return window.__chosen.cb;')) === 'India' && by(r6, 'Country').status === 'filled', await val('#cb'));
+  check('combobox: no option matches "LinkedIn": left alone, empty and closed', await val('#hh') === '' && (await br.js(`return document.querySelector('#hh-list').hidden;`)) && by(r6, 'How did you hear').status === 'nochoice', `${await val('#hh')} / ${by(r6, 'How did you hear').status}`);
+  check('combobox: nothing submitted', (await br.js('return window.__clicks.submit;')) === 0);
+
+  // ---- two pages of one application
+  await open('/f/multi/apply/acme-123/step-1');
+  const p1 = await agent('fill', { values: { ...VALUES } });
+  let store = upsertApplication([], { ...p1, url: await br.js('return location.href;') }).apps;
+  await br.js(`document.querySelector('a').click(); return 1;`); await sleep(600);
+  check('two pages: Lookout never moves to the next page itself (the test did)', (await br.js('return location.pathname;')).endsWith('/step-2'));
+  await br.js(`window.__lf = ${SRC}; window.__V = ${VOC}; return 1;`);
+  const p2 = await agent('fill', { values: { ...VALUES } });
+  check('two pages: page two filled (street, city, LinkedIn, Yes)', await val('#b1') === '12 MG Road' && await val('#b2') === 'Bengaluru' && await val('#b3') === ME.linkedin && await val('#b5') === 'Yes');
+  store = upsertApplication(store, { ...p2, url: await br.js('return location.href;') }).apps;
+  check('two pages: one record with both pages, in order', store.length === 1 && store[0].pages.length === 2 && store[0].pages[0].fields.some(f => f.kind === 'email' && f.filled) && store[0].pages[1].fields.some(f => f.kind === 'city' && f.value === 'Bengaluru'), store.map(a => `${a.key} ${a.pages.map(p => p.url).join(', ')}`).join(' | '));
+  // you type the notice period Lookout did not have; opening the panel again offers to remember it
+  await typeTrusted('#b4', '30 days');
+  const again = await agent('scan');
+  store = upsertApplication(store, { ...again, url: await br.js('return location.href;') }).apps;
+  const off = rememberOffers(again.fields, ME, {});
+  check('remember: what you typed is in the record, and Lookout offers to remember it', store[0].pages[1].fields.find(f => f.kind === 'noticePeriod')?.value === '30 days' && off.length === 1 && off[0].kind === 'noticePeriod' && off[0].value === '30 days', JSON.stringify(off));
+
+  // ---- sign-in, code and check pages
+  await open('/f/login');
+  const g1 = await agent('scan'); const g1f = await agent('fill', { values: VALUES });
+  check('sign-in page: recognised; nothing filled, not even the email', g1.gates.some(g => g.kind === 'signin') && g1f.refused && await val('#u') === '' && !g1f.fields.some(f => f.status === 'filled'));
+  check('sign-in page: the password in the page never leaves it', !JSON.stringify([g1, g1f]).includes('secret-pass-in-page') && by(g1, 'Password').value === null);
+  await open('/f/code'); const g2 = await agent('scan');
+  check('code page: a one-time code box is recognised as a step for you', g2.gates.some(g => g.kind === 'code'));
+  await open('/f/challenge'); const g3 = await agent('scan');
+  check('check page: "verify you are human" with a challenge frame is a check for you', g3.gates.some(g => g.kind === 'check'), JSON.stringify(g3.gates));
+  await open('/f/recaptcha'); const g4 = await agent('scan');
+  await open('/f/turnstile'); const g5 = await agent('scan');
+  check('check widgets by address and attribute: a visible reCAPTCHA (google.com/recaptcha) and Turnstile (challenges.cloudflare.com) on a page with no real form', g4.gates.some(g => g.kind === 'check') && g5.gates.some(g => g.kind === 'check'));
+  await open('/f/inform'); const g6 = await agent('fill', { values: VALUES });
+  check('a check inside a real form: the fields are filled, the check is left alone and named', !g6.refused && g6.inFormCheck && !g6.gates.length && await val('#a') === 'Asha' && (await br.js(`return getComputedStyle(document.querySelector('.h-captcha iframe')).outlineStyle;`)) !== 'solid');
+  await open('/f/badge'); const g7 = await agent('scan');
+  check('an invisible reCAPTCHA badge (as Greenhouse pages carry) is not a check', !g7.gates.length && !g7.inFormCheck);
+  await open('/f/embed'); const g8 = await agent('scan');
+  check('a form inside another site’s frame: named as a part that cannot be reached', g8.frames.length === 1 && g8.frames[0].host === 'job-boards.greenhouse.example' && !g8.isForm, JSON.stringify(g8.frames));
+
+  // ---- careers systems
+  await open('/f/greenhouse');
+  const gs = await agent('scan');
+  check('Greenhouse: recognised', gs.system === 'Greenhouse' && gs.isForm);
+  const gh = await agent('fill', { values: VALUES }); fillRates.greenhouse = rate('Greenhouse stand-in', gh);
+  check('Greenhouse: names, email, preferred name filled', await val('#first_name') === 'Asha' && await val('#last_name') === 'Verma' && await val('#email') === ME.email && await val('#preferred_name') === 'Asha');
+  check('Greenhouse: the phone fieldset’s "Country" is the dial code: India +91 chosen, national number in Phone', (await br.js('return window.__chosen.country;')) === 'India +91' && await val('#phone') === '98765 43210', `${await br.js('return window.__chosen.country;')} / ${await val('#phone')}`);
+  check('Greenhouse: location typed, the matching suggestion chosen', (await br.js(`return window.__chosen['candidate-location'];`)) === 'Bengaluru, Karnataka, India', await br.js(`return window.__chosen['candidate-location'];`));
+  check('Greenhouse: years select (3-5 years) and work authorisation (Yes) chosen in react-select menus', (await br.js('return window.__chosen.question_4;')) === '3-5 years' && (await br.js('return window.__chosen.question_8;')) === 'Yes');
+  check('Greenhouse: gender left, privacy notice not ticked, a two-question box and "why" left for you, résumé pointed at', !(await br.js('return window.__chosen.question_7;')) && !(await br.js(`return document.getElementById('question_6[]_1').checked;`)) && await val('#question_3') === '' && await val('#question_2') === '' && by(gh, 'Resume/CV').status === 'file' && by(gh, 'Cover Letter').status === 'file', JSON.stringify([by(gh, 'What city').kind, by(gh, 'Gender').status]));
+  check('Greenhouse: never submitted', (await br.js('return window.__clicks.submit;')) === 0);
+
+  await open('/f/lever');
+  const lv = await agent('fill', { values: VALUES }); fillRates.lever = rate('Lever stand-in', lv);
+  check('Lever: recognised; full name, email, phone, location, company and links filled', lv.system === 'Lever' && await val('[name=name]') === 'Asha Verma' && await val('[name=email]') === ME.email && await val('[name=phone]') === '+91 98765 43210' && await val('[name=location]') === 'Bengaluru, India' && await val('[name=org]') === 'Quillfeather Labs' && await val('[name="urls[LinkedIn]"]') === ME.linkedin && await val('[name="urls[GitHub]"]') === ME.github && await val('[name="urls[Portfolio]"]') === ME.portfolio, [await val('[name=name]'), await val('[name=location]')].join(' | '));
+  check('Lever: preferred name card filled; pronunciation and "why" left for you', await val('[name="cards[c1][field1]"]') === 'Asha' && await val('[name="cards[c1][field2]"]') === '' && await val('[name="cards[c2][field0]"]') === '');
+  check('Lever: the AI-notetaker consent and the citizenship question are not answered', await br.js(`return [...document.querySelectorAll('input[type=radio]')].every(r => !r.checked);`) && lv.fields.find(f => /notetakers/.test(f.label))?.cls === 'agreement' && lv.fields.find(f => /citizen/.test(f.label))?.cls === 'left');
+  check('Lever: the invisible hCaptcha div is not a check; Submit not clicked', !lv.gates.length && (await br.js('return window.__clicks.submit;')) === 0);
+
+  await open('/f/ashby');
+  const as = await agent('fill', { values: VALUES }); fillRates.ashby = rate('Ashby stand-in', as);
+  check('Ashby: recognised; name, email, phone, LinkedIn and location filled', as.system === 'Ashby' && await val('#_systemfield_name') === 'Asha Verma' && await val('#_systemfield_email') === ME.email && await val('[type=tel]') === '+91 98765 43210' && await val('[id^="1a2b3c4d"]') === ME.linkedin && await val('#_systemfield_location') === 'Bengaluru, India');
+  check('Ashby: yes/no buttons pressed (authorised: Yes, sponsorship: No)', (await br.js(`return [...document.querySelectorAll('._yesno_1')].map(g => [...g.querySelectorAll('button')].filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent).join()).join('|');`)) === 'Yes|No');
+  check('Ashby: gender select and "Why Acme?" left; résumé pointed at; Submit not clicked', await val('#_systemfield_eeoc_gender') === 'Select...' && await val('textarea') === '' && by(as, 'Resume').status === 'file' && (await br.js('return window.__clicks.submit;')) === 0);
+
+  await open('/f/workday');
+  const wd = await agent('fill', { values: VALUES }); fillRates.workday = rate('Workday stand-in', wd);
+  check('Workday: recognised; names, address, email and phone number filled', wd.system === 'Workday' && await val('#name--legalName--firstName') === 'Asha' && await val('#name--legalName--lastName') === 'Verma' && await val('#address--addressLine1') === '12 MG Road' && await val('#address--city') === 'Bengaluru' && await val('#address--postalCode') === '560001' && await val('#emailAddress--emailAddress') === ME.email);
+  check('Workday: listbox buttons for country (India) and state (Karnataka) chosen; device type left alone', (await br.js(`return [document.getElementById('country--country').textContent, document.getElementById('address--countryRegion').textContent, document.getElementById('phoneNumber--phoneType').textContent].join('|');`)) === 'India|Karnataka|Select One');
+  check('Workday: the dial-code search box is left for you, so the phone box gets the national number only', await val('#phoneNumber--phoneNumber') === '98765 43210' && by(wd, 'Country Phone Code').status === 'needs', await val('#phoneNumber--phoneNumber'));
+  check('Workday: "How did you hear" search and "previously worked here" left for you; Save and Continue never clicked', by(wd, 'How Did You Hear').status === 'needs' && !(await br.js(`return [...document.querySelectorAll('input[type=radio]')].some(r => r.checked);`)) && (await br.js('return window.__clicks.next;')) === 0);
+  check('no page threw an error', !br.errors.length, br.errors.slice(0, 3).join(' / '));
+
+  // ------------------------------------------------------------------ the real panel and options page, with a stand-in chrome API
+  const shot = async name => { const r = await br.send('Page.captureScreenshot', { format: 'png' }); const f = path.join(SHOTS, `${name}.png`); fs.writeFileSync(f, Buffer.from(r.result.data, 'base64')); return f; };
+  const inPanel = expr => br.js(`const d = document.querySelector('#panel').contentDocument; ${expr}`);
+  const inSite = expr => br.js(`const d = document.querySelector('#site').contentDocument; ${expr}`);
+  const withDetails = encodeURIComponent(JSON.stringify({ details: { ...ME, phone: ME.phone }, profile: { name: 'Asha Verma', skills: ['Python'], yearsExp: 3, label: 'Me' } }));
+  await br.goto(`${ORIGIN}/harness?fx=greenhouse&store=${withDetails}`);
+  const ready = await br.waitFor(`document.querySelector('#panel').contentDocument?.querySelector('#fillNow')`, 15000);
+  check('panel: on an application form it shows "Fill this form" as the one primary action', ready && (await inPanel(`return d.querySelectorAll('button.primary').length === 1 && d.querySelector('button.primary').id === 'fillNow' && /Application form/.test(d.querySelector('.fill-card').textContent);`)), await inPanel(`return d.querySelector('#main').innerText.slice(0, 300);`));
+  check('panel: names the careers system and how much My details can answer', /Greenhouse/.test(await inPanel(`return d.querySelector('.fill-card .sub').textContent;`)), await inPanel(`return d.querySelector('.fill-card .sub').textContent;`));
+  note('screenshot: panel on a form', await shot('panel-form'));
+  await inPanel(`d.querySelector('#fillNow').click(); return 1;`);
+  const filled = await br.waitFor(`/Filled \\d+ of \\d+/.test(document.querySelector('#panel').contentDocument.body.innerText)`, 20000);
+  check('panel: after one click it says "Filled N of M on this page" and lists what needs you', filled && /Filled \d+ of \d+/.test(await inPanel(`return d.body.innerText;`)) && (await inPanel(`return d.querySelectorAll('.fill-list a').length;`)) >= 3, (await inPanel(`return d.querySelector('.big')?.textContent;`)));
+  check('panel: the site was filled', (await inSite(`return d.querySelector('#first_name').value;`)) === 'Asha');
+  check('panel: "attach your résumé here" is in the list', /Resume\/CV\s*·?\s*attach your résumé here/.test(await inPanel(`return d.querySelector('.fill-list').innerText.replace(/\\n/g, ' ');`)), await inPanel(`return d.querySelector('.fill-list').innerText.slice(0, 300);`));
+  await inPanel(`[...d.querySelectorAll('.fill-list a')].find(a => /Why have you/.test(a.textContent)).click(); return 1;`); await sleep(400);
+  check('panel: a link in the list puts the cursor in that field on the page', (await inSite(`return d.activeElement && d.activeElement.id;`)) === 'question_2', await inSite(`return d.activeElement && d.activeElement.id;`));
+  const st1 = await br.js('return window.__store;');
+  check('panel: the record is kept in extension storage with the page and its questions', st1.applications?.length === 1 && st1.applications[0].pages[0].fields.length >= 10 && st1.applications[0].system === 'Greenhouse' && !('h-captcha' in st1), `${st1.applications?.[0]?.pages?.[0]?.fields?.length} questions`);
+  check('panel: "What this form asked" with Copy and Download', (await inPanel(`return !!d.querySelector('details.asked [data-copy]') && !!d.querySelector('details.asked [data-dl]');`)));
+  check('panel: no storage key ever holds a sensitive value', !JSON.stringify(st1).match(/hunter2|secret-pass|4111/));
+  await inPanel(`d.querySelector('details.asked').open = true; return 1;`);
+  note('screenshot: panel after filling', await shot('panel-filled'));
+  // you answer the notice period yourself... on Greenhouse there is none; use the plain form for the offer
+  await br.goto(`${ORIGIN}/harness?fx=plain&store=${encodeURIComponent(JSON.stringify({ details: ME }))}`);
+  await br.waitFor(`document.querySelector('#panel').contentDocument?.querySelector('#fillNow')`, 15000);
+  await inPanel(`d.querySelector('#fillNow').click(); return 1;`);
+  await br.waitFor(`/Filled \\d+ of/.test(document.querySelector('#panel').contentDocument.body.innerText)`, 20000);
+  await br.js(`document.querySelector('#site').contentDocument.querySelector('#notice').focus(); return 1;`); await br.send('Input.insertText', { text: '30 days' }); await sleep(150);
+  await br.js(`document.querySelector('#panel').src = '/ext/popup.html'; return 1;`);
+  const offered = await br.waitFor(`document.querySelector('#panel').contentDocument?.querySelector('.fill-offer')`, 15000);
+  check('panel: reopened after you typed a notice period, it offers one line: Remember ‘Notice period: 30 days’?', offered && /Remember ‘Notice period: 30 days’ for next time\?/.test(await inPanel(`return d.querySelector('.fill-offer').textContent;`)), offered ? await inPanel(`return d.querySelector('.fill-offer').textContent;`) : 'no offer');
+  note('screenshot: the remember offer', await shot('panel-remember'));
+  await inPanel(`d.querySelector('#offerYes').click(); return 1;`); await sleep(300);
+  const st2 = await br.js('return window.__store;');
+  check('panel: Yes saves it to My details; the record kept your typed value', st2.details.noticePeriod === '30 days' && st2.applications[0].pages[0].fields.find(f => f.kind === 'noticePeriod')?.value === '30 days');
+  // a sign-in page
+  await br.goto(`${ORIGIN}/harness?fx=login&store=${encodeURIComponent(JSON.stringify({ details: ME }))}`);
+  const gated = await br.waitFor(`document.querySelector('#panel').contentDocument?.querySelector('.fill-gate')`, 15000);
+  check('panel: on a sign-in page it says so politely and offers no Fill button', gated && /asking you to sign in/.test(await inPanel(`return d.querySelector('.fill-gate').textContent;`)) && !(await inPanel(`return !!d.querySelector('#fillNow');`)) && (await inSite(`return d.querySelector('#u').value;`)) === '');
+  note('screenshot: panel on a sign-in page', await shot('panel-signin'));
+  await br.goto(`${ORIGIN}/harness?fx=challenge&store=${encodeURIComponent(JSON.stringify({ details: ME }))}`);
+  const chk = await br.waitFor(`document.querySelector('#panel').contentDocument?.querySelector('.fill-gate')`, 15000);
+  check('panel: on a check page: "…asking you to complete a check. Do that, then click Fill this form."', chk && /complete a check\.\s*Do that, then click Fill this form\./.test(await inPanel(`return d.querySelector('.fill-gate').textContent;`)));
+  await br.goto(`${ORIGIN}/harness?fx=embed&store=${encodeURIComponent(JSON.stringify({ details: ME }))}`);
+  const emb = await br.waitFor(`document.querySelector('#panel').contentDocument?.querySelector('.fill-frame')`, 15000);
+  check('panel: a form in another site’s frame: names the site and offers to open it on its own', emb && /job-boards\.greenhouse\.example/.test(await inPanel(`return d.querySelector('.fill-frame').textContent;`)));
+  note('screenshot: panel with an unreachable frame', await shot('panel-frame'));
+  // no details yet
+  await br.goto(`${ORIGIN}/harness?fx=lever&store={}`);
+  await br.waitFor(`document.querySelector('#panel').contentDocument?.querySelector('#addDetails')`, 15000);
+  check('panel: with no details saved, the one primary action is "Add my details"', await inPanel(`return d.querySelector('button.primary')?.id === 'addDetails' && d.querySelectorAll('button.primary').length === 1;`));
+
+  // options page
+  await br.send('Emulation.setDeviceMetricsOverride', { width: 760, height: 2600, deviceScaleFactor: 1, mobile: false });
+  await br.goto(`${ORIGIN}/ext/options.html?store=${encodeURIComponent(JSON.stringify({ profile: { name: 'Asha Verma', skills: ['Python', 'SQL'], yearsExp: 3, label: 'Me' }, details: { email: ME.email }, applications: st2.applications }))}`);
+  await br.waitFor(`document.querySelector('#detailsForm input') && document.querySelector('#appList details')`, 10000);
+  check('options: empty boxes are prefilled from the Lookout profile and say so; saved ones are kept', (await br.js(`return document.querySelector('[name=firstName]').value + '|' + document.querySelector('[name=lastName]').value + '|' + document.querySelector('[name=email]').value + '|' + document.querySelector('[name=yearsExp]').value;`)) === `Asha|Verma|${ME.email}|3` && /Filled from your Lookout profile/.test(await br.js(`return document.querySelector('#prefillNote').textContent;`)));
+  check('options: past applications are listed with the same view, Copy, Download and Delete', (await br.js(`return document.querySelectorAll('#appList details.asked').length === 1 && !!document.querySelector('#appList [data-del]');`)));
+  await br.js(`document.querySelector('[name=phone]').value = '4111 1111 1111 1111'; document.querySelector('#saveDetails').click(); return 1;`); await sleep(300);
+  check('options: Save refuses a card number typed into a box, and says why', /looks like a card, bank or ID number/.test(await br.js(`return document.querySelector('#detailsMsg').textContent;`)) && !(await br.js('return window.__store.details.phone;')) && (await br.js('return window.__store.details.firstName;')) === 'Asha', await br.js(`return document.querySelector('#detailsMsg').textContent;`));
+  await br.js(`document.querySelector('#appList details').open = true; return 1;`);
+  check('options: My details has every group and only the kinds that may be saved', (await br.js(`return [...document.querySelectorAll('h3.grp')].map(h => h.textContent).join('|');`)) === 'Name|Contact|Address|Links|Work|Work authorisation|Education|Other' && (await br.js(`return document.querySelectorAll('#detailsForm [name]').length;`)) === STORABLE.length && !(await br.js(`return !!document.querySelector('#detailsForm [name=password], #detailsForm [name=dob], #detailsForm [name=gender], #detailsForm [name=govId]');`)));
+  check('options: says plainly where it is kept and that it is not encrypted', /On this computer only/.test(await br.js('return document.body.innerText;')) && /does not encrypt it/.test(await br.js('return document.body.innerText;')));
+  note('screenshot: options page', await shot('options'));
+  await br.js(`window.__store.key = 'pairing-key'; document.querySelector('#removeAll').click(); return 1;`); await sleep(300);
+  const st3 = await br.js('return window.__store;');
+  check('options: Remove everything deletes My details and every record; pairing stays', !st3.details && !st3.applications && !st3.declined && st3.key === 'pairing-key' && (await br.js(`return document.querySelector('#appList').textContent;`)).includes('None yet'), Object.keys(st3).join(','));
+} catch (e) {
+  check('the test run itself', false, e.stack?.split('\n').slice(0, 4).join(' | '));
+} finally {
+  const outside = br.outside.filter(u => !/^https:\/\/(www\.google\.com\/recaptcha|challenges\.cloudflare\.com|newassets\.hcaptcha\.com|challenge\.madeup-captcha\.test|job-boards\.greenhouse\.example)\//.test(u) && !/^http:\/\/127\.0\.0\.1:4173\//.test(u));
+  check('no request left this computer except the refused, never-loaded CAPTCHA and embed addresses and the panel asking for Lookout on its usual port', !outside.length, outside.slice(0, 5).join(' '));
+  await br.close(); server.close();
+}
+note('fill rates', Object.entries(fillRates).map(([k, v]) => `${k} ${v.f}/${v.n}`).join(', '));
+note('screenshots', SHOTS);
+process.exitCode = done() ? 1 : 0;

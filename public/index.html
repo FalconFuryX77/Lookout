@@ -5,30 +5,27 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lookout</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/app.css">
-<script>
-  // Apply saved look before first paint (no flash).
-  try { var t = JSON.parse(localStorage.getItem('lk2.theme')); if (t) document.documentElement.dataset.theme = t;
-        var d = JSON.parse(localStorage.getItem('lk2.density')); if (d) document.documentElement.dataset.density = d; } catch (e) {}
-</script>
+<link rel="stylesheet" href="/themes.css">
+<script src="/theme.js"></script>
 </head>
 <body>
 <div class="shell" id="shell">
   <!-- ============ SIDEBAR ============ -->
   <aside class="side" id="side">
-    <a class="brand" href="#jobs"><img src="/logo.svg" alt="" width="24" height="24"><span>Lookout</span></a>
+    <!-- the one mark (same drawing as logo.svg) beside the name in the serif title font -->
+    <a class="brand" href="#jobs"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#18241b"/><rect x="1" y="1" width="62" height="62" rx="14" fill="none" stroke="#ece8da" stroke-opacity=".13" stroke-width="2"/><circle cx="30" cy="34" r="19.5" fill="none" stroke="#a6dcae" stroke-opacity=".36" stroke-width="3"/><circle cx="30" cy="34" r="10.5" fill="none" stroke="#a6dcae" stroke-opacity=".6" stroke-width="3"/><path d="M30 34V14.5A19.5 19.5 0 0 1 47.95 26.38Z" fill="#a6dcae" fill-opacity=".3"/><path d="M30 34L47.95 26.38" stroke="#cdeccd" stroke-width="3.6" stroke-linecap="round"/><circle cx="30" cy="34" r="4.4" fill="#cdeccd"/><circle cx="44.5" cy="19.5" r="8.6" fill="#ff7a45" fill-opacity=".3"/><circle cx="44.5" cy="19.5" r="5.2" fill="#ff7a45"/></svg><span>Lookout</span></a>
     <button class="side-search" id="openPalette" title="Search or run a command (Ctrl K)"><i data-i="search"></i><span>Search</span><kbd>Ctrl K</kbd></button>
     <nav class="nav">
+      <a href="#foryou" data-view="foryou" title="For you: the roles picked for this profile"><i data-i="foryou"></i><span>For you</span><em id="nForYou"></em></a>
       <a href="#jobs" data-view="jobs" title="Jobs"><i data-i="inbox"></i><span>Jobs</span><em id="nJobs"></em></a>
       <a href="#signals" data-view="signals" title="Hiring signals"><i data-i="zap"></i><span>Signals</span><em id="nSignals"></em></a>
       <a href="#pipeline" data-view="pipeline" title="Pipeline"><i data-i="kanban"></i><span>Pipeline</span><em id="nPipeline"></em></a>
+      <a href="#approvals" data-view="approvals" title="Approvals: applications prepared for you, waiting for your yes"><i data-i="approvals"></i><span>Approvals</span><em id="nApprovals"></em></a>
       <a href="#sources" data-view="sources" title="Sources"><i data-i="radar"></i><span>Sources</span><em id="nSources"></em></a>
       <a href="#settings" data-view="settings" title="Settings"><i data-i="settings"></i><span>Settings</span></a>
     </nav>
-    <div class="side-sec">
+    <div class="side-sec" id="sideViews">
       <div class="side-h"><span>Saved views</span><button class="icon-btn sm" id="saveView" title="Save current filters as a view"><i data-i="plus"></i></button></div>
       <div id="views" class="views"></div>
     </div>
@@ -43,6 +40,7 @@
       <header class="bar">
         <button class="icon-btn only-m" id="menu"><i data-i="menu"></i></button>
         <h1><span id="viewTitle">Jobs</span><span class="h-count" id="viewCount"></span></h1>
+        <a class="btn sm ghost hidden" id="jobsBack" href="#jobs">Back to Jobs</a>
         <div class="search">
           <i data-i="search"></i>
           <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" title="intern python | go -senior">
@@ -51,6 +49,7 @@
         <button class="btn" id="openFilters" title="All filters (F)"><i data-i="sliders"></i><span>Filters</span><span class="count" id="fCount"></span></button>
       </header>
       <div class="strip">
+        <p class="fy-line" id="fyLine" aria-live="polite"></p>
         <div class="quick" id="quick"></div>
         <div class="chips" id="chips"></div>
         <button class="sortbtn" id="sortBtn"></button>
@@ -66,11 +65,16 @@
 
     <!-- SIGNALS -->
     <section class="view hidden" id="v-signals">
-      <header class="bar"><button class="icon-btn only-m" data-menu><i data-i="menu"></i></button><h1>Hiring signals</h1><span class="spacer"></span>
-        <div class="seg" id="sigSeg"><button data-v="news" class="on">Just raised</button><button data-v="yc">YC</button><button data-v="open">Hiring now</button><button data-v="all">All</button></div></header>
-      <div class="niches" id="niches"></div>
-      <p class="lede">Startups that just raised. Their careers pages are checked every 2 minutes.</p>
-      <div class="table-wrap"><table class="tbl" id="sigTable"></table></div>
+      <header class="bar"><button class="icon-btn only-m" data-menu><i data-i="menu"></i></button><h1>Hiring signals</h1></header>
+      <div class="sig-scroll">
+        <p class="lede" style="max-width:820px">Companies that recently raised money or joined YC, and whether they have posted roles yet. Each fact links to where it was reported, and each company to its own site.</p>
+        <div class="pred" id="pred"></div>
+        <div class="sig-head"><h4>Every company Lookout tracks</h4><span class="muted small" id="sigCount"></span><span class="spacer"></span>
+          <div class="seg" id="sigSeg"><button data-v="news" class="on">Just raised</button><button data-v="yc">YC</button><button data-v="open">Has open roles</button><button data-v="all">All</button></div></div>
+        <div class="table-wrap"><table class="tbl" id="sigTable"></table></div>
+        <div class="pred-more" id="sigMore"></div>
+        <div class="niches" id="niches"></div>
+      </div>
     </section>
 
     <!-- PIPELINE -->
@@ -78,6 +82,31 @@
       <header class="bar"><button class="icon-btn only-m" data-menu><i data-i="menu"></i></button><h1>Pipeline</h1><div class="pipe-stats" id="pipeStats"></div></header>
       <div class="kanban" id="kanban"></div>
       <div class="pipe-hidden" id="pipeHidden"></div>
+    </section>
+
+    <!-- APPROVALS: applications a person's own agent prepared, held for their yes; and the record of what was sent -->
+    <section class="view hidden" id="v-approvals">
+      <header class="bar"><button class="icon-btn only-m" data-menu><i data-i="menu"></i></button><h1>Approvals<span class="h-count" id="apprCount"></span></h1></header>
+      <div class="scroll">
+        <p class="lede" style="margin:0 0 4px">Applications your agent has prepared and is holding for you. Nothing here has been sent. Approve one and Lookout opens the employer's form, for you to fill and send; with the extension, its Fill this form button can use the answers prepared here.</p>
+        <p class="fine" id="apprRule" style="margin:0 0 16px"></p>
+        <div id="apprFull" class="appr-list"></div>
+        <div class="empty-box" id="apprEmpty" hidden><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text3)" aria-hidden="true"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></svg>
+          <h3>Nothing is waiting for you</h3><p id="apprEmptyText">When your agent prepares an application, with a tailored CV, a cover letter and the form's answers, it waits here until you approve it. With Apply for me on, only the ones outside your limits come here.</p>
+          <div class="form-foot" style="justify-content:center"><a class="btn primary" href="#foryou">See For you</a><button type="button" class="btn" data-to="applyCard">Applying settings</button></div></div>
+        <div class="card" id="apprRecord" style="margin-top:28px">
+          <div class="card-h"><h3>Everything sent</h3><span class="muted" id="apprRecordN"></span></div>
+          <p class="fine" style="margin-top:0">A record of every application form your agent filled, sent or stopped at for you: what each page asked, what was entered, by whom, and whether it was sent. Values of passwords, codes, card, bank and ID numbers and personal questions are never kept.</p>
+          <div id="apprRecordList"></div>
+        </div>
+        <details class="hid" id="apprDecided"><summary></summary><div class="hid-list" id="apprDecidedList"></div></details>
+      </div>
+    </section>
+
+    <!-- A COMPANY: its own page (#company:<name>), with its reputation, hiring history and open roles -->
+    <section class="view hidden" id="v-company">
+      <header class="bar"><button class="icon-btn only-m" data-menu><i data-i="menu"></i></button><h1 id="coTitle"></h1><a class="btn sm ghost co-back" id="coBack" href="#jobs">Back to Jobs</a></header>
+      <div class="scroll" id="coPage"></div>
     </section>
 
     <!-- SOURCES -->
@@ -115,24 +144,34 @@
     <section class="view hidden" id="v-settings">
       <header class="bar"><button class="icon-btn only-m" data-menu><i data-i="menu"></i></button><h1>Settings</h1></header>
       <div class="set-wrap">
-        <nav class="set-nav" id="setNav" aria-label="Settings sections"></nav>
+        <!-- Settings in five groups, as tabs inside the page (never a second sidebar), the Guide, and Find a setting.
+             Which card is in which group, and in what order: SET_GROUPS in app.js. -->
+        <div class="sx-top" id="setTop">
+          <div class="seg sx-tabs" id="setTabs" role="tablist" aria-label="Settings groups"></div>
+          <button type="button" class="link sx-guide" id="setGuide" data-group-to="guide">Guide</button>
+          <label class="sx-find"><i data-i="search"></i><input type="search" id="setFind" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off" spellcheck="false"></label>
+        </div>
       <div class="scroll settings" id="setScroll">
+        <div class="sx-setup" id="setSetup" data-set="setup" hidden></div>
+        <div class="card sx-found" id="setFound" data-set="found" hidden><div class="card-h"><h3 id="setFoundH"></h3><button type="button" class="link" id="setFindClear">Clear the search</button></div><p class="fine" id="setFoundNote" style="margin:0"></p></div>
         <form id="profileForm" class="card form" data-nav="Profile">
           <div class="card-h"><h3>Profile</h3>
             <div class="prof-bar"><select id="profSel" title="Switch profile"></select><button type="button" class="btn sm" id="profNew">New</button><button type="button" class="btn sm ghost" id="profRename">Rename</button><button type="button" class="btn sm ghost" id="profDel">Delete</button></div></div>
-          <p class="fine" style="margin:-6px 0 14px">Each profile has its own résumé, skills, saved views and pipeline. Roles are ranked against the open one.</p>
+          <p class="fine sx-lead">Each profile has its own résumé, alerts and pipeline. <button type="button" class="link sx-gl" data-guide="Profiles">More in the guide</button></p>
           <div class="drop" id="cvDrop">
             <input type="file" id="cvFile" accept=".pdf,.docx,.txt,.md,application/pdf" hidden>
-            <div><b>Import your résumé</b><span>PDF, Word (.docx) or text. It is read on this computer and never uploaded. <em id="cvNote"></em></span></div>
+            <div><b>Import your résumé</b><span>PDF, Word (.docx) or text. It is read on this computer and not sent anywhere. <em id="cvNote"></em></span></div>
             <div class="drop-act"><button type="button" class="btn" id="cvPick">Choose file</button><button type="button" class="link small" id="cvPaste">Paste text instead</button></div>
           </div>
           <p class="muted small" id="cvMsg" style="margin:8px 0 16px;min-height:1.2em"></p>
+          <p class="muted small" id="srcNow" style="margin:-8px 0 16px" hidden></p>
+          <div class="read-back" id="cvRead" hidden></div>
           <div class="row2"><label>Name<input name="name" maxlength="80"></label><label>Headline<input name="headline" maxlength="120" placeholder="Computer science undergraduate"></label></div>
           <div class="row2"><label>Email<input name="email" type="email" maxlength="120"></label><label>Portfolio or personal site<input name="portfolio" maxlength="300" placeholder="yourname.dev" autocomplete="off" spellcheck="false"></label></div>
           <div class="row2"><label>GitHub<input name="github" maxlength="200" placeholder="github.com/your-name" autocomplete="off" spellcheck="false"></label><label>LinkedIn<input name="linkedin" maxlength="200" placeholder="linkedin.com/in/your-name" autocomplete="off" spellcheck="false"></label></div>
           <label>Other links <span class="muted">one per line: Kaggle, Hugging Face, LeetCode, Devpost, a blog…</span><textarea name="otherLinks" rows="2" spellcheck="false"></textarea></label>
           <div class="scanbox" id="scanBox">
-            <div class="scan-head"><div><b>Scan my links</b><span>Reads your GitHub repositories, your site and the links above for skills and projects, on this computer. Nothing is added until you say so.</span></div>
+            <div class="scan-head"><div><b>Scan my links</b><span>Finds skills and projects, on this computer. Nothing is added until you say so.</span></div>
               <div class="scan-act"><button type="button" class="btn primary" id="scanBtn">Scan my links</button><button type="button" class="btn" id="liPick" title="On LinkedIn: More → Save to PDF, then pick that file here">Import LinkedIn PDF</button><input type="file" id="liFile" accept=".pdf,application/pdf" hidden></div></div>
             <p class="muted small" id="scanMsg"></p>
             <div id="scanOut"></div>
@@ -142,59 +181,244 @@
             <div class="chipset edit" id="skillChips"></div>
             <input name="skillAdd" id="skillAdd" placeholder="Add a skill and press Enter" autocomplete="off" spellcheck="false">
           </label>
-          <div class="row3"><label>Years of experience<input name="yearsExp" type="number" min="0" max="50" step="0.5" placeholder="0"></label>
+          <div class="row3"><label>Years of experience<input name="yearsExp" type="number" min="0" max="50" step="0.5" placeholder="0"><small class="years-use" id="yearsUse" hidden></small></label>
             <label>Highest degree<select name="degree"><option value="">Not set</option><option>School</option><option>Diploma</option><option>Bachelor</option><option>Master</option><option>PhD</option></select></label>
             <label>Graduation year<input name="gradYear" type="number" min="1970" max="2100" placeholder="2027"></label></div>
-          <label>Education<textarea name="education" rows="2" placeholder="One per line: B.Tech Computer Science, IIT Delhi, 2023–2027"></textarea></label>
+          <div class="years-from" id="yearsFrom"></div>
+          <div class="row2"><label>City <span class="muted">shown on your CVs if you choose</span><input name="city" maxlength="60" placeholder="Bengaluru" autocomplete="address-level2"></label>
+          <label id="countryRow">Country you live in <span class="muted">where you may work without a visa</span><select name="country" autocomplete="country-name"><option value="">Not set</option></select></label></div>
+          <!-- one kind of picker in Profile: the app's own dropdown, and chips with an "Add" dropdown for several (the stored lists are kept in the hidden inputs) -->
+          <div class="row2"><div class="pick-field"><span class="pick-lab">My citizenship <span class="muted">Not stated: the country you live in stands in</span></span><select id="citizenSel" aria-label="My citizenship"></select><span class="chipset edit pick-chips" id="citizenMore"></span><input type="hidden" name="citizenship"></div>
+            <div class="pick-field"><span class="pick-lab">Countries I may also work in</span><span class="chipset edit pick-chips" id="mayWorkChips"></span><select id="mayWorkAdd" aria-label="Add a country you may also work in"></select><input type="hidden" name="mayWorkIn"></div></div>
+          <div class="pick-field"><span class="pick-lab">Languages I work in <span class="muted">none chosen means English</span></span><span class="chipset edit pick-chips" id="langChips"></span>
+            <span class="pick-row"><select id="langAdd" aria-label="Add a language"></select><input id="langOther" placeholder="Type the language" maxlength="40" autocomplete="off" hidden aria-label="Another language"><button type="button" class="btn sm" id="langOtherAdd" hidden>Add</button></span><input type="hidden" name="languages"></div>
+          <!-- Education: a list of entries, each a row that opens to its fields (public/person.mjs editEntry); the text lines stay in the hidden box -->
+          <div class="ent-box" id="eduBox"><div class="ent-h"><span class="pick-lab">Education</span><button type="button" class="btn sm" id="eduAdd">Add education</button></div><div id="eduList"></div><textarea name="education" hidden></textarea></div>
           <label>Experience<textarea name="experience" rows="3" placeholder="One per line: Software Engineering Intern, Razorpay (May 2025 – Jul 2025)"></textarea></label>
           <label>Projects<textarea name="projects" rows="3" placeholder="One per line: Project name (2026) · Flutter, FastAPI, WebRTC"></textarea></label>
-          <label class="check"><input type="checkbox" name="strictFit" checked><span>Hide roles that ask for more experience than I have (more than a year above mine, or senior titles)</span></label>
           <label>Pitch<textarea name="pitch" rows="3" placeholder="Two or three lines about you. Used when drafting outreach emails."></textarea></label>
-          <div class="form-foot"><button class="btn primary">Save</button><button type="button" class="btn" id="rankNow">Show best matches</button><span class="muted small" id="profileMsg"></span></div>
+          <div class="pref" id="tplRow"><span><b>Your CV template</b><small>Your agent lays out each tailored CV like this one. Without it, Lookout's own layout is used.</small><small class="muted" id="tplNow"></small></span>
+            <span class="drop-act"><input type="file" id="tplFile" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden><button type="button" class="btn sm" id="tplPick">Choose file</button><button type="button" class="btn sm ghost" id="tplDel" hidden>Remove</button></span></div>
+          <div class="pref" id="cvChooseRow"><span><b>Who chooses what goes on a tailored CV</b><small id="cvChooseHint"></small></span>
+            <div class="seg" id="cvChooseSeg"><button type="button" data-v="agent">Agent decides</button><button type="button" data-v="assist">Agent assists</button><button type="button" data-v="you">You decide</button></div></div>
+          <div class="pref" id="cvDeleteRow"><span><b>Delete tailored CVs after a role is finished</b><small>Saves a little space. What was sent stays in the record.</small></span><input type="checkbox" class="switch" name="cvDelete" aria-label="Delete tailored CVs after a role is finished"></div>
+          <div class="pref" id="cvShowRow"><span><b>On my CV, show</b><small>At the top of every CV your agent makes. Off items stay off your CVs.</small></span>
+            <span class="drop-act" style="flex-wrap:wrap;justify-content:flex-end;max-width:460px;row-gap:10px"><label class="check"><input type="checkbox" name="cvShow_email"><span>Email</span></label><label class="check"><input type="checkbox" name="cvShow_phone"><span>Phone</span></label><label class="check"><input type="checkbox" name="cvShow_location"><span>Location</span></label><label class="check"><input type="checkbox" name="cvShow_linkedin"><span>LinkedIn</span></label><label class="check"><input type="checkbox" name="cvShow_github"><span>GitHub</span></label><label class="check"><input type="checkbox" name="cvShow_site"><span>My site</span></label></span></div>
+          <div class="form-foot"><button class="btn primary">Save</button><button type="button" class="btn" id="rankNow">Show best matches</button><span class="muted small" id="profileMsg"></span><span style="flex:1"></span><button type="button" class="btn ghost danger" data-clear="profile" title="Empty every field of this profile in one click, ready for a new résumé. Your pipeline, saved views and blocked companies stay. Can be undone.">Clear profile</button></div>
         </form>
         <div class="card form" id="learnCard" data-nav="Matching">
-          <div class="card-h"><h3>Best match learns from you</h3><label class="switch"><input type="checkbox" id="learnToggle"><span></span></label></div>
-          <p class="fine" style="margin-top:0">Roles you save, apply to or contact count for; roles you hide count against. Best match then leans toward roles like the ones you go for. It is worked out in this window from your own pipeline, and nothing is sent anywhere.</p>
+          <div class="card-h"><h3>Best match learns from you</h3><input type="checkbox" class="switch" id="learnToggle" aria-label="Best match learns from you"></div>
+          <p class="fine sx-lead">Leans toward roles like the ones you save or apply to. Never a close call above a fit. <button type="button" class="link sx-gl" data-guide="How roles are chosen">More in the guide</button></p>
           <p class="muted small" id="learnMsg" style="margin:0"></p>
+        </div>
+        <form class="card form" id="chooseCard" data-nav="Choosing roles">
+          <div class="card-h"><h3>How roles are chosen</h3><span class="muted" id="chWho"></span></div>
+          <p class="fine" id="chBuilt" style="margin:0 0 4px"></p>
+          <div class="sub-h">Your experience</div>
+          <div class="pref"><span><b>Years of experience I have</b><small>From your résumé. The line below counts from it.</small></span><span class="unit"><input type="number" name="yearsHave" min="0" max="50" step="0.5" aria-label="Years of experience I have">years</span></div>
+          <div class="pref"><span><b>Experience asked for</b><small>Exactly this many above yours is a close call; more is set aside.</small></span><span class="unit"><input type="number" name="yearsAbove" min="0" max="40" step="1" aria-label="Years above mine">years above mine</span></div>
+          <div class="pref stack"><span><b>Always hide these titles</b><small>A title with one of these words is set aside.</small></span><div class="chip-edit"><div class="chipset edit" data-chips="hideTitles"></div><input data-add="hideTitles" placeholder="Add a title and press Enter" autocomplete="off" spellcheck="false" aria-label="Add a title to always hide"></div></div>
+          <div class="pref"><span><b>Show internships anyway</b><small>Internships are set aside once you have 3 or more years of paid work and are not studying.</small></span><input type="checkbox" class="switch" name="internsAnyway" aria-label="Show internships anyway"></div>
+          <div class="sub-h">Where</div>
+          <div class="pref"><span><b>I want remote roles</b><small>A remote role open to your country, or to anywhere, stays in For you.</small></span><input type="checkbox" class="switch" name="alwaysRemote" aria-label="I want remote roles"></div>
+          <div class="pref"><span><b>Also show roles in other countries</b><small>Off: roles only in countries where you may not work leave For you and alerts.</small></span><input type="checkbox" class="switch" name="showAbroad" aria-label="Also show roles in other countries"></div>
+          <div class="sub-h">Kinds of work</div>
+          <div class="pref stack"><span><b>Your kinds of work</b><small>Read from your profile; roles of these kinds come first. Removing one moves it to Not for me.</small></span><div class="chip-edit"><div class="chipset edit" data-chips="roleKinds"></div><span class="kind-why" id="kindWhy" aria-live="polite"></span><div id="kindSuggest"></div><input data-add="roleKinds" list="kindList" placeholder="Add a kind of work and press Enter" autocomplete="off" spellcheck="false" aria-label="Add a kind of work"></div></div>
+          <div class="pref"><span><b>Only my kinds</b><small>On: computing roles of other kinds leave For you and alerts. Off: they come after yours.</small></span><input type="checkbox" class="switch" name="onlyMine" aria-label="Only my kinds"></div>
+          <div class="pref stack"><span><b>Not for me</b><small>Roles of these kinds are set aside.</small></span><div class="chip-edit"><div class="chipset edit" data-chips="avoidKinds"></div><input data-add="avoidKinds" list="kindList" placeholder="Add a kind of work and press Enter" autocomplete="off" spellcheck="false" aria-label="Add a kind of work that is not for you"></div></div>
+          <datalist id="kindList"></datalist>
+          <div class="pref"><span><b>Hide unpaid roles</b><small>Off: a role that says it is unpaid is labelled Unpaid.</small></span><input type="checkbox" class="switch" name="hideUnpaid" aria-label="Hide unpaid roles"></div>
+          <div class="sub-h" id="asideHead">What this set aside this week</div>
+          <div id="chAside"></div>
+          <div class="form-foot" style="margin-top:22px"><button class="btn primary">Save</button><button type="button" class="btn" id="chRebuild">Rebuild from my profile</button><span class="muted small" id="chMsg">Rebuilding sets the values above again from your profile. Can be undone.</span></div>
+        </form>
+        <!-- Your keywords, your rules and Lookout's own rules (public/yours.mjs, RULES.md 4.9): each change takes effect at once -->
+        <div class="card form" id="kwCard" data-nav="Keywords">
+          <div class="card-h"><h3>Your keywords</h3><span class="muted" id="kwWho"></span></div>
+          <p class="fine sx-lead">Whole words in the title or the posting. “Never show” wins. <button type="button" class="link sx-gl" data-guide="Your keywords and your rules">More in the guide</button></p>
+          <div class="pref stack"><span><b>Also look for</b><small id="kwAlsoN"></small></span><div class="chip-edit"><div class="chipset edit" id="kwAlso"></div><div class="inline-form"><input id="kwAlsoIn" placeholder="Add a word or phrase and press Enter" autocomplete="off" spellcheck="false" aria-label="Add a keyword to also look for" style="max-width:none;flex:1"><button type="button" class="btn sm" data-kwtry="also">Try it</button></div></div></div>
+          <div class="pref stack"><span><b>Never show</b><small id="kwNeverN"></small></span><div class="chip-edit"><div class="chipset edit" id="kwNever"></div><div class="inline-form"><input id="kwNeverIn" placeholder="Add a word or phrase and press Enter" autocomplete="off" spellcheck="false" aria-label="Add a keyword never to show" style="max-width:none;flex:1"><button type="button" class="btn sm" data-kwtry="never">Try it</button></div></div></div>
+          <div id="kwTry"></div>
+          <p class="muted small" id="kwMsg" style="margin:8px 0 0;min-height:1.2em"></p>
+        </div>
+        <div class="card form" id="rulesCard" data-nav="Your rules">
+          <div class="card-h"><h3>Your rules</h3><button type="button" class="btn sm" id="ruleNew">New rule</button></div>
+          <p class="fine sx-lead">After Lookout's own rules, in this order. <button type="button" class="link sx-gl" data-guide="Your keywords and your rules">More in the guide</button></p>
+          <p class="fine" id="rulesLimits" style="margin:0 0 10px"></p>
+          <div id="ruleList"></div>
+          <div id="ruleEdit" hidden></div>
+          <p class="muted small" id="ruleMsg" style="margin:8px 0 0;min-height:1.2em"></p>
+        </div>
+        <div class="card form" id="baseCard" data-nav="Lookout's rules">
+          <div class="card-h"><h3>Lookout's rules</h3><span class="muted" id="baseWho"></span></div>
+          <p class="fine sx-lead">Checked first, for every role. A change takes effect at once.</p>
+          <div id="baseRows"></div>
+          <p class="muted small" id="baseMsg" style="margin:8px 0 0;min-height:1.2em"></p>
         </div>
         <form id="pushForm" class="card form" data-nav="Phone alerts">
           <div class="card-h"><h3>Phone alerts</h3><span class="muted">Free, via the ntfy app</span></div>
-          <ol class="steps"><li>Install <b>ntfy</b> and subscribe to a topic like <code id="topicIdea"></code></li><li>Enter it here and send a test.</li><li>Turn on the bell for a saved view.</li></ol>
-          <div class="row2"><label>Topic<input name="ntfyTopic" pattern="[A-Za-z0-9_-]{1,64}"></label><label>Server<input name="ntfyServer" placeholder="https://ntfy.sh"></label></div>
-          <div class="row2"><label>Access token (optional)<input name="ntfyToken" type="password" autocomplete="off"></label><label>Quiet hours (optional)<input name="quietHours" placeholder="23:30-07:00"></label></div>
+          <p class="fine" id="pushWho" style="margin-top:0"></p>
+          <p class="fine sx-lead">Install the free ntfy app, subscribe to a topic such as <code id="topicIdea"></code>, enter it here and send a test. <button type="button" class="link sx-gl" data-guide="Phone alerts">More in the guide</button></p>
+          <div class="row2"><label>Topic <span class="muted">long and random: anyone who guesses it can read it</span><input name="ntfyTopic" pattern="[A-Za-z0-9_-]{1,64}"></label><label>Server<input name="ntfyServer" placeholder="https://ntfy.sh"></label></div>
+          <div class="row2"><label>Access token (optional)<input name="ntfyToken" type="password" autocomplete="off"></label></div>
           <label class="check"><input type="checkbox" name="desktopNotify"><span>Desktop notifications too</span></label>
-          <div class="form-foot"><button class="btn primary">Save</button><button type="button" class="btn" id="testPush">Send test</button><span class="muted small" id="pushMsg"></span></div>
-          <p class="fine">Public ntfy topics can be read by anyone who guesses the name, so pick a long random one.</p>
+          <div class="form-foot"><button class="btn primary">Save</button><button type="button" class="btn" id="testPush">Send test</button><span class="muted small" id="pushMsg"></span><span style="flex:1"></span><button type="button" class="btn ghost danger" data-clear="alerts" title="Remove the topic, server, token and quiet hours in one click. Nothing is sent after that. Can be undone.">Clear</button></div>
         </form>
+        <div class="card form" id="loudCard" data-nav="How loud">
+          <div class="card-h"><h3 id="loudHead">How loud</h3><span class="muted">Saved as you choose</span></div>
+          <p class="fine sx-lead">How strongly each kind of role reaches your phone. The tone itself is set in the ntfy app. <button type="button" class="link sx-gl" data-guide="Phone alerts">More in the guide</button></p>
+          <div id="loudRows"></div>
+          <p class="fine loud-help" id="loudHelp" aria-live="polite"></p>
+          <p class="muted small" id="loudMsg" style="margin:8px 0 0;min-height:1.2em"></p>
+        </div>
+        <!-- When to alert (src/pacing.mjs, R-4.8-07): how many alerts with sound a day, and quiet hours (off unless set, D22) -->
+        <form id="whenForm" class="card form" data-nav="When to alert">
+          <div class="card-h"><h3>When to alert</h3><span class="muted">Saved as you change it</span></div>
+          <p class="fine sx-lead">At most one alert with sound an hour. Nothing is dropped: what waits comes later in one roundup. <button type="button" class="link sx-gl" data-guide="Phone alerts">More in the guide</button></p>
+          <div class="pref"><span><b>Alerts with sound a day</b><small>More go in a roundup at 7 pm. 0 means no limit. Min and Low are never counted.</small></span><span class="unit"><input type="number" id="alertDaily" name="alertDaily" min="0" max="50" step="1" aria-label="Alerts with sound a day">a day</span></div>
+          <div class="pref"><span><b>Quiet hours</b><small id="quietHint">Alerts wait, then come in one roundup when quiet hours end.</small></span><span class="quiet-ctl"><input name="quietHours" id="quietHours" placeholder="22:00-07:00" aria-label="Quiet hours, like 22:00-07:00"><input type="checkbox" class="switch" id="quietOn" aria-label="Quiet hours"></span></div>
+          <p class="muted small" id="whenMsg" style="margin:8px 0 0;min-height:1.2em"></p>
+        </form>
+        <form id="aiForm" class="card form" data-nav="AI">
+          <div class="card-h"><h3>AI</h3><span class="muted" id="aiStatus"></span></div>
+          <p class="fine sx-lead">Lookout's rules decide which roles fit you, with or without AI. What AI writes is labelled as AI's.</p>
+          <div class="choice" id="agentChoice">
+            <div class="list-row"><div><b>Connect your agent</b><span>Claude Code, Cursor, Gemini CLI or Codex, on your own account. No key is kept here.</span></div><span class="tag good" id="agentInUse" hidden>In use</span></div>
+            <p class="fine sx-lead">Run this in a terminal on this computer, then restart your agent and ask it to “check Lookout”. <button type="button" class="link sx-gl" data-guide="Using your own AI agent">More in the guide</button></p>
+            <div class="keyrow"><code id="agentCmd" title="The command that works on this computer"></code><button type="button" class="btn sm" id="agentCopy">Copy</button></div>
+            <p class="status-line" id="agentLine"><span class="dot"></span><span>Not connected yet</span></p>
+            <div class="pref" style="margin-top:8px"><span><b>Let my agent use my contact details to fill forms</b><small>Name, email, phone and links. Off: it never sees them.</small></span><input type="checkbox" class="switch" id="agentContact" aria-label="Let my agent use my contact details to fill forms"></div>
+            <!-- Let Lookout start your agent (src/runagent.mjs): off until switched on; this computer's setting, not a profile's -->
+            <div class="pref" id="runRow"><span><b>Let Lookout start your agent</b><small id="runWhy">In the background, for a task you ask for.</small></span><input type="checkbox" class="switch" id="runOn" aria-label="Let Lookout start your agent"></div>
+            <div id="runMore" hidden>
+              <p class="fine sx-lead">For a reputation it may only search and read the web and save what it found into Lookout. It cannot run commands or change files. For a tuning review, a CV or an application it has no web tools, only the Lookout tools that task needs.</p>
+              <div class="pref stack"><span><b>Which program</b><small id="runProg"></small></span><div class="seg" id="runProgSeg"><button type="button" data-v="claude" class="on">Claude Code</button><button type="button" data-v="gemini" disabled>Gemini CLI<span class="need">not supported yet</span></button><button type="button" data-v="codex" disabled>Codex<span class="need">not supported yet</span></button></div></div>
+              <p class="fine" style="margin:0 0 4px" id="runModel">Model: Sonnet</p>
+              <div class="pref"><span><b>Most runs a day</b><small>Counted from midnight. A run starts when you ask for one, or for a tuning review (Keeping the rules sharp).</small></span><span class="unit"><input type="number" id="runPerDay" min="1" max="100" step="1" aria-label="Most runs a day">runs</span></div>
+              <div class="pref"><span><b>Longest a run may take</b><small>Lookout stops the run after this, whatever it is doing.</small></span><span class="unit"><input type="number" id="runMinutes" min="1" max="30" step="1" aria-label="Longest a run may take, in minutes">minutes</span></div>
+              <div class="pref"><span><b>Most a run may spend</b><small>The program's own estimate, on your own plan or credits.</small></span><span class="unit">$<input type="number" id="runBudget" min="0.05" max="10" step="0.05" aria-label="Most a run may spend, in US dollars">a run</span></div>
+              <p class="fine" id="runKinds" style="margin:0 0 4px"></p>
+              <div class="sub-h">What Lookout may start it for</div>
+              <div class="pref"><span><b>Looking up a company's reputation</b><small>When you press Look up reputation on a company.</small></span><input type="checkbox" class="switch" id="runRep" aria-label="Looking up a company's reputation"></div>
+              <div class="pref"><span><b>Making a CV for a role</b><small>When you press Make my CV for this role in a role.</small></span><input type="checkbox" class="switch" id="runCv" aria-label="Making a CV for a role"></div>
+              <div class="pref"><span><b>Preparing an application</b><small>When you press Prepare this application in a role. It only prepares: the package waits in Approvals.</small></span><input type="checkbox" class="switch" id="runPrep" aria-label="Preparing an application"></div>
+              <div class="pref"><span><b>A tuning review</b><small>As often as Keeping the rules sharp says, below.</small></span><a class="link" href="#" data-to="tuneCard">How often</a></div>
+            </div>
+            <div id="runLog" hidden><div class="sub-h">Runs</div><div id="runList"></div></div>
+            <div class="form-foot" style="margin-top:4px"><span class="muted small" id="agentMsg"></span><span style="flex:1"></span><button type="button" class="btn ghost danger" id="agentOff" title="Make a new agent key. Every agent connected with the old one is cut off until you run the command again.">Disconnect</button></div>
+          </div>
+          <div class="choice" id="keyChoice">
+            <div class="list-row"><div><b>Or connect an API key</b><span>A Google Gemini key of your own. Lookout sends each request to Google itself.</span></div><span class="tag good" id="aiInUse" hidden>In use</span></div>
+            <ul class="sx-can-list sx-cannot" id="keyLimits"><li>Cannot prepare or send applications, or fill in forms</li><li>A free key cannot search the web, so it cannot look up reputations</li><li>On a free key, Google may use what is sent</li></ul>
+            <div class="row2"><label>Gemini API key<input name="geminiKey" type="password" autocomplete="off"></label><label>Model<select name="aiModel" id="aiModelSel"></select></label></div>
+            <div class="pref"><span><b>Daily AI limit</b><small>Requests to Gemini a day, for every profile together.</small></span><span class="unit"><input type="number" name="aiBudget" form="chooseCard" min="0" max="5000" step="1" style="width:96px" aria-label="Daily AI limit">requests</span></div>
+            <div class="form-foot"><button type="button" class="btn" id="aiTest">Test key</button><span class="muted small" id="aiMsg"></span></div>
+            <p class="status-line" id="aiLine"><span class="dot"></span><span></span></p>
+          </div>
+          <div class="pref" id="aiSent"><span><b>What is sent, and to whom</b><small>Never your résumé, email, phone or links. The key stays on this computer. <button type="button" class="link sx-gl" data-guide="Your data and what leaves this computer">More in the guide</button></small></span></div>
+          <div class="sub-h">Last 30 days</div>
+          <div class="list-row" style="border-top:0;padding-top:0"><div><b id="aiUseN"></b><span id="aiUseSub"></span></div></div>
+          <div class="form-foot"><button class="btn primary">Save</button><span style="flex:1"></span><button type="button" class="btn ghost danger" data-clear="ai" title="Remove the Gemini key, and set the model and daily limit back, in one click. Lookout’s rules decide every role either way. Can be undone.">Clear</button></div>
+        </form>
+        <div class="card" id="aiCanCard" data-nav="What each can do">
+          <div class="card-h"><h3>What each can do</h3></div>
+          <table class="sx-can" data-find="agent api key compare reputation applications pays">
+            <thead><tr><th></th><th>Your agent</th><th>API key</th></tr></thead>
+            <tbody>
+              <tr><td>Look up a company's reputation</td><td><span class="sx-yes">Yes</span></td><td>Only on a paid key</td></tr>
+              <tr><td>Write a tailored CV, a cover letter, a form's answers</td><td><span class="sx-yes">Yes</span></td><td>No</td></tr>
+              <tr><td>Send applications</td><td><span class="sx-yes">If you allow it</span></td><td>No</td></tr>
+              <tr><td>Who pays</td><td>Your own plan</td><td>Free, or Google's billing</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <form class="card form" id="applyCard" data-nav="Applying">
+          <div class="card-h"><h3>Applying</h3><span class="muted" id="apWho"></span></div>
+          <p class="fine sx-lead">Your connected agent can prepare an application: a tailored CV, a cover letter and the form's answers. <button type="button" class="link sx-gl" data-guide="Using your own AI agent">More in the guide</button></p>
+          <div class="pref"><span><b>When an application is ready</b><small>Ask me first puts it in Approvals. Apply for me sends it within the limits below.</small></span><div class="seg" id="apMode"><button type="button" data-v="ask">Ask me first</button><button type="button" data-v="auto">Apply for me</button></div></div>
+          <p class="ai-note" id="apWarn"><i data-i="info"></i><span><b>What Apply for me means.</b> Your own agent fills in and sends applications in your name. A sent application cannot be recalled. Some employers' terms do not allow automated applications. Lookout's connector always stops at a sign-in or a bot check and hands that application to you, and it never works around one.</span></p>
+          <div class="sub-h">Limits for Apply for me</div>
+          <div class="pref"><span><b>Only roles that fit your profile</b><small>By Lookout’s rules. A close call or a role set aside comes to Approvals.</small></span><span class="tag">Always</span></div>
+          <div class="pref"><span><b>At most</b><small>Applications your agent sends in one day. The rest wait in Approvals.</small></span><span class="unit"><input type="number" name="applyDaily" min="0" max="100" step="1" aria-label="Applications a day at most">a day</span></div>
+          <div class="pref"><span><b>The first applications always come to me</b><small>So you see what it would send before it sends on its own. Counted as you approve them.</small></span><span class="unit"><input type="number" name="applyFirstN" min="0" max="1000" step="1" aria-label="The first applications that always come to me">applications</span></div>
+          <div class="pref"><span><b>It stops and asks you</b><small>At a sign-in, a bot check, a question it cannot answer, or a password, code, payment or ID.</small></span><span class="tag">Always</span></div>
+          <div class="pref"><span><b>Pause applying for me</b><small>Nothing is sent while this is on; ready applications wait in Approvals.</small></span><input type="checkbox" class="switch" id="apPause" aria-label="Pause applying for me"></div>
+          <div class="list-row"><div><b>Everything sent</b><span>Every application your agent filled, sent or stopped at: what, where and when.</span></div><a class="link" href="#approvals" id="apRecordLink">Open the record</a></div>
+          <div class="form-foot" style="margin-top:12px"><button class="btn primary">Save</button><span class="muted small" id="apMsg"></span></div>
+        </form>
+        <div class="card" id="agChCard" data-nav="Agent changes">
+          <div class="card-h"><h3>What your agent changed</h3><span class="muted" id="agChN"></span></div>
+          <p class="fine sx-lead">Each change a connected agent made, newest first. Undo puts it back, unless it changed again since. <button type="button" class="link sx-gl" data-guide="Using your own AI agent">More in the guide</button></p>
+          <div id="agChList"></div>
+        </div>
+        <!-- Keeping the rules sharp (src/tuning.mjs): your agent reviews a batch of roles now and then; Lookout adjusts its word lists -->
+        <div class="card" id="tuneCard" data-nav="Keeping the rules sharp">
+          <div class="card-h"><h3>Keeping the rules sharp</h3><span class="muted" id="tuneN"></span></div>
+          <p class="fine sx-lead">Now and then your agent reads about 100 roles and points out where Lookout's rules read one wrongly; Lookout then adjusts the word lists its rules read. It never decides a role, and every change can be undone. <button type="button" class="link sx-gl" data-guide="Keeping the rules sharp">More in the guide</button></p>
+          <div class="pref stack"><span><b>How often</b><small id="tuneSaid"></small></span><div class="seg" id="tuneSeg" role="group" aria-label="How often your agent reviews the rules"><button type="button" data-v="off">Off</button><button type="button" data-v="saver">Saver</button><button type="button" data-v="daily">Daily</button><button type="button" data-v="auto">Automatic</button></div></div>
+          <p class="status-line" id="tuneLine"><span class="dot"></span><span></span></p>
+          <div class="sub-h">So far</div>
+          <div class="facts" id="tuneStats"></div>
+          <div id="tuneSuggWrap"><div class="sub-h">Suggestions</div><p class="fine" style="margin:0 0 4px">Changes Lookout did not apply on its own, because trying them on your stored roles showed a problem, or because you undid them.</p><div id="tuneSugg"></div></div>
+          <div id="tuneDevWrap"><div class="sub-h">For the developer</div><p class="fine" style="margin:0 0 4px">Misreadings no word list can fix. Copy one to send it on.</p><div id="tuneDev"></div></div>
+          <div class="form-foot" style="margin-top:12px"><button type="button" class="link" id="tuneRecord">What tuning reviews changed</button><span class="muted small" id="tuneMsg"></span></div>
+        </div>
         <form id="liForm" class="card form" data-nav="LinkedIn">
-          <div class="card-h"><h3>LinkedIn searches</h3><span class="muted">Public listings, no account</span></div>
-          <p class="fine" style="margin-top:0">One search per line: <code>keywords | location</code>. Add <code>| remote</code> for remote-only. Up to 12; fewer is faster. Leave empty to turn LinkedIn off. Checked every 4 minutes; you get a push only for roles posted in the last 2 hours.</p>
+          <div class="card-h"><h3>LinkedIn searches</h3><span class="tag warn" title="LinkedIn's terms do not allow automated reading: off unless you switch it on">Experimental</span></div>
+          <p class="fine" id="liOff" hidden>LinkedIn is off. It is an experimental source: switch it on in <button type="button" class="link" id="liOffGo">Sources, Experimental sources</button>, where LinkedIn's terms are shown first.</p>
+          <p class="fine sx-lead">Public listings, no account. One search per line: <code>keywords | location</code>, with <code>| remote</code> for remote only. Up to 12. <button type="button" class="link sx-gl" data-guide="Where roles come from">More in the guide</button></p>
           <label><textarea name="searches" rows="6" spellcheck="false" placeholder="software engineer intern | India"></textarea></label>
-          <div class="form-foot"><button class="btn primary">Save</button><span class="muted small" id="liMsg"></span></div>
+          <div class="form-foot"><button class="btn primary">Save</button><span class="muted small" id="liMsg"></span><span style="flex:1"></span><button type="button" class="btn ghost danger" data-clear="linkedin" title="Remove every search in one click, so nothing is read from LinkedIn. Can be undone.">Clear</button></div>
         </form>
         <div class="card form" id="extCard" data-nav="Extension">
           <div class="card-h"><h3>Browser extension</h3><span class="muted" id="extStatus"></span></div>
-          <p class="fine" style="margin-top:0">Open any job page in Edge or Chrome, click the Lookout button, and see which of the role's skills you have, whether it asks for more experience than you have, and whether Lookout already found it. On your GitHub, Hugging Face, Stack Overflow, Kaggle or LeetCode profile the button shows a dot: click it to add the skills that page shows. It reads a page only when you click, and sends it only to this Lookout.</p>
+          <p class="fine sx-lead">On a job page in Edge or Chrome, shows which of its skills you have. It reads a page only when you click. <button type="button" class="link sx-gl" data-guide="The browser extension">More in the guide</button></p>
           <ol class="steps"><li>In Edge or Chrome open <code>edge://extensions</code> or <code>chrome://extensions</code> and turn on <b>Developer mode</b>.</li><li>Choose <b>Load unpacked</b> and pick the folder <code id="extFolder"></code></li><li>Open the extension's options and paste this pairing key.</li></ol>
           <div class="keyrow"><code id="extKey">••••••••</code><button type="button" class="btn sm" id="extCopy">Copy</button><button type="button" class="btn sm ghost" id="extShow">Show</button><button type="button" class="btn sm ghost" id="extRotate" title="Make a new key; the extension has to be paired again">New key</button></div>
           <p class="muted small" id="extMsg" style="margin:10px 0 0;min-height:1.2em"></p>
         </div>
-        <div class="card form" id="devCard" hidden data-nav="Other devices">
-          <div class="card-h"><h3>Other devices</h3><span class="muted">Phone or tablet on the same Wi-Fi</span></div>
-          <p class="fine" style="margin-top:0">Open this link on the device once; it remembers it. Anyone with the link can use your Lookout, so share it like a password.</p>
-          <div id="devLinks" class="tokens" style="margin:0 0 10px"></div>
-          <button type="button" class="btn sm ghost" id="devRotate">New link (signs other devices out)</button>
+        <div class="card form" id="devCard" data-nav="Other devices">
+          <div class="card-h"><h3>Other devices</h3><input type="checkbox" class="switch" id="lanToggle" aria-label="Let phones and tablets on this Wi-Fi open Lookout"></div>
+          <p class="fine sx-lead">Open Lookout in the browser of a phone or tablet on the same Wi-Fi. Off: only this computer. <button type="button" class="link sx-gl" data-guide="Lookout on your phone or tablet">More in the guide</button></p>
+          <p class="fine" id="lanNote"></p>
+          <div id="devOn" hidden>
+            <p class="fine sx-lead">Open one of these links in the phone's browser. Share it like a password.</p>
+            <div id="devLinks" class="tokens" style="margin:0 0 10px"></div>
+            <button type="button" class="btn sm ghost" id="devRotate">New link (signs other devices out)</button>
+          </div>
+          <div class="pref stack" id="tunRow">
+            <span><b>Address for reaching Lookout from anywhere</b><small>From your own tunnel, such as Cloudflare Tunnel or ngrok, pointed at this computer's port <span id="tunPort">4173</span>. <button type="button" class="link" id="tunGuide">How to set it up</button></small></span>
+            <form id="tunForm" class="inline-form"><input name="url" id="tunUrl" placeholder="https://" autocomplete="off" spellcheck="false" aria-label="Address for reaching Lookout from anywhere" style="max-width:none;flex:1"><button class="btn sm">Save</button><button type="button" class="btn sm ghost" id="tunRemove" style="display:none">Remove</button></form>
+            <div id="tunOn" hidden>
+              <div class="keyrow"><code id="tunLink"></code><button type="button" class="btn sm" id="tunCopy">Copy</button><button type="button" class="btn sm ghost" id="tunRotate">New link (signs other devices out)</button></div>
+              <div id="tunQr" style="margin-top:12px;line-height:0"></div>
+              <p class="small" id="tunState" style="margin:10px 0 0"></p>
+            </div>
+            <div id="tunWarn" hidden><p class="small" style="margin:0 0 8px"><span class="tag warn" id="tunWarnTitle"></span></p><p class="small" id="tunWarnBody" style="margin:0 0 10px"></p>
+              <div class="keyrow"><button type="button" class="btn sm primary" id="tunNewLink">Make a new link</button><button type="button" class="btn sm ghost" id="tunWarnClose">Dismiss</button></div></div>
+            <p class="muted small" id="tunCount" hidden style="margin:0"></p>
+            <p class="small" id="tunLocked" hidden style="margin:0"><span class="tag warn">Outside access is locked after too many wrong keys.</span> <button type="button" class="link" id="tunUnlock">Unlock</button></p>
+            <p class="muted small" id="tunMsg" style="margin:0"></p>
+          </div>
         </div>
         <div class="card form" id="srcCard" data-nav="Sources">
           <div class="card-h"><h3>Sources</h3><span class="muted" id="srcSummary"></span></div>
           <div class="pref"><span>Roles to keep</span><div class="seg" id="scopeSeg"><button type="button" data-v="computing">Computer science</button><button type="button" data-v="all">Every field</button></div></div>
           <p class="fine" id="scopeNote" style="margin:-4px 0 18px"></p>
           <label class="check"><input type="checkbox" id="discoverToggle"><span>Find new boards and lists on my own</span></label>
-          <p class="fine" style="margin:-6px 0 18px">Adds every careers board it spots inside a listing, YC companies, freshly funded startups and new community job lists on GitHub. Turn it off to keep exactly the boards and lists you chose.</p>
+          <p class="fine" style="margin:-6px 0 18px">Adds boards it spots, YC and freshly funded companies, and new job lists. Off: only the ones you chose.</p>
           <div class="pref"><span>How often to check</span><div class="seg" id="paceSeg"><button type="button" data-v="auto">Auto</button><button type="button" data-v="saver">Saver</button><button type="button" data-v="slow">Slow</button></div></div>
           <p class="fine" id="paceNote" style="margin:-4px 0 22px"></p>
+          <div class="pref" id="textRow"><span><b>Pause reading posting text</b><small id="textNote">Roles that came with only a title have their posting read from the employer's careers board, a few a minute.</small></span><input type="checkbox" class="switch" id="textPause" aria-label="Pause reading posting text"></div>
+          <div class="sub-h">Experimental sources</div>
+          <p class="fine sx-lead">Off unless you switch them on. <b>These sites' terms of use do not allow automated reading</b>, so the risk is yours. <a class="link" href="https://github.com/FalconFuryX77/Lookout/blob/main/EXPERIMENTAL.md" target="_blank" rel="noreferrer">What the terms say</a>. <button type="button" class="link sx-gl" data-guide="Experimental sources">More in the guide</button></p>
+          <label class="check"><input type="checkbox" id="expLi" data-exp="linkedin"><span>LinkedIn public job search (linkedin.com)</span></label>
+          <label class="check"><input type="checkbox" id="expYc" data-exp="ycSite"><span>YC company pages (ycombinator.com)</span></label>
+          <label class="check"><input type="checkbox" id="expWf" data-exp="wellfound"><span>Wellfound company pages (wellfound.com)</span></label>
+          <label class="check"><input type="checkbox" data-exp="bessemer"><span>Bessemer portfolio page (bvp.com)</span></label>
+          <label class="check"><input type="checkbox" data-exp="crv"><span>CRV portfolio page (crv.com)</span></label>
+          <label class="check"><input type="checkbox" data-exp="peakxv"><span>Peak XV portfolio page (peakxv.com)</span></label>
           <div class="sub-h">Board lists</div>
-          <p class="fine" style="margin:0 0 12px">A list is a file of careers boards and GitHub job lists. Share yours with a friend, or start from someone else's.</p>
           <div class="list-row" id="starterRow"><div><b>Starter list</b><span id="starterNote"></span></div><button type="button" class="btn sm" id="starterAdd">Add</button></div>
           <div class="list-row"><div><b>Import a list</b><span>A <code>.json</code> sources file someone sent you</span></div><input type="file" id="importFile" accept=".json,application/json" hidden><button type="button" class="btn sm" id="importBtn">Choose file</button></div>
           <div class="list-row"><div><b>Share your list</b><span>Save your boards and lists as a file</span></div><button type="button" class="btn sm" id="exportBtn">Export</button></div>
@@ -203,7 +427,7 @@
         </div>
         <form id="readForm" class="card form" data-nav="Reading links">
           <div class="card-h"><h3>Reading your links</h3><span class="muted" id="readStatus"></span></div>
-          <p class="fine" style="margin-top:0">Some sites only show their content after their JavaScript runs. For those, Lookout opens a browser you already have, hidden, with an empty profile of its own, reads the page and closes it. It never touches your normal browser windows or logins.</p>
+          <p class="fine sx-lead">For pages that need JavaScript, Lookout opens a browser you have, hidden, with an empty profile. It never touches your own windows or logins.</p>
           <div class="row2"><label>Browser for reading pages<select name="browser" id="browserSel"><option value="auto">Automatic</option></select></label>
             <label>GitHub token (optional)<input name="githubToken" type="password" autocomplete="off" placeholder="Lifts GitHub’s 60-an-hour limit"></label></div>
           <p class="fine" id="browserNote"></p>
@@ -211,35 +435,223 @@
         </form>
         <div class="card" id="apprCard" data-nav="Appearance">
           <div class="card-h"><h3>Appearance</h3></div>
-          <div class="pref"><span>Theme</span><div class="seg" id="themeSeg"><button data-v="system">System</button><button data-v="light">Light</button><button data-v="dark">Dark</button></div></div>
+          <!-- Each theme is a button: data-v is what is saved (lk2.theme), data-pair the theme "Toggle light / dark" swaps it with, and the swatch's data-theme colours the preview from that theme's own variables. -->
+          <div class="pref th-pref"><span>Theme</span><div class="th-pick" id="themePick">
+            <button type="button" class="th-opt" data-v="system" title="Light when your computer is set to light, Dark when it is set to dark"><span class="th-sw th-two" aria-hidden="true"><span class="th-sw" data-theme="light"><i></i><i></i><i></i></span><span class="th-sw" data-theme="dark"><i></i><i></i><i></i></span></span>System</button>
+            <div class="th-grp" role="group" aria-label="Light themes"><span class="th-gh" aria-hidden="true">Light</span>
+              <button type="button" class="th-opt" data-v="light" data-pair="dark"><span class="th-sw" data-theme="light" aria-hidden="true"><i></i><i></i><i></i></span>Light</button>
+              <button type="button" class="th-opt" data-v="contrast-light" data-pair="contrast-dark"><span class="th-sw" data-theme="contrast-light" aria-hidden="true"><i></i><i></i><i></i></span>High contrast</button>
+            </div>
+            <div class="th-grp" role="group" aria-label="Dark themes"><span class="th-gh" aria-hidden="true">Dark</span>
+              <button type="button" class="th-opt" data-v="dark" data-pair="light"><span class="th-sw" data-theme="dark" aria-hidden="true"><i></i><i></i><i></i></span>Dark</button>
+              <button type="button" class="th-opt" data-v="contrast-dark" data-pair="contrast-light"><span class="th-sw" data-theme="contrast-dark" aria-hidden="true"><i></i><i></i><i></i></span>High contrast</button>
+            </div>
+          </div></div>
+          <div class="pref"><span>Accent colour</span><div class="acc"><button type="button" class="btn sm ghost hidden" id="accentReset">Use the theme’s own</button><input type="color" id="accentIn" aria-label="Accent colour" title="Pick your own accent colour"></div></div>
+          <p class="fine" id="accentNote" role="status"></p>
           <div class="pref"><span>Density</span><div class="seg" id="densitySeg"><button data-v="comfortable">Comfortable</button><button data-v="compact">Compact</button></div></div>
+          <!-- polish: text size and font (app.js "size and font"; the fonts are in app.css "font choices") -->
+          <div class="pref lk-size-pref"><span>Size</span><div class="lk-size"><div class="seg" id="sizeSeg"><button type="button" data-step="-1" title="Make everything smaller">Smaller</button><button type="button" data-step="0" title="Back to 100%">Default</button><button type="button" data-step="1" title="Make everything larger">Larger</button></div><b class="lk-pct" id="sizePct" aria-live="polite">100%</b></div></div>
+          <p class="fine lk-hint">Ctrl + and Ctrl − also work, and Ctrl 0 goes back to 100%.</p>
+          <div class="pref lk-font-pref"><span>Font</span><div class="seg lk-fonts" id="fontSeg" role="group" aria-label="Font">
+            <button type="button" data-v="classic" class="lk-f-classic"><b>Aa</b>Classic</button>
+            <button type="button" data-v="sans" class="lk-f-sans"><b>Aa</b>All sans</button>
+            <button type="button" data-v="serif" class="lk-f-serif"><b>Aa</b>All serif</button>
+            <button type="button" data-v="mono" class="lk-f-mono"><b>Aa</b>Mono accents</button>
+          </div></div>
+          <p class="fine lk-hint" id="fontNote">Classic: serif titles, the system sans for everything else.</p>
+          <div class="sub-h" style="margin-top:22px">Sidebar</div>
+          <p class="fine sx-lead">Switch off a part you do not use and it leaves the sidebar. Nothing is deleted. <button type="button" class="link sx-gl" data-guide="Appearance and the sidebar">More in the guide</button></p>
+          <div class="pref"><span>For you</span><input type="checkbox" class="switch" data-side="foryou" aria-label="Show For you in the sidebar"></div>
+          <div class="pref"><span>Signals</span><input type="checkbox" class="switch" data-side="signals" aria-label="Show Signals in the sidebar"></div>
+          <div class="pref"><span>Pipeline</span><input type="checkbox" class="switch" data-side="pipeline" aria-label="Show Pipeline in the sidebar"></div>
+          <div class="pref"><span>Sources</span><input type="checkbox" class="switch" data-side="sources" aria-label="Show Sources in the sidebar"></div>
+          <div class="pref"><span>Saved views</span><input type="checkbox" class="switch" data-side="views" aria-label="Show saved views in the sidebar"></div>
         </div>
         <div class="card" id="alertsCard" data-nav="Recent alerts"><div class="card-h"><h3>Recent alerts</h3><span class="muted" id="alertNote"></span></div><div id="alertLog"></div></div>
         <div class="card" id="blockedCard" data-nav="Blocked"><div class="card-h"><h3>Blocked companies</h3></div><div id="blockedList" class="tokens" style="margin:0"></div></div>
+        <div class="card" id="notCsCard" data-nav="Not computing work"><div class="card-h"><h3>Marked not computing work</h3></div><p class="fine sx-lead">Roles you set aside with “Not computing work”. Remove one to count it again.</p><div id="notCsList" class="tokens" style="margin:0"></div></div>
         <div class="card form" id="updCard" data-nav="Updates">
           <div class="card-h"><h3>Updates</h3><span class="muted" id="updVersion"></span></div>
           <div id="updRelease"></div>
           <label class="check"><input type="checkbox" id="updAuto"><span>Keep the board list and vocabulary up to date</span></label>
-          <p class="fine" style="margin:-6px 0 12px">Once a day Lookout reads the project's public board list and vocabulary on GitHub: new company boards (rebuilt every month from Common Crawl and community lists) and words for new kinds of computing work. Nothing about you is sent. Needs "Find new boards and lists on my own" in Sources.</p>
+          <p class="fine" style="margin:-6px 0 12px">Once a day, from the project's public list on GitHub. Nothing about you is sent. <button type="button" class="link sx-gl" data-guide="Where roles come from">More in the guide</button></p>
           <div class="list-row"><div><b>Last checked</b><span id="updChecked"></span></div><button type="button" class="btn sm" id="updCheck">Check now</button></div>
         </div>
         <div class="card form" id="dataCard" data-nav="Your data">
           <div class="card-h"><h3>Your data</h3><span class="muted" id="dataSummary"></span></div>
           <p class="fine" style="margin-top:0">Everything Lookout knows lives in one file on this computer: <code id="dataFile">data/lookout.db</code>. Nothing is kept anywhere else.</p>
-          <div class="list-row"><div><b>Back up everything</b><span>Roles, pipeline, notes, profiles, boards and settings in one file. To move to another computer, put it in that copy's <code>data</code> folder as <code>lookout.db</code> before opening Lookout.</span></div><a class="btn sm" id="backupBtn" href="/api/backup" download>Download</a></div>
-          <div class="list-row"><div><b>Share only your boards and lists</b><span>For a friend: a small file with no roles, notes or settings in it. Settings → Sources → Share your list.</span></div><button type="button" class="btn sm" id="dataShare">Open</button></div>
+          <div class="list-row"><div><b>Back up everything</b><span>Roles, pipeline, notes, profiles, boards and settings in one file. <button type="button" class="link sx-gl" data-guide="Your data and what leaves this computer">Moving to another computer</button></span></div><a class="btn sm" id="backupBtn" href="/api/backup" download>Download</a></div>
+          <div class="list-row"><div><b>Share only your boards and lists</b><span>A small file for a friend, with no roles, notes or settings in it.</span></div><button type="button" class="btn sm" id="dataShare">Open</button></div>
+          <div class="list-row"><div><b>Companies' reputations</b><span id="repDataN">What was looked up about companies, with the pages it came from. Kept in the backup too.</span></div><button type="button" class="btn sm ghost danger" data-clear="reputation" title="Remove everything looked up about companies' reputations, in one click. Can be undone.">Clear</button></div>
+        </div>
+        <div class="card guide" id="guideCard" data-nav="Guide">
+          <div class="card-h"><h3>Guide</h3><button type="button" class="btn sm" id="tourAgain">Take the tour again</button></div>
+          <p class="fine" style="margin-top:0">What each part of Lookout does, what it reads, and what it cannot tell you. Open a section to read it.</p>
+          <p class="fine" style="margin-top:0">The pictures show Lookout on made-up data, in the Light theme. The numbers on a picture match the list under it.</p>
+          <details><summary>What Lookout is</summary>
+            <p>Lookout is a scanner that runs on this computer. It reads public careers pages and job lists over and over, keeps the roles it finds in one file here, and shows them in this window. It has no account and no server of its own.</p>
+            <p>Lookout itself does not apply for you, send email for you, or log in anywhere. If you connect your own AI agent and choose Apply for me, that agent can fill in and send applications in your name, within your limits: see Using your own AI agent.</p></details>
+          <details><summary>For you</summary>
+            <p><b>For you</b>, at the top of the sidebar, holds the roles that fit the open profile and the close calls, in this order: roles that fit, posted in the last 14 days; close calls from the last 14 days; older roles that fit; then roles where two or more facts are open. Inside each, your kinds of work come first, then roles whose place and skills are known, then fresher ones and ones naming more of your skills. A company shows once, led by its best role.</p>
+            <p>Each role says its outcome. <b>Fits</b>: no rule sets it aside and every fact Lookout checks lines up. <b>Close call</b>: one fact is open, and the role says which (for example “Remote; the posting does not say from which countries.”). <b>Set aside</b>: a stated fact rules it out, and the role quotes it; such roles leave For you and stay in Jobs with the reason. A role in a country where you may not work says <b>Outside</b> and the country you live in.</p>
+            <p>When the profile lacks a fact a rule needs, one line at the top says so and how many roles it could not check, for example “Add the country you live in”. Every role is still in Jobs. For you can be switched out of the sidebar in Settings → Appearance like the other screens.</p></details>
+          <details><summary>How roles are chosen</summary>
+            <p>Lookout’s fixed rules give every role one outcome for the open profile. No AI is asked. In order: the place (only with a country in Profile; remote roles open to you stay while “I want remote roles” is on), who may apply (graduation years, the right to work, a citizenship or security clearance, a degree the posting requires, a language it requires), the years of work it asks for, a senior title when no years are stated, internships and entry-level roles below your experience, titles you always hide, kinds of work you removed, and a role naming three or more skills it requires with none of them on your profile.</p>
+            <p>Your years of experience and “Experience asked for” can be changed: a role asking exactly that many years above yours is a close call, more is set aside. Preferred years count one step softer, and stated years always beat title words. With no years stated, a senior, lead or staff title is set aside under 2 years of work and a close call from 2 to under 4; director, VP, head of and principal are set aside under 5 years.</p>
+            <p><b>What this set aside this week</b> counts, per rule, the roles first seen in the last 7 days that it sets aside with your settings as they are now; a role with two reasons counts on both, and a count opens those same roles, with Back returning here. <b>Rebuild from my profile</b> sets the starting values again from your profile, with Undo.</p>
+            <p>Senior, lead, staff, director and the like are read by the years you have, not by <b>Always hide these titles</b>. With <b>Also show roles in other countries</b> off, roles only in countries where you may not work stay in Jobs, labelled, and leave For you and alerts.</p>
+            <p><b>Best match learns from you</b> (on at first): roles you save, apply to or contact count for; roles you hide count against. Best match then puts roles like the ones you go for first among roles that are otherwise level. It never moves a close call above a fit. It is worked out in this window from your own pipeline, and nothing is sent anywhere.</p>
+            <p>Each role also says “You have 3 of the 6 skills it names. Not on your profile: …”, with a skill named only as nice to have marked so. A role naming fewer than three says “Names few skills”, and one whose posting text Lookout does not have says “Skills not known”. None of this is a chance of getting the job.</p></details>
+          <details id="guideTune"><summary>Keeping the rules sharp</summary>
+            <p>Lookout’s rules read postings through word lists: title words that mean computing work or another kind of work, and the many ways postings write a skill. Postings keep finding new words. Now and then your own agent reads a batch of about 100 roles and says, for each, whether the rules read it right for you, and where they did not, which word misled them, quoting the posting. No AI decides or hides any role: the rules still do that.</p>
+            <p>The batch mixes roles where a fact was open or unsure, roles each rule set aside, roles that fit, and every role you saved, applied to, hid or marked since the last review. It holds the posting’s own words and the facts Lookout read from your profile, never your name, email, phone or links.</p>
+            <p>Lookout changes only words: its word lists on this computer, and, where your own actions show it, your keywords and rules. Never one of its rules, a switch, a number or a setting. A change is made only when at least 5 different roles from at least 2 reviews support it and every quote is really in its posting. It is tried on every stored role first: if it would change more than 2% of them beyond the ones that support it, or goes against a role you saved, applied to, hid or marked, it waits as a <b>Suggestion</b> for you to Apply or Dismiss. A change no role has supported for 14 days is dropped.</p>
+            <p>Every change is listed in <button type="button" class="link" data-to="agChCard">What your agent changed</button>, with the roles and quotes behind it, and <b>Undo</b>. A change you undo is not made again unless you press Allow again on it. A misreading no word can fix is listed <b>For the developer</b>, to copy and send on.</p>
+            <p>How often, in <button type="button" class="link" data-to="tuneCard">Keeping the rules sharp</button>: <b>Automatic</b> reviews each time about 100 roles have built up, at least once and at most four times a day; <b>Daily</b> once a day; <b>Saver</b> only when a full batch has built up, at most once a day; <b>Off</b> never. Lookout starts your agent for it only with Let Lookout start your agent on, within its limits; each run is listed under Runs. You can also ask your agent to “tune my Lookout rules”.</p></details>
+          <details><summary>Getting started</summary>
+            <figure><img src="/guide/profile.webp" alt="Settings, opened at Profile, with four parts numbered" loading="lazy"><ol class="g-key"><li><span><b>The groups of Settings.</b> Click one to open it, or find a setting by name.</span></li><li><span><b>Profiles</b>: switch, add, rename or delete one.</span></li><li><span><b>Import your résumé</b> (PDF, Word or text). It is read on this computer.</span></li><li><span><b>Scan my links</b> reads your public GitHub and site for the skills they show.</span></li></ol></figure>
+            <ol><li><b>Import your résumé</b> in Settings → Profile. It is read on this computer and fills in your skills, education and experience. A named piece of work listed under a job is added to Projects with the employer beside it, and a project with no line saying what it was built with gets the skills its own points name. Check what it filled in: reading a résumé can miss things or get them wrong, and you can edit any field yourself. The résumé is not sent anywhere.</li>
+              <li><b>Scan my links</b> (optional) reads your public GitHub and site for the skills they show. Nothing is added until you say so.</li>
+              <li><b>Set filters</b> on the Jobs screen and save them as a view. A view can alert your phone.</li>
+              <li><b>Phone alerts</b> (optional) use the free ntfy app. Set a topic in Settings → Phone alerts and send a test.</li></ol></details>
+          <details><summary>The Jobs list</summary>
+            <figure><img src="/guide/jobs.webp" alt="The Jobs screen, with nine parts numbered" loading="lazy"><ol class="g-key"><li><span><b>Search</b> roles, companies and skills. Press <kbd>/</kbd> to jump to it.</span></li><li><span><b>Filters</b>: place, level, kind of role, skills, how recent. A set of filters can be saved as a view.</span></li><li><span><b>Quick filters</b>, one click each, with how many roles each holds.</span></li><li><span><b>A role.</b> Click it to open it on the right.</span></li><li><span><b>Skills</b>: how many of the skills the posting names are on your profile, such as “3 of 6”.</span></li><li><span><b>Save</b> to your pipeline, or <b>hide</b> the role. They sit at the end of every row.</span></li><li><span><b>Saved views</b>: your saved filter sets. Each has a bell for phone alerts.</span></li><li><span><b>The open profile.</b> Click to switch to another.</span></li><li><span><b>What the scanner is doing</b> right now.</span></li></ol></figure>
+            <p>Roles are grouped by how recently they were posted or found. New ones drop in at the top while Lookout scans. Search with <kbd>/</kbd>, filter with <kbd>F</kbd>.</p>
+            <p>A company with several roles in the list shows once: its first role, and under it a line such as “7 more roles at Stripe” that opens the rest in place (Enter opens it from the keyboard). The count beside the screen’s name still counts every role.</p>
+            <p>A role that is not a plain fit says so under its facts: Close call, Set aside, or Outside and the country you live in, with the reason when you hover or open it. Nothing is hidden for it: every role stays in Jobs. On the right, “3 of 6” says how many of the skills the posting names are on your profile, technical ones like Python and general ones like Operations alike. It is not a chance of getting the job. <b>Best match</b> sorts roles that fit first, then close calls, then roles set aside.</p>
+            <p>Listings that may not be a real opening (talent pools, general applications, or roles the employer took down and posted again) are kept out of the list and counted at the bottom of it. Show them from there or from Filters. Roles the employer has taken down are marked Closed.</p></details>
+          <details><summary>A role</summary>
+            <figure><img src="/guide/role.webp" alt="A role open beside the list, with eight parts numbered" loading="lazy"><ol class="g-key"><li><span><b>The role</b>, with the company and place above it.</span></li><li><span><b>Apply</b> opens the listing itself, in your browser.</span></li><li><span><b>Save</b> puts the role in your pipeline.</span></li><li><span><b>Email</b> opens a draft in your mail app. The small button joined to it copies a prompt for the AI you use.</span></li><li><span><b>Hide</b> this role, or with the button beside it, every role from this company.</span></li><li><span><b>How it lines up with your profile</b>: fits, close call or set aside, with why, and how many of the named skills you list.</span></li><li><span><b>The skills the posting names.</b> The ones on your profile are marked.</span></li><li><span><b>Contact</b>: addresses the company has published, each with the page it came from.</span></li></ol></figure>
+            <p>Opening a role shows which named skills you have and which you do not list, every place the role was found, other roles at the company, and the full posting. <b>Apply</b> always opens the listing itself, in your browser.</p>
+            <p>When you come back after Apply, Lookout asks whether you applied, so the pipeline stays right.</p></details>
+          <details><summary>Reaching the company</summary>
+            <p><b>Contacts</b> lists email addresses the company has published: on the posting, on its own website, or on its GitHub profile. Each shows the page it came from. An address tagged <b>Guess</b> is a common pattern (first name at the company’s domain) and has not been checked.</p>
+            <p><b>Founders</b> are names read from the company’s own pages, each with the page it was read from. A name with a yellow <b>Check this</b> mark was picked out of a single line of page text and may be a misreading. Lookout does not use such a name in a draft or to guess an address. Open the page and check before you use it.</p>
+            <p><b>Email</b> opens a draft in your mail app and copies it. The draft is a fixed template filled with your pitch and the skills you share with the role. No AI writes it and nothing is sent until you press send in your mail app.</p>
+            <p>The small <b>copy button joined to Email</b> builds a prompt from the role and your profile, by fixed rules, and copies it in one click. “View it” in the note that follows shows exactly what was copied. You paste it into the AI you already use: building and copying the prompt contacts no AI service and needs no key. Lookout cannot check what that AI writes, so read the result before sending it. (The only AI service Lookout itself ever contacts is Google's Gemini, and only after you enter a key in Settings → AI; see How roles are chosen.) The prompt contains your name, headline, pitch, skills, experience, projects, education and work link. It does not contain your email address.</p>
+            <p>The skills section on the briefing has an <b>AI prompt</b> link too. That prompt holds the counts shown there, your headline and the skills you list, and nothing else about you. Lookout itself gives no advice on skills. What the AI answers is the AI’s own view.</p></details>
+          <details><summary>A company’s page and its reputation</summary>
+            <p><b>Company page</b>, beside the company’s name in a role, opens a page of its own for the company: its site, funding with the article that reported it, founders, its open roles, what Lookout’s own records show about its hiring (roles open now, new ones, roles it took down and posted again), and its reputation. The page has its own address, so Back returns to the role and it can be opened in a new tab.</p>
+            <p><b>Reputation</b> is what people have written about working there: good points and bad points, each summarised by AI from the pages linked under it, with the date and how many sources say it. Points older than two years are kept apart. Remarks about pay are quoted as written, with their source; Lookout never turns them into a range. There is no score, rating or verdict: you decide.</p>
+            <p>Nothing is read until you press <b>Look up reputation</b>, one company at a time. It needs AI: your own agent does it (it waits until your agent next runs, or you tell it “look up the reputation of” the company; with Let Lookout start your agent on, Lookout starts it at once), or Gemini with Google Search, which needs a paid key. Lookout itself reads Hacker News and the news it already has, and gives those to the AI with its own hiring history. Glassdoor, AmbitionBox, Indeed, Blind and Reddit refuse automated readers, so Lookout links to each site’s own search instead. What AI writes can misread what people meant: check it.</p></details>
+          <details><summary>Signals</summary>
+            <figure><img src="/guide/signals.webp" alt="The Signals screen, with six parts numbered" loading="lazy"><ol class="g-key"><li><span><b>Level</b>: every company, or only Strong signs, Some signs or Early.</span></li><li><span><b>Find a company</b> by name.</span></li><li><span><b>A company.</b> Its name opens its own site.</span></li><li><span><b>Where each fact was reported</b>, the company’s site, and a web search for it.</span></li><li><span><b>The table</b> of every company Lookout tracks: just raised, YC, has open roles, or all.</span></li><li><span><b>One company</b>: what it raised, who reported it, whether its careers page is found, and its open roles.</span></li></ol></figure>
+            <p>Signals lists startups in the news for raising money, YC companies, and which of them are hiring now. <b>Rising</b> and <b>Most hired for</b> count kinds of work named in role titles, by how many companies are hiring for each.</p>
+            <p><b>Likely to hire soon</b> lists every company that raised recently and has no role on file yet, with the signs behind each. Filter it by level, search it by name, and use “Show more” or “Show all” to reach the rest. Each card links to the company’s own site, to the article or page the funding was reported in, and to a web search for the company.</p>
+            <p> These are estimates. Lookout shows odds only after it has watched at least 20 funded companies itself, and its own hit rate only once 10 of its flags have been settled. Until then it says it has no odds. It never guesses what a future posting will ask for.</p>
+            <p>With “Find new boards and lists on my own” on, Lookout also reads ten investors’ public portfolio pages once a day for newly backed companies.</p></details>
+          <details><summary>Pipeline</summary>
+            <figure><img src="/guide/pipeline.webp" alt="The Pipeline screen, with three parts numbered" loading="lazy"><ol class="g-key"><li><span><b>A stage</b> and how many roles are in it.</span></li><li><span><b>A card.</b> Drag it to another stage, or click it to open the role.</span></li><li><span><b>Any reply?</b> appears after a week in Applied or Contacted.</span></li></ol></figure>
+            <p>Saved roles land here. Drag a card between Saved, Applied, Contacted, Interviewing and Closed, or use the steps on the role itself.</p>
+            <p>Lookout cannot read your mail. So when a role has sat in Applied or Contacted for a week, its card asks <b>Any reply?</b> “Yes” records the reply. “Not yet” waits another week before asking again and offers a follow-up prompt for your AI.</p></details>
+          <details><summary>Skill counts on the briefing</summary>
+            <p>With no role open, the briefing counts, across the roles in your pipeline (or open roles where you already have a good part of the skills), which skills those roles name that you do not list. After Scan my links it also lists skills on your profile that your scanned GitHub and site do not show.</p>
+            <p>These are counts of what postings say. They are not advice about what to learn.</p></details>
+          <details><summary>Where roles come from</summary>
+            <figure><img src="/guide/sources.webp" alt="The Sources screen, with three parts numbered" loading="lazy"><ol class="g-key"><li><span><b>What Lookout reads</b>: how many boards and lists, and what they turned up.</span></li><li><span><b>How often</b> boards are checked. Busy ones are read more often.</span></li><li><span><b>Watch a company</b>: paste the address of a careers page to add it.</span></li></ol></figure>
+            <p>Sources shows every careers board and job list Lookout reads, how often each is checked, and what it found recently. Boards that post often are checked more often. <b>Watch a company</b> adds a careers page of your choice.</p>
+            <p>A board list is a file of boards you can export for a friend or import from one. It holds boards and lists only, nothing about you.</p>
+            <p>LinkedIn is an experimental source, off in a new copy of Lookout: switch it on in Settings → Sources → Experimental sources, then add searches in Settings → LinkedIn. It reads public listings only, with no account. Fewer searches are faster. They are checked every 4 minutes, and you get a push only for roles posted in the last 2 hours.</p>
+            <p><b>Find new boards and lists on my own</b> (Settings → Sources) adds every careers board it spots inside a listing, YC companies, freshly funded startups and new community job lists on GitHub. Turn it off to keep exactly the boards and lists you chose.</p>
+            <p><b>Keep the board list and vocabulary up to date</b> (Settings → Updates): once a day Lookout reads the project's public board list and vocabulary on GitHub: new company boards (rebuilt every month from Common Crawl and community lists) and words for new kinds of computing work. Nothing about you is sent. It needs Find new boards and lists on my own.</p>
+            <p><b>Reading your links</b> (Settings → Reading links): some sites only show their content after their JavaScript runs. For those, Lookout opens a browser you already have, hidden, with an empty profile of its own, reads the page and closes it. It never touches your normal browser windows or logins.</p></details>
+          <details><summary>Experimental sources</summary>
+            <p>A few sites say in their terms that automated reading is not allowed. Lookout can read their public pages, slowly and under its own name, but only if you switch each one on yourself in Settings → Sources. They are off by default. The choice and the risk (the site could block your connection) are yours. Lookout never logs in and never works around a bot check.</p>
+            <ul><li><b>LinkedIn</b>: its public job search, for the searches you set, every 4 minutes, and a fresh look at a role found only on LinkedIn to see whether it still takes applications. No account, cookie or password. A copy of Lookout that had LinkedIn searches before 3.0.0 keeps reading them, as if you had switched it on.</li>
+              <li><b>YC company pages</b>: roles YC companies list on their YC profile, and their founders' names. Hacker News job posts are read either way, through its official feed.</li>
+              <li><b>Wellfound company pages</b>: roles of companies whose own site links to their Wellfound page, or that you add. One page at a time, each company at most four times a day. Apply always opens Wellfound itself.</li>
+              <li><b>Bessemer, CRV and Peak XV portfolio pages</b>: Lookout already watches ten investors' portfolio pages whose terms do not forbid it, once a day, for newly backed companies (see the Sources page). These three forbid automated reading in their terms, so each needs its own switch. Only company names and websites are kept.</li></ul></details>
+          <details><summary>Phone alerts</summary>
+            <figure><img src="/guide/alerts.webp" alt="Settings, Phone alerts, with five parts numbered" loading="lazy"><ol class="g-key"><li><span><b>Whose alerts these are.</b> Every profile has its own.</span></li><li><span><b>Topic</b>: the name you subscribed to in the ntfy app.</span></li><li><span><b>Access token</b>: only for an ntfy server that asks for one. Quiet hours and how many alerts a day are in When to alert.</span></li><li><span><b>Send test</b> sends one notice to check the phone is connected.</span></li><li><span><b>Clear</b> removes the topic, server, token and quiet hours in one click, with Undo.</span></li></ol></figure>
+            <p>Alerts go through ntfy, a free notification app. You choose a topic name and subscribe to it in the app. Anyone who knows a public topic name can read it, so make it long and random. During quiet hours, if you set them, alerts to your own phone wait and come in one roundup when they end.</p>
+            <p>Which roles alert: a role that clearly fits your profile by Lookout’s rules, in a country where you may work, and computing work (this needs the country you live in, in Profile); a role one of your rules says to alert on; and a new match of any saved view whose bell is on. A rule that sets a role aside still applies to a bell, and a view that names a place in its filters shows that place’s roles. A close call, a role set aside, a copy from a recruiting or job site, a role posted again within 30 days of its alert, a role taken down and a blocked company never alert. Each alert records why.</p>
+            <p>When: new roles are gathered for two minutes, so one role posted in several places is one alert that lists them. At most one alert with sound goes out an hour, and at most 3 a day unless you change the number in Settings, When to alert (0 means no limit); the rest come in one roundup at 7 pm. Alerts at Min or Low make no sound, so they are never counted or held. Quiet hours are off unless you set them; while they last, alerts wait and come in one roundup when they end. Nothing is dropped, except a role that turns 24 hours old or is taken down while it waits, which Recent alerts says. The computer must be on for anything to be held or sent.</p>
+            <p>Each profile has its own topic, server, access token, quiet hours and desktop notices. A match for a profile’s saved view goes to that profile’s phone, whichever profile is open. A new profile starts with no topic, so it sends nothing until you give it one.</p>
+            <p><b>How loud</b> chooses how strongly each kind of role reaches your phone, on ntfy's own scale from Min to Max. When a role is of more than one kind, the loudest of its kinds is used. A saved view can choose its own, from its bell. The exact tone and vibration for each step are set in the ntfy app on your phone.</p>
+            <p><b>Android:</b> open ntfy, then Settings, then Channel settings: each step has its own channel there, and each can have any tone, including your own file. If your phone's notification sound is set to silent, alerts only vibrate. <b>iPhone:</b> ntfy's iPhone app has fewer options, and Lookout has not been checked against it.</p>
+            <ol><li>Install the free <b>ntfy</b> app on your phone and subscribe to a topic: a long, random name only you know.</li>
+              <li>Put the same topic in <button type="button" class="link" data-to="pushForm">Phone alerts</button> and press Send test. The test should arrive within a few seconds.</li>
+              <li>Under How loud, choose a step for each kind of role, from Min to Max, and press Send a test at this level to feel it.</li>
+              <li>To open Lookout itself from an alert, switch on <button type="button" class="link" data-to="devCard">Settings, Other devices</button>. Alerts then carry an Open in Lookout button, which works on the same Wi-Fi as this computer.</li></ol>
+            <div id="phoneTrouble"><p><b>If it is not working</b></p>
+            <ul><li><b>Nothing arrives at all.</b> Check that ntfy is not muted on the phone, and that the topic in Lookout is exactly the one you subscribed to in the ntfy app. Then press Send test.</li>
+              <li><b>If the levels all sound the same on a Samsung phone, this is the fix:</b> on the phone, open Settings, Notifications, Advanced settings, and turn on “Manage notification categories for each app”. After that, ntfy shows one category per level (min, low, default, high, max), and each can have its own sound and vibration.</li>
+              <li><b>A message that only says “triggered”.</b> ntfy shows that word when someone sends to your topic with no text. Lookout never does. Anyone who knows a topic name on ntfy.sh can send to it, so use a long, random topic name.</li>
+              <li><b>The phone says Lookout cannot be reached.</b> The phone has to be on the same Wi-Fi as this computer. Use the link marked as the one to use in <button type="button" class="link" data-to="devCard">Settings, Other devices</button>: a computer with VirtualBox, WSL or a VPN has extra addresses a phone cannot reach. When Windows asks whether Lookout (Node.js) may be reached on private networks, allow it. Some routers, and most guest networks, stop devices from seeing each other.</li>
+              <li><b>Open in Lookout on an alert opens an old address.</b> Lookout checks once a minute which network this computer is on, and each alert carries the address it had when it was sent. An alert sent before you changed networks keeps the old address: open Lookout from the link in <button type="button" class="link" data-to="devCard">Settings, Other devices</button> instead. Alerts sent after that carry the new one.</li></ul></div></details>
+          <details><summary>Lookout on your phone or tablet</summary>
+            <figure class="g-phone"><img src="/guide/phone.webp" alt="The Jobs screen as a phone shows it" loading="lazy"></figure>
+            <p>There is no separate phone app. Lookout runs on this computer, and a phone or tablet on the same Wi-Fi can open it in its browser, laid out for a small screen: the screens sit behind a bar at the bottom, tables become cards and the pipeline swipes sideways.</p>
+            <ol><li>On this computer, open Settings → Other devices and switch it on. The first time, Windows may ask whether Lookout may be reached on private networks, and it has to be allowed.</li>
+              <li>Join the phone to the same Wi-Fi and open one of the links shown there in its browser. Copy the link and send it to yourself, or type it. The phone remembers it after the first visit.</li>
+              <li>To open it like an app, use the browser’s menu on the phone and choose “Add to Home screen”.</li></ol>
+            <p>It works only while Lookout is running on this computer and the phone is on the same network. It is not reachable from mobile data or from another network. The link holds a key: anyone on your Wi-Fi who has it can use your Lookout, and a device without it gets nothing. “New link” in the same place signs every other device out. Keep the switch off on a network you do not trust.</p>
+            <p>If the phone cannot reach Lookout, see Phone alerts, If it is not working, above.</p></details>
+          <details id="guideTunnel"><summary>Reaching Lookout from anywhere</summary>
+            <p>A tunnel is a small program you run on this computer that gives Lookout a public https address, so your phone can open it on mobile data or another network. Lookout does not start or include one: you run your own, and paste its address in <button type="button" class="link" data-to="devCard">Settings, Other devices</button>.</p>
+            <p>Two examples, each run in a terminal on this computer while Lookout is running (4173 is Lookout's usual port; Settings shows the one in use):</p>
+            <ul><li>Cloudflare's quick tunnel, with <b>cloudflared</b> installed: <code>cloudflared tunnel --url http://127.0.0.1:4173</code>. It prints an address ending in trycloudflare.com.</li>
+              <li><b>ngrok</b>, installed and signed in: <code>ngrok http 4173</code>. It prints an address ending in ngrok-free.app or ngrok.app.</li></ul>
+            <p>Paste that https address into Settings, Other devices and press Save. Lookout checks that the address leads to it and says Reachable or Not answering, then shows the phone link and a QR code to scan. Alerts then carry an Open in Lookout button that works at home and away.</p>
+            <p>The address is public: anyone can find it. The key in the link is the lock. Without it, Lookout shows nothing, and after too many wrong keys it stops answering from outside until you unlock it here. Treat the link like a password and never post it. Through a tunnel, a few things work only on this computer: the switches and keys in Settings, Other devices and Browser extension, your agent's connection and the settings for Lookout starting it, the browser Lookout reads pages with, and the backup.</p>
+            <p>To turn it off, stop the tunnel program and press Remove in Settings, Other devices. To sign out every phone that has the link, press New link there.</p></details>
+          <details><summary>Appearance and the sidebar</summary>
+            <figure><img src="/guide/appearance.webp" alt="Settings, Appearance, with four parts numbered" loading="lazy"><ol class="g-key"><li><span><b>Theme</b>: Light, Dark, a high-contrast one of each, or follow the computer.</span></li><li><span><b>Accent colour</b>: pick your own. Lookout keeps it readable on the theme.</span></li><li><span><b>Density</b>: Comfortable, or Compact to fit more rows.</span></li><li><span><b>Sidebar</b>: switch off For you, Signals, Pipeline, Sources or Saved views and it leaves the sidebar.</span></li></ol></figure>
+            <p>A part switched out of the sidebar is only hidden. Nothing is deleted, Lookout keeps it up to date, and it still opens from its keyboard shortcut or the command menu. Jobs and Settings always stay. Themes, density and the sidebar are kept on each device, so a phone can differ from this computer.</p>
+            <p><b>Size</b> makes everything smaller or larger (Ctrl + and Ctrl − do the same, Ctrl 0 goes back to 100%); the Lookout window remembers it. <b>Font</b> picks the type: Classic (serif titles), All sans, All serif, or Mono accents (numbers and small labels in monospace), all from fonts already on your computer. The Lookout window’s title bar and loading screen follow your theme, and a paired browser extension takes the same theme, accent and font.</p>
+            <p>Nothing in Lookout sits on top of something else: Save and Hide have their own place at the end of each row, and messages such as “Saved” with their Undo appear in a strip under the screen and leave again.</p></details>
+          <details><summary>The browser extension</summary>
+            <p>On a job page in Edge or Chrome, the Lookout button shows which of the role’s skills you have, whether it asks for more experience than you have, and whether Lookout already found it. On your GitHub, Hugging Face, Stack Overflow, Kaggle or LeetCode profile the button shows a dot: click it to add the skills that page shows. It reads a page only when you click it, and sends it only to this Lookout. Setup is in Settings → Extension.</p>
+            <p>On an application form, <b>Fill this form</b> fills it from My details and never sends it. If you approved an application in Approvals for that page, the answers your agent prepared fill the form’s free-text questions too, under the same rules.</p></details>
+          <details><summary>Using your own AI agent</summary>
+            <p>If you use an AI coding agent such as Claude Code, Cursor, Gemini CLI or Codex, you can connect it to Lookout. It then works inside Lookout with your own account and its own usage limits: no key is kept here. It speaks to Lookout through the Model Context Protocol (MCP), the standard these agents use for tools, and only on this computer.</p>
+            <ol><li>In Settings → AI and your agent → <b>Connect your agent</b>, copy the command and run it in a terminal on this computer. It finds the agents you have, shows what it will change, backs up each settings file it edits, and lets them reach this Lookout and nothing else. Once Lookout is published, the short form will be <code>npx lookout connect</code>; it is not published yet, so use the command shown there. It runs with the same Node that runs Lookout (in the Windows download, its own <code>runtime\node.exe</code>), so nothing else needs installing; if the path has a space it starts with <code>&amp;</code>, for PowerShell. Your agent may then use your contact details to fill forms; switch that off there if you do not want it, and your agent leaves those fields for you and never sees them.</li>
+              <li>Restart your agent and ask it to “check Lookout”. The AI card then says <b>Connected</b>, with its name and when it was last seen.</li>
+              <li>Ask it for what you want, or use one of Lookout’s playbooks: find, evaluate, tailor-cv, cover-letter, apply, interview-prep, negotiate, outreach, weekly-review, reputation, rules, tune.</li></ol>
+            <p><b>What it can do.</b> Read For you and search every role; read a role in full, with where it was found, the application link, the company’s funding and published contacts, each with its source. Each role comes with the outcome Lookout’s rules gave it (fits, close call or set aside) and why. Write an evaluation (its one-word suggestion is shown as your agent’s suggestion and never used to order roles or send alerts), a tailored CV, a cover letter and a form’s answers for a role; move roles in your pipeline and add notes; put an application in <b>Approvals</b>; and record every form it fills.</p>
+            <p><b>What it sees.</b> The roles and what Lookout knows about each company; your profile without your name, email address, phone number or links (headline, skills, education, experience, projects, years, degree, graduation year); the facts Lookout’s rules read from your profile and the limits in How roles are chosen; your rules for applying. Your name, email, phone and links too, while “Let my agent use my contact details to fill forms” is on (it is on unless you switch it off). What it reads goes to that agent’s own AI company, under your account and that company’s terms.</p>
+            <p><b>What it cannot do.</b> It cannot change the five settings that stay with you (below). It cannot add experience to a CV: every line must name the profile entry it came from, and a line Lookout cannot find on your profile is marked “Not found on your profile: remove or confirm” and stays out of the PDF until you confirm it. Lookout’s connector always stops at a sign-in, a CAPTCHA or other bot check, a question your profile cannot answer, or anything asking for a password, a code, payment or an ID, and hands that application to you. It never works around a bot check.</p>
+            <p><b>Applying.</b> Settings → Applying: <b>Ask me first</b> (at first) puts every prepared application in Approvals; nothing is sent until you send it. <b>Approve and open the form</b> opens the employer’s page for you to fill and send. <b>Apply for me</b> lets your agent send applications in your name, only for roles that fit your profile by Lookout’s rules, at most so many a day, and only after the first few have come to you. A sent application cannot be recalled, and some employers’ terms do not allow automated applications. <b>Everything sent</b>, in Approvals, records what each form asked, what was entered and by whom; values of passwords, codes, card, bank and ID numbers are never kept.</p>
+            <p><b>Let Lookout start your agent</b> (Settings → AI, off at first) lets Lookout start Claude Code once, in the background, on Sonnet, for one task with nothing to ask you: when you press Look up reputation; for a tuning review (Keeping the rules sharp); and from two buttons in a role, <b>Make my CV for this role</b> and <b>Prepare this application</b>. Each run is shown only the Lookout tools its task needs: for a reputation it may search and read the web; for the others it has no web tools at all, and it cannot run commands or change files. A prepared application always waits in Approvals: in that run your agent has no browser, so it never opens or sends a form, whatever Applying says. Each kind has its own switch there. You set the most runs a day, the longest a run may take and the most a run may spend (Claude Code’s own estimate, on your own plan or credits); a tuning review, a prepared application and a CV have larger limits of their own, shown beside yours, and never above numbers you set yourself. The role shows a run while it goes, with Cancel, then done or why it failed. Every run is listed there with how it ended. Gemini CLI and Codex are not supported for this yet. Switched off, what you ask for waits until you next run your agent yourself.</p>
+            <p>Your agent can also change what you can in Settings, when you ask it to: your profile, kinds of work, keywords, your rules, Lookout's rules, saved views, alerts, sources, companies and the look. Each change takes effect at once and is listed in Settings → What your agent changed, newest first, with what it was before and an Undo, which puts it back unless it has changed again since. Your own changes are not listed there. Five things it can never change, whatever it is told, because postings and pages it reads are written by strangers and can carry instructions: Ask me first or Apply for me and its limits; Let Lookout start your agent; Other devices, the tunnel and the device key; API keys, the agent's key and the browser program; clearing a profile, deleting data, importing or restoring a backup.</p>
+            <p>Everything your agent writes is labelled as written by it, with when. It can be wrong: check it before you use it. <b>Disconnect</b> makes a new key, which cuts off every agent until you run the command again.</p></details>
+          <details><summary>Your keywords and your rules</summary>
+            <p><b>Your keywords</b>: “Also look for” shows a role with one of the words in its title or posting, and lets it alert, even when it is not computing work; every other rule still holds. “Never show” sets such a role aside and wins over everything. Whole words, case and accents ignored. Try it shows what a word would do before you add it.</p>
+            <p><b>Your rules</b> run after Lookout's own, in order: if a role has this (all or any), and none of that, then treat it as a fit, set it aside, put it first or last, alert at a loudness, never alert, add a label, or allow or forbid Apply for me. For each kind of action the first rule that matches wins. Try it counts the stored roles a rule would change and shows examples each way. Every role a rule or keyword changed says so in words. The format is in RULES-FORMAT.md, in Lookout's folder.</p>
+            <p><b>Lookout's rules</b> lists every rule Lookout checks first, each with a switch and its numbers. A role taken down, or that may not be a real opening, is never shown as open, whatever is switched.</p></details>
+          <details><summary>Your data and what leaves this computer</summary>
+            <p>Roles, your profile, résumé, notes and settings live in one file on this computer (Settings → Your data). Lookout has no server, so none of it is uploaded.</p>
+            <p>What does go out: requests for the public pages Lookout reads (careers boards, job lists, company websites, news feeds, GitHub), your alerts to the ntfy server you chose, and a daily check of this project’s public board list on GitHub if that is on. Reading a page tells that site your internet address, as any browser would. This window loads company logos from DuckDuckGo; its type is your computer’s own, so no font is downloaded.</p>
+            <p>With a Gemini key entered in Settings → AI, and only then, Lookout sends Google a company's name and what it already read about that company when you look up its reputation. Your résumé, profile, email address, phone number and links are never sent. Lookout’s rules decide which roles fit you. With no key, nothing goes to any AI service. The key is kept on this computer. The daily AI limit beside it counts the requests to Gemini in a day, for every profile together. On Google's free tier, Google's terms say it may use what is sent to improve its products and that people may read it; on a paid (billed) key it does not use it for that.</p>
+            <p>When you press Look up reputation, Lookout asks Hacker News’s public search about that company. With a Gemini key it then sends Google the company’s name and site, what Hacker News and the news Lookout has said about it, and Lookout’s own count of its roles, and Google searches the web for it. Nothing about you is sent for this.</p>
+            <p>A connected agent (Using your own AI agent) is a program on this computer that asks Lookout for what it needs; Lookout sends it nothing on its own. What the agent reads then goes to its own AI company, under your account and that company’s terms.</p>
+            <p><b>Back up everything</b> downloads the whole file. To move to another computer, put it in that copy's <code>data</code> folder as <code>lookout.db</code> before opening Lookout.</p></details>
+          <details><summary>Profiles</summary>
+            <p>Each profile has its own résumé, skills, saved views, pipeline, blocked companies and phone alerts. Switch at the bottom of the sidebar. Roles are ranked against the open profile.</p>
+            <p><b>Education</b> is a list: each degree or school is one row that opens to its level, subject, school or board, years, grade and whether you are still studying. <b>Add education</b> adds one (a master's, a diploma, Class XII), and Remove takes one off. After a new résumé import, an education line read differently from the one you have is offered in its place. Your agent can fix an entry too when you ask it ("fix my education in Lookout"); each change is listed in What your agent changed, with an Undo. Your citizenship is chosen like your country; the other countries you may work in and your languages are added one at a time from a list.</p>
+            <p>The scanner is one for the whole computer: its sources, how often it checks, which fields it keeps and its LinkedIn searches are shared by every profile, because all of them read the same pool of roles.</p></details>
         </div>
         <div class="card" id="keysCard" data-nav="Keyboard"><div class="card-h"><h3>Keyboard</h3></div>
-          <div class="keys"><span><kbd>Ctrl K</kbd>Command menu</span><span><kbd>/</kbd>Search</span><span><kbd>F</kbd>Filters</span><span><kbd>J</kbd><kbd>K</kbd>Next / previous</span><span><kbd>Enter</kbd>Apply</span><span><kbd>S</kbd>Save</span><span><kbd>E</kbd>Email</span><span><kbd>X</kbd>Hide</span><span><kbd>G</kbd> then <kbd>J</kbd><kbd>S</kbd><kbd>P</kbd><kbd>O</kbd><kbd>T</kbd>Jump to a screen</span><span><kbd>?</kbd>This list</span><span><kbd>Esc</kbd>Close</span></div></div>
+          <div class="keys"><span><kbd>Ctrl K</kbd>Command menu</span><span><kbd>/</kbd>Search</span><span><kbd>F</kbd>Filters</span><span><kbd>J</kbd><kbd>K</kbd>Next / previous</span><span><kbd>Enter</kbd>Apply</span><span><kbd>S</kbd>Save</span><span><kbd>E</kbd>Email</span><span><kbd>X</kbd>Hide</span><span><kbd>G</kbd> then <kbd>Y</kbd><kbd>J</kbd><kbd>S</kbd><kbd>P</kbd><kbd>O</kbd><kbd>T</kbd>Jump to a screen</span><span><kbd>?</kbd>This list</span><span><kbd>Esc</kbd>Close</span></div></div>
 
       </div>
       </div>
     </section>
+    <!-- Messages and the tour: a strip of their own under the screen. They take room while shown and never sit over anything. -->
+    <aside class="tour" id="tour" hidden role="dialog" aria-label="Tour of Lookout" aria-live="polite">
+      <div class="tour-h"><span class="muted small" id="tourStep"></span><button type="button" class="link small" id="tourSkip">Skip the tour</button></div>
+      <h3 id="tourTitle"></h3><p id="tourText"></p>
+      <div class="form-foot end"><button type="button" class="btn ghost" id="tourBack">Back</button><button type="button" class="btn primary" id="tourNext">Next</button></div>
+    </aside>
+    <div class="toasts" id="toasts"></div>
   </main>
   <nav class="tabbar" id="tabbar" aria-label="Screens">
+    <a href="#foryou" data-view="foryou"><i data-i="foryou"></i><span>For you</span></a>
     <a href="#jobs" data-view="jobs"><i data-i="inbox"></i><span>Jobs</span></a>
     <a href="#signals" data-view="signals"><i data-i="zap"></i><span>Signals</span></a>
     <a href="#pipeline" data-view="pipeline"><i data-i="kanban"></i><span>Pipeline</span></a>
+    <a href="#approvals" data-view="approvals"><i data-i="approvals"></i><span>Approvals</span></a>
     <a href="#sources" data-view="sources"><i data-i="radar"></i><span>Sources</span></a>
     <a href="#settings" data-view="settings"><i data-i="settings"></i><span>Settings</span></a>
   </nav>
@@ -285,7 +697,8 @@
       <label>Channel<input name="channel" maxlength="200" placeholder="lookout-aisha-7fk2 or https://ntfy.sh/lookout-aisha-7fk2" autocomplete="off"></label>
       <p class="fine">They install the free <b>ntfy</b> app and subscribe to this exact name. Anyone who knows the name can read it, so make it long and random.</p>
     </div>
-    <div class="form-foot"><button type="button" class="btn ghost" id="bellTest">Send test</button><span class="muted small" id="bellMsg"></span><span style="flex:1"></span><button type="button" class="btn ghost" id="bellCancel">Cancel</button><button value="ok" class="btn primary">Save</button></div>
+    <div id="bellLoud"><div class="pref stack"><span><b>How loud</b><small>On ntfy's scale, quiet to loud, or as set in Settings, Phone alerts.</small></span><div class="seg" id="bellLoudSeg" role="group" aria-label="How loud"></div><small class="muted small loud-help" id="bellLoudHelp"></small></div><input type="hidden" name="loud"></div>
+    <div class="form-foot"><button type="button" class="btn ghost" id="bellTest">Send a test at this level</button><span class="muted small" id="bellMsg"></span><span style="flex:1"></span><button type="button" class="btn ghost" id="bellCancel">Cancel</button><button value="ok" class="btn primary">Save</button></div>
   </form>
 </dialog>
 
@@ -299,7 +712,7 @@
   <label><textarea id="cvText" rows="12" required spellcheck="false"></textarea></label>
   <div class="form-foot end"><button type="button" class="btn ghost" id="cvCancel">Cancel</button><button value="ok" class="btn primary">Read it</button></div></form></dialog>
 <dialog id="welcomeDlg"><h2 id="welcomeTitle">Start with your résumé</h2>
-  <p class="muted" style="margin:6px 0 18px">Give Lookout your résumé and it fills in your skills, education and experience, then ranks every role against them. It is read on this computer and never uploaded.</p>
+  <p class="muted" style="margin:6px 0 18px">Give Lookout your résumé and it fills in your skills, education and experience, then ranks every role against them. It is read on this computer and not sent anywhere.</p>
   <input type="file" id="welcomeFile" accept=".pdf,.docx,.txt,.md,application/pdf" hidden>
   <div class="form-foot"><button type="button" class="btn primary" id="welcomePick">Choose résumé</button><button type="button" class="btn" id="welcomePaste">Paste text</button><span style="flex:1"></span><button type="button" class="btn ghost" id="welcomeSkip">Not now</button></div>
   <p class="muted small" id="welcomeMsg" style="margin:12px 0 0;min-height:1.2em"></p></dialog>
@@ -317,10 +730,13 @@
   <div class="keys-grid">
     <div><h5>Roles</h5><p><span>Next / previous</span><kbd>J</kbd><kbd>K</kbd></p><p><span>Open the listing to apply</span><kbd>Enter</kbd></p><p><span>Save</span><kbd>S</kbd></p><p><span>Hide</span><kbd>X</kbd></p><p><span>Draft an email</span><kbd>E</kbd></p><p><span>Close the role</span><kbd>Esc</kbd></p></div>
     <div><h5>Find</h5><p><span>Command menu</span><kbd>Ctrl K</kbd></p><p><span>Search</span><kbd>/</kbd></p><p><span>Filters</span><kbd>F</kbd></p>
-      <h5>Go to</h5><p><span>Jobs</span><kbd>G</kbd><kbd>J</kbd></p><p><span>Signals</span><kbd>G</kbd><kbd>S</kbd></p><p><span>Pipeline</span><kbd>G</kbd><kbd>P</kbd></p><p><span>Sources</span><kbd>G</kbd><kbd>O</kbd></p><p><span>Settings</span><kbd>G</kbd><kbd>T</kbd></p></div>
+      <h5>Go to</h5><p><span>For you</span><kbd>G</kbd><kbd>Y</kbd></p><p><span>Jobs</span><kbd>G</kbd><kbd>J</kbd></p><p><span>Signals</span><kbd>G</kbd><kbd>S</kbd></p><p><span>Pipeline</span><kbd>G</kbd><kbd>P</kbd></p><p><span>Sources</span><kbd>G</kbd><kbd>O</kbd></p><p><span>Settings</span><kbd>G</kbd><kbd>T</kbd></p></div>
   </div>
   <div class="form-foot end"><button type="button" class="btn" id="keysClose">Close</button></div></dialog>
-<div class="toasts" id="toasts"></div>
+<dialog id="promptDlg" class="prompt-dlg"><h2 id="promptTitle">Prompt for your AI</h2>
+  <p class="muted small" id="promptNote" style="margin:6px 0 12px">Lookout wrote this from the role and your profile, by fixed rules. It sends it nowhere. Read it, copy it, and paste it into the AI you use. Lookout cannot check what that AI writes back, so read the email before you send it.</p>
+  <textarea id="promptText" rows="16" readonly spellcheck="false" aria-label="The prompt"></textarea>
+  <div class="form-foot"><span class="muted small" id="promptMsg"></span><span style="flex:1"></span><button type="button" class="btn ghost" id="promptClose">Close</button><button type="button" class="btn primary" id="promptCopy">Copy prompt</button></div></dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -138,6 +138,82 @@ export async function openBrowser(browser, { log = () => { } } = {}) {
       await send('Target.closeTarget', { targetId }).catch(() => { });
     }
   }
+  /**
+   * Print a page Lookout made itself (a CV) to PDF with Page.printToPDF. The page is put in place with
+   * Page.setDocumentContent, and every request to the network is blocked, so nothing is fetched while it prints.
+   * `fitHeightMm`: when the page is taller than this, it is shrunk to fit (never below 60%). Returns { pdf, scale }.
+   */
+  // `fitScript`: a function's source that the page runs first with the room it has (in CSS pixels) to fit itself; what it
+  // returns comes back as `fit`. `minScale`: the least it may then be shrunk to.
+  // `fontReport`: also say, for each font family the page asks for, which installed font drew it.
+  async function pdf(html, { fitHeightMm = 0, fitScript = '', minScale = 0.6, fontReport = false } = {}) {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const s = (m, p, t) => send(m, p, sessionId, t);
+    try {
+      await s('Page.enable'); await s('Network.enable'); await s('Network.setBlockedURLs', { urls: ['http://*', 'https://*', 'ws://*', 'wss://*', 'ftp://*'] }).catch(() => { });
+      const { frameTree } = await s('Page.getFrameTree');
+      await s('Page.setDocumentContent', { frameId: frameTree.frame.id, html });
+      await s('Runtime.evaluate', { expression: 'document.fonts ? document.fonts.ready.then(() => 1) : 1', awaitPromise: true, returnByValue: true }).catch(() => { });
+      let scale = 1, fit = null;
+      if (fitHeightMm > 0) {
+        // the page's height at print width: A4 is 210 mm, less the template's 15 mm margins each side
+        await s('Emulation.setDeviceMetricsOverride', { width: Math.round((210 - 30) / 25.4 * 96), height: 1200, deviceScaleFactor: 1, mobile: false });
+        const room = fitHeightMm / 25.4 * 96;
+        if (fitScript) {
+          await s('Emulation.setEmulatedMedia', { media: 'print' }).catch(() => { });
+          fit = await s('Runtime.evaluate', { expression: `(${fitScript})(${room})`, returnByValue: true }).then(r => r.result.value).catch(() => null);
+        }
+        const h = await s('Runtime.evaluate', { expression: 'document.body.scrollHeight', returnByValue: true }).then(r => r.result.value).catch(() => 0);
+        if (fitScript) await s('Emulation.setEmulatedMedia', { media: '' }).catch(() => { });
+        if (h > room) scale = Math.max(minScale, Math.floor((room / h) * 100) / 100);
+        await s('Emulation.clearDeviceMetricsOverride').catch(() => { });
+      }
+      const r = await s('Page.printToPDF', { preferCSSPageSize: true, printBackground: true, scale, displayHeaderFooter: false }, 30000);
+      const fonts = fontReport ? await usedFonts(s).catch(() => null) : null;
+      return { pdf: Buffer.from(r.data, 'base64'), scale, fit, fonts };
+    } finally { await send('Target.closeTarget', { targetId }).catch(() => { }); }
+  }
+  /** Each font family the page asks for (first in its list) -> the installed fonts that drew it: [{ asked, used: [names] }]. */
+  async function usedFonts(s) {
+    const n = await s('Runtime.evaluate', { returnByValue: true, expression: `(() => { const seen = new Map(); for (const el of document.body.querySelectorAll('*')) { if (![...el.childNodes].some(c => c.nodeType === 3 && c.textContent.trim())) continue; const f = getComputedStyle(el).fontFamily; if (!seen.has(f) && seen.size < 40) { seen.set(f, 1); el.setAttribute('data-lk-font', f); } } return seen.size; })()` }).then(r => r.result.value);
+    if (!n) return [];
+    await s('DOM.enable'); await s('CSS.enable');
+    const { root } = await s('DOM.getDocument', { depth: 0 });
+    const { nodeIds } = await s('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '[data-lk-font]' });
+    const out = [];
+    for (const id of nodeIds) {
+      const a = await s('DOM.getAttributes', { nodeId: id }); const i = a.attributes.indexOf('data-lk-font'); const list = a.attributes[i + 1] || '';
+      const { fonts } = await s('CSS.getPlatformFontsForNode', { nodeId: id });
+      out.push({ asked: list.split(',')[0].trim().replace(/^["']|["']$/g, ''), list, used: (fonts || []).map(f => f.familyName) });
+    }
+    return out;
+  }
+  /**
+   * Pictures of a PDF file's pages (PNG), as the browser's own PDF viewer draws them at 100%: `pages` from 1, the page
+   * size in points (`widthPt`, `heightPt`), `scale` for sharper pictures. Nothing else is opened.
+   */
+  async function pictures(file, { pages = 1, widthPt = 595.28, heightPt = 841.89, scale = 1.5 } = {}) {
+    const { pathToFileURL } = await import('node:url');
+    // the viewer's own zoom makes the picture sharper (a device scale factor would make the viewer draw past the clip)
+    // A clip would resize the view and the viewer would place the page again, so the view is the page's own width and
+    // the picture is taken whole. The viewer leaves a few pixels above the page; they are left in.
+    const w = widthPt * 96 / 72 * scale, h = heightPt * 96 / 72 * scale; const W = Math.round(w), H = Math.ceil(h) + 6; const out = [];
+    for (let n = 1; n <= pages; n++) {
+      const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+      const s = (m, p, t) => send(m, p, sessionId, t);
+      try {
+        await s('Page.enable'); await s('Network.enable'); await s('Network.setBlockedURLs', { urls: ['http://*', 'https://*', 'ws://*', 'wss://*', 'ftp://*'] }).catch(() => { });
+        await s('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+        await s('Page.navigate', { url: `${pathToFileURL(file).href}#toolbar=0&navpanes=0&zoom=${Math.round(scale * 100)}&page=${n}` }, 20000);
+        await new Promise(r => setTimeout(r, 2200)); // the viewer draws the page after the load event
+        const r = await s('Page.captureScreenshot', { format: 'png' }, 20000);
+        out.push(Buffer.from(r.data, 'base64'));
+      } finally { await send('Target.closeTarget', { targetId }).catch(() => { }); }
+    }
+    return out;
+  }
   log(`reader: started ${browser.name} headless`);
-  return { name: browser.name, read, close };
+  return { name: browser.name, read, pdf, pictures, close };
 }

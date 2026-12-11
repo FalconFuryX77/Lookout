@@ -194,21 +194,6 @@ async function startupJobs() {
       location: xmlText(it, 'location'), description, postedAt: toIso(xmlTag(it, 'pubDate')), precision: 'minute' };
   });
 }
-// YC's public jobs page embeds a JSON list of featured postings.
-async function ycJobs() {
-  const { body } = await getText('https://www.ycombinator.com/jobs', { headers: { accept: 'text/html' } });
-  const src = decodeEntities(body); const out = [];
-  for (const m of src.matchAll(/"jobPostings":(\[[\s\S]*?\])\s*[,}]/g)) {
-    try { for (const j of JSON.parse(m[1])) if (j.url && j.title) out.push({
-      title: j.title, company: j.companyName || 'YC startup', url: new URL(j.url, 'https://www.ycombinator.com').href, location: j.location || '',
-      typeHint: j.type || '', description: [j.prettyRole, j.salaryRange, j.minExperience, j.visa, ...(j.skills || [])].filter(Boolean).join(' · '),
-      skills: (j.skills || []).map(s => ({ name: s, group: 'Listed' })), salary: j.salaryRange || '',
-      postedAt: toIso(j.createdAt), precision: precisionOf(j.createdAt), companyMeta: { yc: j.companyBatchName, funded: true, ycSlug: (j.companyUrl || '').split('/').pop() },
-    }); } catch { }
-  }
-  return out;
-}
-
 export const JOB_SOURCES = [
   { id: 'linkedin', name: 'LinkedIn (public job search)', every: 240, home: 'https://www.linkedin.com/jobs/search', trust: 'Public listings, read logged out. Searches are set in Settings', run: linkedin },
   { id: 'hn-hiring', name: 'HN: Who is hiring', every: 60, home: 'https://news.ycombinator.com/submitted?id=whoishiring', trust: 'Posted by the hiring company on Hacker News', run: hnWhoIsHiring },

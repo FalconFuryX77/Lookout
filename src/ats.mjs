@@ -11,6 +11,7 @@ const DETECT = [
   ['recruitee', /([A-Za-z0-9-]+)\.recruitee\.com/i],
   ['workday', /\/\/((?:wd\d+\.)?myworkdaysite\.com\/(?:[a-z]{2}-[A-Z]{2}\/)?recruiting\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+)/i, m => m[1].replace(/\/(?:[a-z]{2}-[A-Z]{2}\/)?recruiting\//, '/')],
   ['oracle', /\/\/([a-z0-9-]+\.fa(?:\.[a-z0-9-]+)*\.oraclecloud\.com)\/hcmUI\/CandidateExperience\/[a-z]{2}(?:-[A-Z]{2})?\/sites\/([A-Za-z0-9_]+)/i, m => `${m[1].toLowerCase()}/${m[2]}`],
+  ['wellfound', /\/\/(?:www\.)?wellfound\.com\/company\/([A-Za-z0-9_-]{2,80})/i], // read only when its experimental switch is on
 ];
 const BAD_SLUGS = new Set(['embed', 'js', 'api', 'v1', 'jobs', 'careers', 'static', 'assets', 'www', 'boards', 'job_board', 'cdn']);
 
@@ -123,10 +124,37 @@ export async function fetchBoard({ provider, board, company, known, state }) {
     }));
   }
   if (provider === 'workday' || provider === 'oracle') return pagedBoard(provider, board, company, known, state);
+  if (provider === 'wellfound') {
+    // Experimental and off unless switched on (see EXPERIMENTAL.md). One plain request for the company's public jobs page,
+    // under Lookout's own name. If Wellfound answers with a browser check, that is the answer: nothing is retried or disguised.
+    const { body } = await getText(`https://wellfound.com/company/${b}/jobs`, { timeout: 15000, conditional: false, headers: { accept: 'text/html' } });
+    return parseWellfound(body, board, company);
+  }
   throw new Error(`Unsupported ATS ${provider}`);
 }
 
-export const ATS_PROVIDERS = ['greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters', 'recruitee', 'yc', 'workday', 'oracle'];
+export const ATS_PROVIDERS = ['greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters', 'recruitee', 'yc', 'workday', 'oracle', 'wellfound'];
+
+/**
+ * The roles a Wellfound company page lists for that company (title, place, pay, link; the page carries no description).
+ * Roles of other companies the page suggests are left out. Throws when the page is not a normal company page.
+ */
+export function parseWellfound(html, slug, company) {
+  const m = String(html).match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) { const e = new Error(/captcha|Just a moment|cf-chl|Security Check|Access denied|verify you are human/i.test(String(html).slice(0, 6000)) ? 'Wellfound asked for a browser check; not read' : 'Wellfound sent a page Lookout does not understand'); e.status = 429; throw e; }
+  const data = JSON.parse(m[1])?.props?.pageProps?.apolloState?.data || {};
+  const want = String(slug).toLowerCase();
+  const coKey = Object.keys(data).find(k => k.startsWith('Startup:') && String(data[k]?.slug || '').toLowerCase() === want);
+  if (!coKey) return [];
+  const co = data[coKey];
+  return Object.values(data).filter(j => j?.__typename === 'JobListing' && j.startup?.__ref === coKey && j.id && j.title).map(j => ({
+    sourceJobId: `wellfound:${j.id}`, title: j.title, company: company || co.name || slug,
+    url: `https://wellfound.com/jobs/${j.id}${j.slug ? `-${j.slug}` : ''}`, companyUrl: /wellfound\.com/i.test(co.companyUrl || '') ? '' : co.companyUrl || '',
+    location: [...(j.locationNames || []), j.remote ? 'Remote' : ''].filter(Boolean).join('; '), remote: !!j.remote, salary: j.compensation || '',
+    description: [co.highConcept, j.compensation && `Compensation: ${j.compensation}`].filter(Boolean).join('\n'),
+    postedAt: j.liveStartAt ? new Date(j.liveStartAt * 1000).toISOString() : null, precision: 'date',
+  }));
+}
 
 // ── Workday (myworkdaysite.com) and Oracle Cloud recruiting ───────────────────────────────────────
 // Both list a company's roles newest first, a page at a time, without descriptions. Each poll reads the

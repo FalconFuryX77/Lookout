@@ -20,7 +20,7 @@ const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ?
 const CRAWLS = Number(arg('crawls', 2)), CONC = Number(arg('concurrency', 8)), RECHECK = process.argv.includes('--recheck');
 const OUT = path.join(here, 'sources.json');
 const CACHE = path.join(here, '..', 'data', 'crawl-cache.json');
-const UA = 'Lookout board-list builder (open source job scanner; https://github.com/FalconFuryX77/Lookout)';
+const UA = 'Lookout board-list builder (job scanner;https://github.com/FalconFuryX77/Lookout)';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 

@@ -1,7 +1,7 @@
 {
  "lookout": "vocab",
- "version": 1,
- "description": "Words that mark a role title as computing work, on top of the ones built into Lookout. Lookout reads this file from GitHub once a day, so new kinds of work can be recognised without a new version of the app. Most new niches are caught anyway by the skills a posting asks for.",
+ "version": 2,
+ "description": "Words that help Lookout read role titles and postings, on top of the ones built into it. Lookout reads this file from GitHub once a day, so new kinds of work can be recognised without a new version of the app. computingTitleWords and computing: words that mark a title as computing work when the title also names an engineering or desk job (a word or { word, kind }). notComputing: other professions. physical: physical or other engineering trades. refine: a word that names a more specific computing kind. skills: new skill names ({ name, group, forms }). Plain phrases; a final s is allowed. A word in two lists is used in neither.",
  "computingTitleWords": [
   "mlops", "llmops", "aiops", "finops engineer", "platform reliability", "observability", "inference", "model serving", "evals?", "red teaming",
   "agent reliability", "agent infrastructure", "context engineer\\w*", "rag", "vector database", "retrieval",
@@ -10,6 +10,10 @@
   "bioinformatics", "computational biology", "cheminformatics", "geospatial", "gis developer",
   "digital twin", "edge computing", "iot", "ros", "slam", "motion planning", "controls software", "autopilot", "uav software", "drone software",
   "zero knowledge", "zk", "smart contract", "defi", "protocol engineer",
-  "data annotation engineer", "synthetic data", "simulation", "game engine", "unreal", "unity developer", "shader", "webgpu", "wasm", "webassembly"
- ]
+  "data annotation engineer", "synthetic data", "game engine", "unreal", "unity developer", "shader", "webgpu", "wasm", "webassembly"
+ ],
+ "notComputing": [],
+ "physical": [],
+ "refine": [],
+ "skills": []
 }

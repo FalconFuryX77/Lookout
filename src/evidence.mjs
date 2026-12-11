@@ -46,7 +46,7 @@ export function weighSkills(p = {}) {
   }
   for (const e of scan.sites?.evidence || []) { const it = get(e.skill); it.site.push(e.weight); it.hosts.add(e.where); }
 
-  const strength = {}, notes = {}, suggestions = [];
+  const strength = {}, notes = {}, shown = {}, suggestions = []; // shown: how much your scanned work (code, your site) shows a listed skill, apart from you listing it
   const ignored = new Set((p.ignoredSkills || []).map(key));
   for (const [k, it] of items) {
     if (!skillInfo(it.name).tech && !mine.has(k)) continue; // only technical skills are suggested
@@ -63,7 +63,7 @@ export function weighSkills(p = {}) {
     if (it.hosts.size) why.push(`on ${[...it.hosts].slice(0, 2).join(', ')}`);
     for (const c of it.claims) why.push(c === 'added by you' || c.startsWith('accepted') ? c : `on ${c}`);
     const note = why.join(' · ');
-    if (mine.has(k)) { strength[k] = total; notes[k] = note; continue; }
+    if (mine.has(k)) { strength[k] = total; notes[k] = note; shown[k] = Math.round(Math.max(code, site) * 100) / 100; continue; }
     if (ignored.has(k)) continue;
     // suggest only what real work shows: code in a repository, a skills list, or a profile page, not a passing mention
     const solid = it.repos.language.size || it.repos.package.size || it.repos.file.size || it.site.some(w => w >= 0.35) || it.repos.mention.size >= 3;
@@ -80,5 +80,5 @@ export function weighSkills(p = {}) {
   for (const d of scan.sites?.projects || []) if (d.kind === 'demo' && !projects.some(x => x.url === d.url)) projects.push({ name: d.name, url: d.url, about: 'live demo', at: null, stack: d.stack || [] });
   // strengths only change ranking once something beyond the résumé is known (a scan, LinkedIn, a profile page)
   const informed = !!(scan.at || (p.linkedinSkills || []).length || (p.pageSkills || []).length);
-  return { strength: informed ? strength : {}, skillNotes: informed ? notes : {}, suggestions: suggestions.slice(0, 40), projectsFound: projects.slice(0, 12) };
+  return { strength: informed ? strength : {}, skillNotes: informed ? notes : {}, skillShown: scan.at ? shown : {}, suggestions: suggestions.slice(0, 40), projectsFound: projects.slice(0, 12) };
 }

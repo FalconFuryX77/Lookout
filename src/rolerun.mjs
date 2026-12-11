@@ -1,0 +1,108 @@
+// Two buttons in a role's window that start the person's own agent for one role, with no conversation (decided
+// 2026-12-11: started from the app, the agent always answers in a single call): "Make my CV for this role" and "Prepare this application". Each is a run of src/runagent.mjs, on Sonnet, shown
+// only the connector tools its task needs (LOOKOUT_TOOLS), with the whole task in its brief and nothing to ask the
+// person. Each has its own switch under "Let Lookout start your agent" (the person's, at the computer), the shared
+// limits apply (runs a day, one at a time), and each kind has its own time and spending limit (KIND_LIMITS).
+//
+// A prepare run has no browser, no web and no contact details: whatever Ask me first / Apply for me says, it prepares
+// the package and puts it in Approvals (prepare_application); it never opens or sends a form.
+import { RUN_KIND_NAME } from './runagent.mjs';
+
+export const ROLE_RUN_KINDS = ['cv', 'prepare'];
+const iso = () => new Date().toISOString();
+const clean = s => String(s || '').replace(/["\r\n\t`\\]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+
+/** The task given to the agent program. The role's id is the only thing from outside, and it is checked. */
+export function rolePrompt(kind, roleId, title = '', company = '') {
+  const id = String(roleId || ''); if (!/^[\w-]{1,40}$/.test(id)) throw new Error('That is not a role id.');
+  const role = `the role with id ${id}${title ? ` ("${clean(title)}"${company ? ` at ${clean(company)}` : ''})` : ''}`;
+  if (kind === 'cv') return ['Lookout, the job search app on this computer, started you for one task. Nobody is watching, so ask nothing.', '',
+    `Task: make a one-page CV tailored to ${role}, following Lookout's tailor-cv playbook:`,
+    `1. Call get_cv_brief with role_id "${id}". It holds the role, the posting, the profile with entry ids, who chooses what goes in and the exact instruction for it, the person's picks, and whether a CV template is set. If it says the role is set aside by Lookout's rules, or the profile fails one of the posting's hard requirements (graduation years, right to work, place, years of experience, degree), write no CV: reply with one line saying which, and stop.`,
+    '2. If the brief says a template is set, call get_cv_template and reproduce it as closely as you can with a layout.',
+    '3. Call save_cv with the sections and a note to the person: what you emphasised, what you left out and why, and anything you needed that was missing. Use only what the profile says; every line names the entry it came from. If save_cv refuses or flags lines, correct them and save again.',
+    '4. Call render_cv_pdf. If it says lines were cut or the CV runs past the page count, save a shorter CV and render again.', '',
+    'Use only these four tools. Do nothing else. When render_cv_pdf has answered, reply with one short line and stop.'].join('\n');
+  if (kind === 'prepare') return ['Lookout, the job search app on this computer, started you for one task. Nobody is watching, so ask nothing.', '',
+    `Task: prepare an application for ${role}, following Lookout's apply playbook up to prepare_application. In this run you have no browser and no web tools: you can only prepare. Never try to open or send the form, whatever get_apply_rules says.`,
+    `1. Call get_apply_rules with role_id "${id}". Read mode, mayApplyNow and forRole.why.`,
+    `2. Call get_role with role_id "${id}" and get_profile. If the role is closed, may not be real, or Lookout's rules set it aside (setAsideByRules), or the profile fails one of the posting's hard requirements (graduation years, right to work, place, years of experience, degree), prepare nothing: reply with one line saying which, and stop.`,
+    '3. Call save_evaluation: how the role fits the profile, quoting the posting or the profile; pay as the posting states it or "not stated"; company signs only with a source address, else none; whether the listing looks real.',
+    '4. Make the CV: get_cv_brief, then get_cv_template if a template is set, then save_cv with a note, then render_cv_pdf (as Lookout\'s tailor-cv playbook says). Correct and save again if save_cv refuses or flags lines.',
+    '5. If the posting asks for a cover letter, call save_cover_letter, written only from the profile and the posting.',
+    '6. If the posting itself lists questions the application asks, call save_answers for them, each with where the answer came from; leave an answer empty with source "needs you" when the profile cannot answer it. You cannot see the form, so do not guess its questions.',
+    '7. Call prepare_application with one plain sentence as the reason: forRole.why from get_apply_rules when mayApplyNow is false; when it is true, "Apply for me allows this role, but Lookout started your agent to prepare only, without a browser: send it yourself, or ask your agent to."', '',
+    'Use only these tools. Do nothing else. When prepare_application has answered, reply with one short line and stop.'].join('\n');
+  throw new Error('Unknown kind of run.');
+}
+
+/** d: { S, store, engine, runner, openProfile, broadcast, json, body, log, isLoopbackAddr, ownPage } */
+export function roleRunService(d) {
+  const { S } = d;
+  S.roleRuns ||= {}; // "pid|role|kind" -> { kind, runId, startedAt, status, note, endedAt, costUsd }
+  const key = (op, id, kind) => `${op.id}|${id}|${kind}`;
+  const workOf = (op, id) => S.agentWork?.[`${op.id}|${id}`] || null;
+  // a run that was going when Lookout stopped: it ended with Lookout
+  for (const r of Object.values(S.roleRuns)) if (r?.status === 'running' && !d.runner.runOf(r.runId)) { r.status = 'error'; r.note = 'Lookout was closed while it ran.'; r.endedAt ||= iso(); }
+  function saidOf(run) {
+    const min = Math.max(1, Math.round(run.limitMs / 6e4));
+    if (run.status === 'timeout') return `Lookout stopped ${run.program} after ${min} minute${min === 1 ? '' : 's'}, the longest this kind of run may take.`;
+    if (run.status === 'error') return `${run.program} reported an error${run.note ? `: ${String(run.note).replace(/[.\s]+$/, '')}` : ''}.`;
+    if (run.status === 'cancelled') return 'Cancelled by you.';
+    if (run.status === 'ended') return `${run.program} ended without saving${run.result ? `. It said: “${String(run.result).slice(0, 300)}”` : ''}.`;
+    return '';
+  }
+  function start(kind, roleId) {
+    if (!ROLE_RUN_KINDS.includes(kind)) throw Object.assign(new Error('Unknown kind of run.'), { status: 400 });
+    const op = d.openProfile(); const j = d.store.byId.get(String(roleId || ''));
+    if (!j) throw Object.assign(new Error('No such role.'), { status: 404 });
+    const r = d.engine.judgeNow(op, j);
+    if (r.o === 'closed') throw Object.assign(new Error(`${r.why} Lookout does not start your agent for it.`), { status: 409 });
+    if (r.o === 'aside') throw Object.assign(new Error(`Lookout's rules set this role aside: ${r.why} Lookout does not start your agent for it.`), { status: 409 });
+    const k = key(op, j.id, kind); const was = S.roleRuns[k];
+    if (was?.status === 'running') return view(op, j.id);
+    const why = d.runner.check(kind); if (why) throw Object.assign(new Error(why), { status: 409 });
+    const startedAt = iso();
+    const run = d.runner.start({ purpose: kind, company: `${j.title} at ${j.company}`, roleId: j.id, prompt: rolePrompt(kind, j.id, j.title, j.company), onEnd: done => {
+      const rec = S.roleRuns[k]; const w = workOf(op, j.id);
+      const after = t => !!t && Date.parse(t) >= Date.parse(done.startedAt) - 1000;
+      let saved = false;
+      if (kind === 'cv' && w?.cv && after(w.cv.at)) { saved = true; w.cv.run = { id: done.id, program: done.program }; }
+      if (kind === 'prepare') { const ap = S.approvals?.find(x => x.pid === op.id && x.jobId === j.id && x.status === 'waiting'); if (ap && after(ap.at)) { saved = true; ap.run = { id: done.id, program: done.program }; } if (w?.cv && after(w.cv.at)) w.cv.run = { id: done.id, program: done.program }; }
+      if (saved) done.status = 'saved';
+      if (rec && rec.runId === done.id) { rec.status = done.status; rec.endedAt = done.endedAt; rec.costUsd = done.costUsd; rec.note = saved ? '' : saidOf(done); }
+      d.store.touch(); d.broadcast('work', { id: j.id });
+    } });
+    S.roleRuns[k] = { kind, runId: run.id, startedAt: run.startedAt || startedAt, status: 'running', program: run.program, limitMs: run.limitMs };
+    d.store.touch(); d.broadcast('work', { id: j.id });
+    return view(op, j.id);
+  }
+  function cancel(kind, roleId) {
+    const op = d.openProfile(); const rec = S.roleRuns[key(op, String(roleId || ''), kind)];
+    if (rec?.status === 'running') d.runner.cancel(rec.runId);
+    return view(op, String(roleId || ''));
+  }
+  /** What the role window shows for each kind: { kind: { state, why, startedAt, endedAt, note, limits, costUsd } }. */
+  function view(op, roleId) {
+    const s = d.runner.settings(); const out = { on: !!s.on, program: d.runner.programName() };
+    for (const kind of ROLE_RUN_KINDS) {
+      const rec = S.roleRuns[key(op, roleId, kind)];
+      const why = rec?.status === 'running' ? '' : d.runner.check(kind);
+      out[kind] = { allowed: !!s.on && !!s[kind], why, state: rec ? rec.status : 'none', startedAt: rec?.startedAt || null, endedAt: rec?.endedAt || null, note: rec?.note || '', costUsd: rec?.costUsd ?? null, limits: d.runner.limits(kind), name: RUN_KIND_NAME[kind] };
+    }
+    return out;
+  }
+  async function route(req, res, m, p, url) {
+    if (p !== '/api/role-run') return false;
+    if (m === 'GET') { const id = String(url.searchParams.get('id') || ''); if (!d.store.byId.get(id)) return d.json(res, 404, { error: 'No such role.' }), true; if (d.runner.settings().on) await d.runner.program(); return d.json(res, 200, view(d.openProfile(), id)), true; }
+    if (m !== 'POST') return false;
+    // the person's own page on this computer only, like the switch itself: an agent can never start these runs
+    if (!d.isLoopbackAddr(req.socket.remoteAddress) || !d.ownPage(req)) return d.json(res, 403, { error: 'Only Lookout\'s own page on this computer can start your agent.' }), true;
+    const b = await d.body(req).catch(() => ({}));
+    try {
+      if (d.runner.settings().on) await d.runner.program();
+      return d.json(res, 200, b.action === 'cancel' ? cancel(b.kind, b.id) : start(b.kind, b.id)), true;
+    } catch (e) { return d.json(res, e.status || 400, { error: e.message }), true; }
+  }
+  return { start, cancel, view, route };
+}

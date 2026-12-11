@@ -7,12 +7,8 @@
 // was posted while this computer was off.
 import { getText, htmlToText, decodeEntities, sleep } from './util.mjs';
 
-export const DEFAULT_LINKEDIN_SEARCHES = [
-  { keywords: 'software engineer intern', location: 'India' },
-  { keywords: 'machine learning intern', location: 'India' },
-  { keywords: 'software intern', location: 'Worldwide', remote: true },
-  { keywords: 'new grad software engineer', location: 'India' },
-];
+// An experimental source since 3.0.0 (EXPERIMENTAL.md): the scanner runs this only while LinkedIn's switch is on, and
+// a new copy has no searches. Nothing is read without searches.
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const HEAD = { 'user-agent': UA, accept: 'text/html' };
 const MAX_SEARCHES = 12, MAX_DETAILS = 30, PAUSE = 700;
@@ -96,7 +92,7 @@ const limitedErr = e => e?.status === 429 || e?.status === 999;
  * taking applications and `checked` every one that was read.
  */
 export async function linkedin({ settings, known = () => false, cursor = {}, due = () => [] } = {}) {
-  const searches = (settings?.linkedinSearches ?? DEFAULT_LINKEDIN_SEARCHES).filter(s => s?.keywords).slice(0, MAX_SEARCHES);
+  const searches = (settings?.linkedinSearches ?? []).filter(s => s?.keywords).slice(0, MAX_SEARCHES);
   if (!searches.length) return [];
   if (cursor.pauseUntil && Date.now() < cursor.pauseUntil) return [];
   cursor.pass = (cursor.pass || 0) + 1;

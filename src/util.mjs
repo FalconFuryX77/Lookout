@@ -1,6 +1,9 @@
 // Shared helpers: HTTP with conditional caching, HTML/XML text extraction, small utilities.
+import { readFileSync } from 'node:fs';
 
-const UA = 'Lookout/2.0 (personal job-search tracker; links back to sources)';
+/** Lookout's version, from package.json, for the user agent Lookout's own requests carry. */
+export const APP_VERSION = (() => { try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || '0'; } catch { return '0'; } })();
+const UA = `Lookout/${APP_VERSION} (personal job-search tracker; links back to sources)`;
 // url -> { etag, lastModified, body? }. Validators are saved to disk so a restart can ask
 // "anything new?" instead of re-downloading everything; bodies are kept only for small responses.
 const httpCache = new Map();
@@ -96,12 +99,26 @@ export function toIso(v) {
   const n = typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v);
   return Number.isFinite(n) ? new Date(n).toISOString() : null;
 }
-/** "minute" when the source value carries a time of day, otherwise "date". */
+/**
+ * "minute" when the source value carries a real time of day, otherwise "date" (R-4.1-18). A time of exactly midnight
+ * UTC is a date written as a time (lists stamp their dates that way), never "minutes ago".
+ */
 export function precisionOf(v) {
   if (v === null || v === undefined || v === '') return 'unknown';
-  if (typeof v === 'number') return 'minute';
-  return /\d{1,2}:\d{2}/.test(String(v)) ? 'minute' : 'date';
+  if (typeof v === 'number') { const ms = v < 1e12 ? v * 1000 : v; return Number.isFinite(ms) && ms % 864e5 === 0 ? 'date' : 'minute'; }
+  const s = String(v);
+  if (!/\d{1,2}:\d{2}/.test(s)) return 'date';
+  return midnightUtc(s) ? 'date' : 'minute';
 }
+/** Is this time exactly 00:00:00 UTC (written with Z, +00:00, or no zone at all)? */
+export function midnightUtc(v) {
+  const s = String(v || '');
+  const m = s.match(/[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]00:?00|UTC|GMT)?\s*$/i);
+  if (m && !Number(m[1]) && !Number(m[2]) && !Number(m[3] || 0) && !Number(m[4] || 0)) return true;
+  const t = Date.parse(s); return Number.isFinite(t) && /(?:Z|[+-]00:?00)$/i.test(s.trim()) && t % 864e5 === 0;
+}
+/** A stored time's precision, checked again: "minute" at exactly midnight UTC is a date (R-4.1-18). */
+export const honestPrecision = (postedAt, precision) => (precision === 'minute' && postedAt && midnightUtc(postedAt) ? 'date' : precision);
 
 export function domainOf(url) {
   try { const h = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); return h; } catch { return ''; }

@@ -6,7 +6,7 @@
 // skills fit, years asked for), never at when it was posted, so it can't learn "I only save old roles".
 import { fit, stagesOf, FIELDS } from './filters.mjs';
 
-const SOFTWARE = FIELDS['Software & IT'];
+const SOFTWARE = FIELDS.Computing;
 const TOP = Object.keys(FIELDS);
 const STAGE_KEYS = ['Internship', 'Entry', 'Mid', 'Senior', 'Part-time', 'Contract'];
 export const FEATURES = [
@@ -22,10 +22,10 @@ const INDEX = new Map(FEATURES.map(([k], i) => [k, i]));
 export function features(j, profile) {
   const x = new Float64Array(FEATURES.length); const set = (k, v = 1) => { const i = INDEX.get(k); if (i !== undefined) x[i] = v; };
   const ft = fit(j, profile); const techN = ft.have.length + ft.missing.length;
-  set('fit', ft.pct / 100); set('strong', ft.have.length ? ft.strong.length / ft.have.length : 0); set('missing', Math.min(1, ft.missing.length / 10));
-  if (j.funded) set('funded');
+  // the skills had, as h over the larger of n and 3 (R-4.6-12); funding is no longer a feature for order
+  set('fit', ft.ratio); set('strong', ft.have.length ? ft.strong.length / ft.have.length : 0); set('missing', Math.min(1, ft.missing.length / 10));
   if (j.workMode === 'Remote') set('remote'); else if (j.workMode === 'Hybrid') set('hybrid'); else if (j.workMode === 'On-site') set('onsite');
-  if (j.visa === 'Sponsors visa') set('sponsor'); else if (j.visa === 'No sponsorship') set('noSponsor'); else if (j.visa === 'Citizens / clearance only') set('citizens');
+  if (j.visa === 'Sponsors visa') set('sponsor'); else if (j.visa === 'No sponsorship') set('noSponsor'); else if (['Citizens only', 'US persons only', 'Security clearance', 'Citizens / clearance only'].includes(j.visa)) set('citizens');
   if (j.pay || j.salary) set('pay');
   if (typeof j.yearsMin === 'number') set('years', Math.min(1, j.yearsMin / 6));
   if (j.emails?.length || j.contactCount) set('email');

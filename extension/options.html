@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lookout extension</title>
 <link rel="stylesheet" href="popup.css">
+<script src="look.js"></script>
 </head>
 <body class="page">
-<header class="top"><img src="icons/32.png" alt="" width="20" height="20"><b>Lookout extension</b></header>
+<header class="top"><img class="mark" src="icons/mark.svg" alt="" width="22" height="22"><b class="name">Lookout</b><span class="muted">extension</span></header>
 <main>
   <p class="muted" style="margin:0 0 6px">Pairing lets the extension talk to the Lookout running on this computer. Nothing is sent anywhere else.</p>
   <form id="form">
@@ -16,6 +17,26 @@
     <div class="acts"><button class="primary">Save and test</button></div>
     <p class="msg" id="msg"></p>
   </form>
+
+  <hr class="sep">
+  <h2 class="sec" id="details">My details</h2>
+  <p class="muted" style="margin:0">What application forms keep asking. <b>Fill this form</b> in the panel puts these into the form you are looking at; you check it and send it yourself.</p>
+  <div class="note" style="margin-top:10px;font-size:.92em"><b>Where this is kept.</b> On this computer only, in this browser’s own storage for extensions. Lookout does not encrypt it: anyone who can use your account on this computer could read it, as with your browser’s saved addresses. It is never sent anywhere; it goes only into a form when you click Fill this form. <b>Remove everything</b> below deletes it.<br><br>Lookout never keeps passwords, one-time codes, card or bank numbers, or ID numbers, and never answers questions about your date of birth, gender, ethnicity, disability, veteran status or citizenship.</div>
+  <p class="msg" id="prefillNote" hidden></p>
+  <form id="detailsForm" autocomplete="off"></form>
+  <div class="acts"><button class="primary" id="saveDetails">Save my details</button></div>
+  <p class="msg" id="detailsMsg"></p>
+
+  <hr class="sep">
+  <h2 class="sec" id="apps">Applications you filled</h2>
+  <p class="muted" style="margin:0">Each time you click Fill this form, Lookout notes what the form asked: every question, whether it was required, and the answer that was in it (never the answer to a password, code, ID or personal question). Pages of one application are kept together.</p>
+  <div id="appList"></div>
+
+  <hr class="sep">
+  <h2 class="sec">Remove everything</h2>
+  <p class="muted" style="margin:0">Deletes My details, the record of every application, and the answers you said not to remember. Pairing stays.</p>
+  <div class="acts"><button id="removeAll">Remove everything</button></div>
+  <p class="msg" id="removeMsg"></p>
 </main>
 <script type="module" src="options.js"></script>
 </body>

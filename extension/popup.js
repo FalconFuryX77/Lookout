@@ -6,11 +6,14 @@ import { readJobPage, readProfilePage } from './reader.js';
 import { extractSkills, skillInfo } from './lib/skills.mjs';
 import { fit } from './lib/filters.mjs';
 import { profileSiteOf } from './profiles.js';
+import { formPanel } from './fill-panel.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ago = t => { const m = Math.round((Date.now() - t) / 6e4); return !Number.isFinite(m) ? '' : m < 60 ? `${Math.max(1, m)} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
-const say = (html, cls = 'note') => { $('#main').innerHTML = `<div class="${cls}">${html}</div>`; };
+// the job part of the panel; on a job page it sits under the "Fill this form" part (fill-panel.js)
+const jobBox = () => $('#jobBox') || $('#main');
+const say = (html, cls = 'note') => { jobBox().innerHTML = `<div class="${cls}">${html}</div>`; };
 const status = (text, kind) => { $('#statusText').textContent = text; $('#status').className = `status ${kind || ''}`; };
 $('#opts').onclick = e => { e.preventDefault(); chrome.runtime.openOptionsPage(); };
 
@@ -28,9 +31,22 @@ if (!tab || !/^https?:/.test(tab.url || '')) { status('', ''); say('Open a job p
 // a profile page (GitHub, Hugging Face, Stack Overflow, Kaggle, ...): offer the skills it shows instead
 const site = profileSiteOf(tab.url);
 if (site) { await profilePage(site); throw new Error('profile page'); }
-let page;
+// an application form on the page: "Fill this form" goes first; the job comparison follows
+$('#main').innerHTML = '<div id="formBox"></div><div id="jobBox"><p class="muted pad">Reading this page…</p></div>';
+let page = null, formState = 'none';
+// One primary action at a time: on a form, filling it; on a sign-in or check page or a bare form step, the job
+// comparison (which would only read the form's text) is left out.
+const settle = () => {
+  const form = formState === 'form' || formState === 'filled';
+  if ((form || formState === 'gate') && page && !page.looksLikeJob) $('#jobBox').hidden = true;
+  if (form) $('#save')?.classList.remove('primary');
+};
+// agent: asked only when Fill this form is clicked: an application approved in Lookout's Approvals for this page
+const preparedFor = async () => { try { return (await call(`/api/ext/prepared?url=${encodeURIComponent(tab.url)}`)).prepared || null; } catch { return null; } };
+const formCtl = formPanel({ tab, box: $('#formBox'), agent: preparedFor, onState: s => { formState = s; settle(); } });
 try { [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readJobPage }); }
 catch { say('This page can’t be read. Browser pages and the extension store are off limits to extensions.'); throw new Error('unreadable'); }
+settle();
 $('#how').textContent = page.how === 'structured' ? 'Read from the page’s job data' : page.how === 'site' ? 'Read from the page' : 'Read from the page text';
 
 // 2. ask Lookout
@@ -38,11 +54,13 @@ let hello = null;
 try { hello = await call('/api/ext/hello'); } catch { /* not running */ }
 if (hello?.paired) {
   status(`Connected · ${hello.profile.label}`, 'on');
-  chrome.storage.local.set({ profile: hello.profile, profileAt: Date.now() }); // for when Lookout is closed
+  // for when Lookout is closed: only what the skills comparison needs (never the contact details hello also carries)
+  { const p = hello.profile; chrome.storage.local.set({ profile: { label: p.label, name: p.name, skills: p.skills, strength: p.strength, yearsExp: p.yearsExp }, profileAt: Date.now() }); }
+  if (hello.appearance) chrome.storage.local.set({ look: hello.appearance }); // the app's look (look.js applies it)
   try { render(await call('/api/ext/compare', { page }), true); }
   catch (e) { say(esc(e.message)); }
 } else if (hello) {
-  status('Not paired', 'off');
+  status('Not paired', 'off'); chrome.storage.local.remove('look'); // unpaired: the computer's light or dark
   say('<b>Pair the extension with Lookout first.</b><br>In Lookout open Settings → Browser extension, copy the pairing key, and paste it under <a href="#" id="pairNow">Settings</a> here.');
   $('#pairNow').onclick = e => { e.preventDefault(); chrome.runtime.openOptionsPage(); };
 } else {
@@ -52,7 +70,7 @@ if (hello?.paired) {
   else {
     const skills = extractSkills(page.description, page.title);
     const ft = fit({ skills }, settings.profile);
-    render({ profile: settings.profile, role: { title: page.title, company: page.company, skills: skills.map(s => s.name) }, fit: ft, overReach: false, onFile: null, offline: true }, false);
+    render({ profile: settings.profile, role: { title: page.title, company: page.company, skills: skills.map(s => s.name) }, fit: ft, outcome: null, onFile: null, offline: true }, false);
   }
 }
 
@@ -94,33 +112,52 @@ async function profilePage(site) {
 }
 
 function render(r, online) {
-  const { role, fit: ft } = r; const techN = ft.have.length + ft.missing.length; const pct = techN ? Math.round(100 * ft.have.length / techN) : 0;
-  const warns = [];
-  if (r.overReach) warns.push(`Asks for more experience than you have${role.yearsMin ? ` (${role.yearsMin}+ years; you have ${r.profile.yearsExp ?? 0})` : role.level ? ` (${role.level})` : ''}.`);
-  else if (ft.expGap >= 1) warns.push(`Asks for ${role.yearsMin}+ years; your profile has ${r.profile.yearsExp}.`);
-  if (role.visa === 'Citizens / clearance only') warns.push('Citizens or security clearance only.');
-  if (role.visa === 'No sponsorship') warns.push('Says it does not sponsor visas.');
+  const { role, fit: ft } = r; const techN = ft.have.length + ft.missing.length;
+  // The same words the app shows (public/outcome.mjs, worked out by Lookout): the outcome and its reason, and "You have
+  // h of the n skills it names". With Lookout closed, only the skills can be compared here, and no outcome is shown.
+  const nice = new Set(ft.nice || []);
+  const line = ft.line || (techN < 3 ? `Names few skills: ${ft.have.length} of ${techN}.` : `You have ${ft.have.length} of the ${techN} skills it names.`);
+  const co = r.company || null; const fund = co?.funding || null; const link = u => /^https?:\/\//i.test(u || '');
+  const o = r.outcome; const tag = o ? { fit: 'Fits your profile', close: o.notSettled ? 'Not settled' : 'Close call', aside: o.outside || 'Set aside', closed: 'Not open' }[o.o] : '';
+  const warns = o ? (o.o === 'aside' || o.o === 'closed' ? [o.why, ...(o.also || [])] : o.o === 'close' ? (o.open || []).map(x => x.line) : []).concat(o.cautions || []) : [];
   const facts = [role.type, role.level && role.level !== 'Intern' ? role.level : '', role.workMode && role.workMode !== 'Not stated' ? role.workMode : '', role.yearsMin === 0 && !role.yearsMax ? 'No experience needed' : role.yearsMin ? `${role.yearsMin}${role.yearsMax && role.yearsMax !== role.yearsMin ? `–${role.yearsMax}` : '+'} yrs` : ''].filter(Boolean);
   const chip = (n, c) => `<span class="sk ${c}">${esc(n)}</span>`;
-  $('#main').innerHTML = `
+  if (r.onFile?.id) formCtl.then(c => c.setJob({ title: role.title, company: role.company, lookoutId: r.onFile.id })); else formCtl.then(c => c.setJob({ title: role.title, company: role.company }));
+  jobBox().innerHTML = `
     <h1>${esc(role.title)}</h1><div class="co">${esc(role.company)}${facts.length ? ` · ${esc(facts.join(' · '))}` : ''}</div>
-    ${techN ? `<div class="big"><b>${ft.have.length} of ${techN}</b><span>skills you have</span></div><div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="chips">${ft.have.map(n => chip(n, 'hit')).join('')}${ft.missing.map(n => chip(n, '')).join('')}</div>`
-      : `<p class="muted" style="margin:12px 0 0">No technical skills named on this page${r.profile.skills?.length ? '' : ', and your profile has none yet'}.</p>`}
-    ${ft.general?.length ? `<div class="lab">Also mentions</div><div class="chips">${ft.general.map(n => chip(n, 'gen')).join('')}</div>` : ''}
+    ${fund ? `<div class="fact">${link(fund.url) ? `<a href="${esc(fund.url)}" target="_blank" rel="noreferrer">${esc(fund.label)}</a>` : esc(fund.label)}${fund.publisher ? `, reported by ${esc(fund.publisher)}` : ''}${fund.at ? ` ${ago(Date.parse(fund.at))}` : ''}</div>` : ''}
+    ${co?.openRoles ? `<div class="fact">Lookout has ${co.openRoles} open role${co.openRoles === 1 ? '' : 's'} at this company${link(co.website) ? ` · <a href="${esc(co.website)}" target="_blank" rel="noreferrer">its site</a>` : ''}</div>` : ''}
+    ${tag ? `<div class="big"><span><b>${esc(tag)}</b></span></div>` : ''}
+    ${techN ? `<div class="lab">${esc(ft.state === 'unknown' ? line : line.replace(/ Not on your profile:.*$/, ''))}</div>
+      <div class="chips">${ft.have.map(n => chip(n, 'hit')).join('')}${ft.missing.map(n => chip(n + (nice.has(n) ? ' (nice to have)' : ''), '')).join('')}</div>${ft.missing.length ? `<div class="lab">Not on your profile: ${esc(ft.missing.map(n => n + (nice.has(n) ? ' (nice to have)' : '')).join(', '))}.</div>` : ''}`
+      : `<p class="muted" style="margin:12px 0 0">No skills named on this page${r.profile.skills?.length ? '' : ', and your profile has none yet'}.</p>`}
     ${warns.map(w => `<div class="warn">${esc(w)}</div>`).join('')}
-    ${r.offline ? '<div class="found"><b>Lookout is closed.</b><div class="sub">Skills compared with your profile from the last sync. Start Lookout to check experience, visa, and whether it already has this role.</div></div>'
+    ${r.offline ? '<div class="found"><b>Lookout is closed.</b><div class="sub">Skills compared with your profile from the last sync. Start Lookout to see whether the role fits your profile (place, experience, who may apply) and whether it already has this role.</div></div>'
       : r.onFile ? `<div class="found"><b>Lookout already has this role${r.onFile.status ? ` · ${esc(r.onFile.status)}` : ''}</b><div class="sub">Seen on ${esc(r.onFile.sources.join(', '))}${r.onFile.postedAt ? ` · posted ${ago(Date.parse(r.onFile.postedAt))}` : ''}${r.onFile.applyKind === 'direct' ? ' · Apply there opens the employer’s own listing' : ''}</div></div>`
       : '<div class="found"><b>New to Lookout</b><div class="sub">Save it to keep it in your pipeline.</div></div>'}
-    ${online ? `<div class="acts">${r.onFile?.status ? '' : '<button class="primary" id="save">Save to pipeline</button>'}${r.onFile ? '<button id="open">Open in Lookout</button>' : ''}${r.board ? '<button id="watch">Watch this company</button>' : ''}</div><p class="msg" id="msg"></p>` : ''}`;
+    ${online ? `<div class="acts">${r.onFile?.status ? '' : '<button class="primary" id="save">Save to pipeline</button>'}${r.onFile ? '<button id="open">Open in Lookout</button>' : ''}${r.board ? '<button id="watch">Watch this company</button>' : ''}<button id="prompt">Copy AI prompt</button></div><p class="msg" id="msg"></p><div id="promptBox"></div>` : ''}`;
+  settle();
   if (!online) return;
   const msg = t => { $('#msg').textContent = t; };
   $('#save')?.addEventListener('click', async e => {
     e.target.disabled = true; msg('Saving…');
-    try { const s = await call('/api/ext/save', { page }); msg(s.isNew ? 'Saved to your pipeline, and added to Lookout.' : 'Saved to your pipeline.'); r.onFile = { id: s.id }; if (!$('#open')) $('.acts').insertAdjacentHTML('beforeend', '<button id="open">Open in Lookout</button>'); $('#open').onclick = () => chrome.tabs.create({ url: `${base}/#job:${s.id}` }); e.target.remove(); }
+    try { const s = await call('/api/ext/save', { page }); msg(s.isNew ? 'Saved to your pipeline, and added to Lookout.' : 'Saved to your pipeline.'); r.onFile = { id: s.id }; formCtl.then(c => c.setJob({ lookoutId: s.id })); if (!$('#open')) $('.acts').insertAdjacentHTML('beforeend', '<button id="open">Open in Lookout</button>'); $('#open').onclick = () => chrome.tabs.create({ url: `${base}/#job:${s.id}` }); e.target.remove(); }
     catch (err) { msg(err.message); e.target.disabled = false; }
   });
   $('#open')?.addEventListener('click', () => chrome.tabs.create({ url: `${base}/#job:${r.onFile.id}` }));
+  // The prompt the app builds for a role, for this page: your Lookout writes it from the page and your profile,
+  // by fixed rules, and it is put on the clipboard. It is shown too, so what was copied is never a guess.
+  $('#prompt')?.addEventListener('click', async e => {
+    e.target.disabled = true; msg('Building the prompt…');
+    try {
+      const { prompt } = await call('/api/ext/prompt', { page });
+      let ok = false; try { await navigator.clipboard.writeText(prompt); ok = true; } catch { }
+      msg(ok ? 'AI prompt copied. Paste it into the AI you use.' : 'Copy it from the box below, then paste it into the AI you use.');
+      $('#promptBox').innerHTML = '<div class="lab">What was copied. Lookout sent it nowhere, and cannot check what the AI writes back: read the result before you send it.</div><textarea class="prompt" readonly rows="9" spellcheck="false" aria-label="The prompt"></textarea>';
+      $('#promptBox textarea').value = prompt; if (!ok) $('#promptBox textarea').select();
+    } catch (err) { msg(err.message); }
+    e.target.disabled = false;
+  });
   $('#watch')?.addEventListener('click', async e => {
     e.target.disabled = true; msg('Checking the careers site…');
     try { const w = await call('/api/ext/watch', { url: page.url, company: role.company }); msg(w.already ? 'Lookout already watches this company.' : 'Watching. Lookout checks this company every minute.'); e.target.remove(); }

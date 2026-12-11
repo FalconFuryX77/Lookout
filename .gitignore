@@ -1,6 +1,7 @@
 node_modules/
 .npm-cache/
 *.WebView2/
+*.exe.settings.ini
 webview2-sdk/
 webview2.nupkg
 *.log
@@ -11,3 +12,17 @@ data.legacy.json
 *.dll
 dist/
 runtime/
+# design work, Claude Code's own folder, scratch and temporary files: never part of the app
+design/
+promo/
+.claude/
+scratch/
+*.tmp
+*.bak
+# secrets and local databases: never part of the repository
+.env*
+*.db
+*.db-shm
+*.db-wal
+db.json*
+Lookout.exe.WebView2/

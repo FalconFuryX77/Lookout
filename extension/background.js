@@ -9,8 +9,8 @@ async function dotted(size) {
   const c = new OffscreenCanvas(size, size); const g = c.getContext('2d');
   g.drawImage(bmp, 0, 0, size, size);
   const r = Math.max(2.5, size * 0.2), x = size - r - 0.5, y = size - r - 0.5;
-  g.beginPath(); g.arc(x, y, r + Math.max(1, size * 0.06), 0, Math.PI * 2); g.fillStyle = '#0b0b0e'; g.fill();
-  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = '#c6f432'; g.fill();
+  g.beginPath(); g.arc(x, y, r + Math.max(1, size * 0.06), 0, Math.PI * 2); g.fillStyle = '#121712'; g.fill();
+  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = '#a6dcae'; g.fill(); // the mark's own green
   return g.getImageData(0, 0, size, size);
 }
 async function install() {

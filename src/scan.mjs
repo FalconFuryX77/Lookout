@@ -6,16 +6,35 @@ import { pickBrowser, openBrowser } from './browser.mjs';
 
 const clean = u => { const s = String(u || '').trim(); if (!s) return ''; const w = /^https?:\/\//i.test(s) ? s : `https://${s}`; try { return new URL(w).href; } catch { return ''; } };
 
-/** Sorts a pile of links into the boxes they belong in. */
+// Kept in step with sortLinks in public/app.js.
+const NOT_SITE = /(^|\.)(github\.com|linkedin\.com|leetcode\.com|kaggle\.com|huggingface\.co|stackoverflow\.com|medium\.com|dev\.to|behance\.net|dribbble\.com|devpost\.com|gitlab\.com|x\.com|twitter\.com|instagram\.com|youtube\.com|codeforces\.com|codechef\.com|hackerrank\.com)$/;
+// hosts that serve one project per address: a page there with a path is a project's page, not the person's site
+const PROJECT_HOST = /(^|\.)(github\.io|gitlab\.io|vercel\.app|netlify\.app|pages\.dev|web\.app|firebaseapp\.com|herokuapp\.com|onrender\.com|fly\.dev|railway\.app|surge\.sh|glitch\.me|replit\.app|streamlit\.app|azurewebsites\.net|appspot\.com)$/;
+// app stores and package registries: always a project's page
+const STORE = /^(play\.google\.com|apps\.apple\.com|itunes\.apple\.com|chromewebstore\.google\.com|chrome\.google\.com|addons\.mozilla\.org|marketplace\.visualstudio\.com|apps\.microsoft\.com|npmjs\.com|pypi\.org|pub\.dev|crates\.io|devpost\.com|producthunt\.com)$/;
+const projectPage = (h, path) => STORE.test(h) || (PROJECT_HOST.test(h) && path.replace(/\/+$/, '') !== '');
+/**
+ * Sorts a pile of links into the boxes they belong in. Each item is an address, or { url, place } as the résumé
+ * reader gives it. With a place, only a link from the contact block ('contact') or one labelled as a site
+ * ('site') can be the person's site. With none, a project's page (a path on github.io, vercel.app…, an app
+ * store) is never taken for it.
+ */
 export function sortLinks(list = []) {
-  const out = { github: '', linkedin: '', portfolio: '', other: [] };
-  for (const raw of list) {
-    const u = clean(raw); if (!u) continue; const h = new URL(u).hostname.replace(/^www\./, '');
+  const out = { github: '', linkedin: '', portfolio: '', other: [] }; const rest = [];
+  for (const item of list) {
+    const raw = item && typeof item === 'object' ? item.url : item, place = item && typeof item === 'object' ? item.place || '' : '';
+    const u = clean(raw); if (!u) continue; const { hostname, pathname } = new URL(u); const h = hostname.replace(/^www\./, '');
     if (h === 'github.com' && !out.github && githubTarget(u) && !githubTarget(u).repo) out.github = u.replace(/\/$/, '');
     else if (/(^|\.)linkedin\.com$/.test(h) && /\/in\//.test(u) && !out.linkedin) out.linkedin = u.replace(/[?#].*$/, '').replace(/\/$/, '');
-    else if (!out.portfolio && !/(^|\.)(github\.com|linkedin\.com|leetcode\.com|kaggle\.com|huggingface\.co|stackoverflow\.com|medium\.com|dev\.to|behance\.net|dribbble\.com|devpost\.com|gitlab\.com|x\.com|twitter\.com|instagram\.com|youtube\.com|codeforces\.com|codechef\.com|hackerrank\.com)$/.test(h)) out.portfolio = u;
-    else if (!out.other.includes(u)) out.other.push(u);
+    else if (!rest.some(r => r.u === u.replace(/\/$/, ''))) {
+      // how good a candidate for "your site" it is: labelled 4, in the contact block 3 (2 if it is a project's page), no place given 1, never 0
+      const rank = NOT_SITE.test(h) ? 0 : place === 'site' ? 4 : place === 'contact' ? (projectPage(h, pathname) ? 2 : 3) : place ? 0 : projectPage(h, pathname) ? 0 : 1;
+      rest.push({ u: u.replace(/\/$/, ''), rank }); // without the closing slash, as the page writes it
+    }
   }
+  const best = rest.reduce((b, r) => (r.rank > (b?.rank ?? 0) ? r : b), null);
+  if (best) out.portfolio = best.u;
+  out.other = rest.filter(r => r !== best).map(r => r.u);
   return out;
 }
 

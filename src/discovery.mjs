@@ -99,7 +99,15 @@ export async function inspectList(url) {
 }
 
 /** Poll interval (ms) for a board, adapted to how active and how valuable it is. */
+// Two kinds of board are experimental and off unless switched on, because reading them goes against the site's terms
+// of use (EXPERIMENTAL.md): YC company pages on ycombinator.com, and Wellfound company pages.
+export const EXPERIMENTAL = { yc: 'ycSite', wellfound: 'wellfound' };
+/** May this board be read, given the experimental switches ({ ycSite, wellfound })? */
+export function boardAllowed(b, experimental = {}) { const k = EXPERIMENTAL[b?.provider]; return !k || experimental?.[k] === true; }
+export const WELLFOUND_EVERY = 6 * 36e5, WELLFOUND_GAP = 30e3; // each company at most four times a day; never two pages within 30 seconds
+
 export function boardInterval(b, now = Date.now()) {
+  if (b.provider === 'wellfound') return b.errors >= 3 ? 24 * 36e5 : WELLFOUND_EVERY; // a person's pace, whatever else is set
   // Big-company systems hold hundreds of roles and are read a page at a time: never more often than every 15 minutes.
   if ((b.provider === 'workday' || b.provider === 'oracle') && !b.watched && !(b.errors >= 3)) return Math.max(900e3, baseInterval(b, now));
   return baseInterval(b, now);

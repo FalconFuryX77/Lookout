@@ -1,0 +1,27 @@
+Third-party software in this download
+=====================================
+
+Lookout itself is under the GNU Affero General Public License, version 3 or later (see LICENSE). This download also carries software made by
+others, which is not under Lookout's licence. Each stays under its own licence, named below.
+
+
+Microsoft Edge WebView2
+-----------------------
+Files:   Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.WinForms.dll, WebView2Loader.dll
+Version: 1.0.4314.35 (the Microsoft.Web.WebView2 package, the WebView2 SDK)
+Owner:   Microsoft Corporation. Copyright (C) Microsoft Corporation. All rights reserved.
+Licence: the licence of the Microsoft.Web.WebView2 package, published by Microsoft at
+         https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4314.35/License
+         (the package's own page: https://www.nuget.org/packages/Microsoft.Web.WebView2)
+
+These three files are Microsoft's, unchanged and signed by Microsoft. Lookout.exe uses them to show its window through
+the Microsoft Edge WebView2 Runtime that Windows provides; the Runtime itself is not part of this download.
+
+
+Node.js
+-------
+Files:   runtime\node.exe
+Version: {NODE_VERSION}
+Owner:  the Node.js contributors (OpenJS Foundation)
+Licence: MIT, together with the licences of the software Node.js includes; the full text for the exact version
+         bundled is in runtime\LICENSE.node.txt

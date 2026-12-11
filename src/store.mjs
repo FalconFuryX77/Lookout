@@ -2,12 +2,36 @@
 // ingestion path with dedupe.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { Deduper, mergeInto, normCompany, fingerprint, locationsConflict } from './dedupe.mjs';
+import { Deduper, mergeInto, normCompany, cleanCompany, fingerprint, locationsConflict, sameRole, oldNormCompany } from './dedupe.mjs';
+import { setCompanyAliases, companyWords, DESCRIPTORS } from '../public/filters.mjs';
+import { detectInText } from './ats.mjs';
 import { bestLink, linkRank } from './root.mjs';
-import { enrich, inferCountry, inferType, relevel, extractSalary, extractEmails, cleanSalary, requirementLines } from './enrich.mjs';
-import { hash, domainOf, canonicalUrl } from './util.mjs';
-import { deepAttributes, titleRulesOut } from './taxonomy.mjs';
+import { enrich, inferCountry, inferType, relevel, extractSalary, extractPay, extractEmails, cleanSalary, requirementLines, readSkills } from './enrich.mjs';
+import { hash, domainOf, canonicalUrl, honestPrecision } from './util.mjs';
+import { deepAttributes, titleRulesOut, CS_RULES, setCompanyLean, classify } from './taxonomy.mjs';
+import { renameFilters, renamed } from '../public/filters.mjs';
 import { openDb } from './db.mjs';
+
+/**
+ * Links of roles set aside as not computing work (R-4.2-12), each with the title and company it had, so a role set
+ * aside by a rule that later changes can come back. Works like a Set of links (has, add, delete, size), which is what
+ * every caller uses; titles are kept beside. Saved as rows "link", or "link\u0001title\u0001company".
+ */
+export class OffScope {
+  constructor(rows = []) { this.m = new Map(); for (const r of rows) { const [u, t = '', c = ''] = String(r).split('\u0001'); if (u) this.m.set(u, t || c ? { t, c } : null); } }
+  has(u) { return this.m.has(u); }
+  add(u, title = '', company = '') { if (!u) return this; const had = this.m.get(u); this.m.set(u, title || company ? { t: String(title).slice(0, 200), c: String(company).slice(0, 120) } : had || null); this.ser = null; return this; }
+  delete(u) { this.ser = null; return this.m.delete(u); }
+  clear() { this.ser = null; this.m.clear(); }
+  get size() { return this.m.size; }
+  [Symbol.iterator]() { return this.m.keys(); }
+  /** [link, { t, c } | null] for every link. */
+  entries() { return this.m.entries(); }
+  /** Keep only the newest n links. */
+  trim(n) { if (this.m.size <= n) return; const keep = [...this.m].slice(-n); this.m = new Map(keep); this.ser = null; }
+  /** The rows to save. */
+  rows() { if (!this.ser) this.ser = new Set([...this.m].map(([u, x]) => (x ? `${u}\u0001${x.t.replace(/\u0001/g, ' ')}\u0001${x.c.replace(/\u0001/g, ' ')}` : u))); return this.ser; }
+}
 
 const MAX_JOBS = 20000;        // everything that is not early-career: newest first
 const MAX_EARLY = 20000;       // internships, apprenticeships and entry-level are kept on top of that
@@ -16,8 +40,8 @@ const CLOSED_KEEP_DAYS = 60;    // how long a role its employer took down is rem
 const isEarly = j => j.type === 'Internship' || j.type === 'Apprenticeship' || j.level === 'Intern' || j.level === 'Entry';
 
 export const DEFAULT_FILTER_SETS = [
-  { id: 'fs-india-intern', name: 'India · software internships', alert: true, filters: { stages: ['Internship'], fields: ['Software & IT'], countries: ['India', 'Remote (global)'], age: '7d' } },
-  { id: 'fs-fresh-early', name: 'Fresh software roles, 0–2 yrs', alert: true, filters: { fields: ['Software & IT'], stages: ['Internship', 'Apprenticeship', 'Entry'], age: '1h' } },
+  { id: 'fs-india-intern', name: 'India · software internships', alert: true, filters: { stages: ['Internship'], fields: ['Computing'], countries: ['India', 'Remote (global)'], age: '7d' } },
+  { id: 'fs-fresh-early', name: 'Fresh software roles, 0–2 yrs', alert: true, filters: { fields: ['Computing'], stages: ['Internship', 'Apprenticeship', 'Entry'], age: '1h' } },
   { id: 'fs-funded', name: 'Just-funded startups', alert: false, filters: { fundedOnly: true, excludeFields: ['Core Engineering'], expMax: 3, age: '7d' } },
 ];
 
@@ -36,6 +60,7 @@ export function emptyState() {
     sourceStatus: {},       // sourceId -> { ok, at, added, error, ms }
     alerts: [],             // recent alert log
     lastScan: null,
+    history: {},            // permanent: per funded company, its rounds and the roles it then posted (src/history.mjs)
   };
 }
 
@@ -45,7 +70,10 @@ export class Store {
     this.state = emptyState(); this.dedupe = new Deduper(); this.byId = new Map();
     this.dirty = false; this.listeners = new Set(); this.gone = new Set();
     this.closed = new Map(); this.closedByUrl = new Map(); this.closedByFp = new Map();
-    this.offScope = new Set(); // links of roles outside the fields kept, so each poll skips them without re-reading
+    this.offScope = new OffScope(); // links of roles outside the fields kept, so each poll skips them without re-reading
+    this.vocabKey = ''; // the vocabulary the roles were labelled with (server.mjs sets it before load)
+    // a role a person's "Also look for" keyword matches is kept even when it is not computing work (src/yourrules.mjs sets these)
+    this.wanted = () => false; this.wantedTitle = () => false;
   }
   async load() {
     await fs.mkdir(this.dir, { recursive: true });
@@ -63,7 +91,7 @@ export class Store {
       this.state.filterSets = this.state.filterSets.map(fs => OLD.includes(fs.name) ? (DEFAULT_FILTER_SETS.find(d => d.id === fs.id) || fs) : fs);
     } catch { /* first run */ }
     this.gone = this.loadedSets?.gone || new Set(this.state.gone || []); delete this.state.gone;
-    if (this.loadedSets?.offScope) this.offScope = this.loadedSets.offScope; // roles in other fields stay skipped after a restart
+    if (this.loadedSets?.offScope) this.offScope = new OffScope(this.loadedSets.offScope); // roles in other fields stay skipped after a restart
     this.loadedSets = null;
     for (const t of this.state.closedRoles || []) this.indexClosed(t); delete this.state.closedRoles;
     if (this.state.reenriched !== 4) { // recompute fields whose extractors improved
@@ -76,7 +104,7 @@ export class Store {
       }
       this.state.reenriched = 4; this.dirty = true;
     }
-    if (this.state.levelRules !== 1) { // internship + seniority rules were rewritten; reclassify what is stored
+    if (!(this.state.levelRules >= 1)) { // internship + seniority rules were rewritten; reclassify what is stored
       const LISTS = /^(simplify-intern|vansh-intern|sarthzk|internscan)|^gh:.*intern/i;
       for (const j of this.state.jobs) {
         const text = j.description || '';
@@ -120,9 +148,169 @@ export class Store {
       if (before !== this.state.jobs.length) console.log(`store: purged ${before - this.state.jobs.length} undated community-list rows`);
     }
     if (this.state.backfillMigrated !== 2) { for (const j of this.state.jobs) if (!j.postedAt) j.backfill = true; this.state.backfillMigrated = 2; this.dirty = true; }
-    for (const j of this.state.jobs) { if (j.backfill === undefined && !j.postedAt && j.sources?.some(s => s.source === 'ats' || s.source.startsWith('gh:'))) j.backfill = true; delete j.category; Object.assign(j, deepAttributes(j)); this.byId.set(j.id, j); this.dedupe.index(j); }
+    this.cleanCompanyNames();
+    this.migrateKinds();
+    if (this.state.datePrecision !== 1) { // R-4.1-18: a time of exactly midnight UTC was stored as minute-exact
+      let n = 0;
+      for (const j of this.state.jobs) {
+        const p = honestPrecision(j.postedAt, j.precision); if (p !== j.precision) { j.precision = p; n++; }
+        for (const s of j.sources || []) s.precision = honestPrecision(s.postedAt, s.precision);
+      }
+      if (n) console.log(`store: ${n} roles dated to the day (stamped exactly midnight) are no longer read as exact to the minute`);
+      this.state.datePrecision = 1; this.dirty = true;
+    }
+    for (const j of this.state.jobs) { if (j.backfill === undefined && !j.postedAt && j.sources?.some(s => s.source === 'ats' || s.source.startsWith('gh:'))) j.backfill = true; delete j.category; this.byId.set(j.id, j); this.dedupe.index(j); }
     this.state.settings.scope ||= 'computing';
+    if (this.state.skillsRead !== 1) { // R-4.1-01 to R-4.1-07: skills read by section, each with where it was found and how sure
+      for (const j of this.state.jobs) { j.skills = readSkills(j); j.requirements = requirementLines(j.description || ''); }
+      this.state.skillsRead = 1; this.dirty = true;
+    }
+    if (this.state.payRules !== 1) { // R-4.1-16: pay read again from the pay part; a pay a source sent stays as it was
+      let n = 0;
+      for (const j of this.state.jobs) {
+        const text = j.description || ''; const old = cleanSalary(extractSalary(text), j.type);
+        if (j.salary && j.salary !== old) continue; // the source's own figure, not one read from the text
+        const now = cleanSalary(extractPay(text, { company: j.company, intern: j.type === 'Internship' })?.s || '', j.type);
+        if (now !== (j.salary || '')) { j.salary = now; n++; }
+      }
+      if (n) console.log(`store: the pay of ${n} roles was read again, from the pay part of the posting only`);
+      this.state.payRules = 1; this.dirty = true;
+    }
+    this.relabel({ why: 'load' });
+    if (this.state.levelRules !== 2) { // R-4.1-10: "Not stated" instead of a guessed "Mid"; "lead" alone is Senior
+      let n = 0; for (const j of this.state.jobs) { const was = j.level; relevel(j); if (j.level !== was) n++; }
+      if (n) console.log(`store: the level of ${n} roles was read again (a level nothing states is now "not stated", not "Mid")`);
+      this.state.levelRules = 2; this.dirty = true;
+    }
     if (this.state.settings.scope === 'computing' && this.state.scoped !== 1) { const r = this.applyScope(); if (r) console.log(`store: kept computer-science roles only; ${r} roles in other fields set aside`); }
+  }
+  /**
+   * Label every stored role again (kind, computing yes / no / unsure, and the other facts read from its posting), and
+   * when the rules or the vocabulary changed since the last time, apply the scope again: roles that are no longer
+   * computing work leave the lists (roles in anyone's pipeline stay), and links set aside earlier whose titles now pass
+   * the title rules are released, so the next scan reads them again (R-4.2-12). Says what changed in one log line.
+   * Returns { changed, left, back, stays }.
+   */
+  relabel({ why = 'load', log = console.log } = {}) {
+    const st = this.state;
+    // the company's other roles, as the title rules read them (R-4.2-10): stored roles and the titles set aside
+    setCompanyLean([...st.jobs, ...[...this.offScope.entries()].filter(([, x]) => x?.t).map(([, x]) => ({ title: x.t, company: x.c }))]);
+    let changed = 0, across = 0;
+    for (const j of st.jobs) {
+      const was = `${j.specialty}|${j.cs}`; const wasCs = j.cs;
+      Object.assign(j, deepAttributes(j));
+      if (`${j.specialty}|${j.cs}` !== was && j.specialty !== undefined) changed++;
+      if ((wasCs === true) !== (j.cs === true) && wasCs !== undefined) across++;
+    }
+    const rules = `${CS_RULES}|${this.vocabKey}`;
+    const out = { changed, left: 0, back: 0, stays: 0 };
+    if (st.labelRules !== rules) {
+      if (st.settings.scope === 'computing') {
+        out.stays = st.jobs.filter(j => j.cs === false && this.tracked(j.id)).length;
+        out.left = this.applyScope();
+        // a set-aside link whose title the rules no longer rule out comes back: forgotten, so the next scan reads it
+        for (const [u, x] of [...this.offScope.entries()]) if (x?.t && classify({ title: x.t, company: x.c }).cs !== false) { this.offScope.delete(u); this.gone.delete(u); out.back++; }
+      }
+      const vocabNew = st.labelRules && st.labelRules.split('|')[0] === String(CS_RULES);
+      if (st.jobs.length || out.back || out.left) log(`store: roles labelled again (${vocabNew ? 'vocabulary updated' : `rules version ${CS_RULES}`}): ${changed} changed kind or computing answer; ${out.left} no longer computing work left the lists${out.stays ? ` (${out.stays} in a pipeline stay)` : ''}; ${out.back} set-aside ${out.back === 1 ? 'link comes' : 'links come'} back`);
+      if (st.jobs.length && across > st.jobs.length * 0.02) log(`store: this moved ${across} of ${st.jobs.length} stored roles (${(100 * across / st.jobs.length).toFixed(1)}%) across the computing line`);
+      st.labelRules = rules; st.csRules = CS_RULES; this.dirty = true;
+    } else if (changed && why !== 'load') log(`store: roles labelled again: ${changed} changed kind or computing answer`);
+    return out;
+  }
+  /**
+   * The field "Software & IT" is "Computing" and "Robotics" is "Robotics & Autonomy" (RULES.md D5): saved views, the
+   * fit profiles' fields and kinds, and their last builds, in every profile, are renamed together, once, so no stored
+   * value is ever invalid.
+   */
+  migrateKinds() {
+    const st = this.state; if (st.kindsRenamed === 1) return;
+    let n = 0;
+    const views = list => (Array.isArray(list) ? list : []).forEach(v => { if (!v?.filters) return; const r = renameFilters(v.filters); if (JSON.stringify(r) !== JSON.stringify(v.filters)) { v.filters = r; n++; } });
+    const fit = fp => { if (!fp || typeof fp !== 'object') return; for (const o of [fp, fp.auto].filter(Boolean)) for (const k of ['fields', 'roleKinds', 'avoidKinds']) if (Array.isArray(o[k])) { const r = [...new Set(o[k].map(renamed))]; if (r.join() !== o[k].join()) { o[k] = r; n++; } } };
+    views(st.filterSets);
+    for (const p of st.profiles || []) { views(p.filterSets); fit(p.fit); }
+    if (n) console.log(`store: ${n} saved views and fit profiles now say "Computing" for "Software & IT" and "Robotics & Autonomy" for "Robotics"`);
+    st.kindsRenamed = 1; this.dirty = true;
+  }
+  /**
+   * Companies stored under a careers board's name ("Smartsheet Job Ads") get their own name ("Smartsheet"), on every
+   * load: roles, boards, and the records kept per company (companies, history, reputation), which are moved to the
+   * cleaned key, or joined with a record already kept there, so the company is never there twice.
+   */
+  cleanCompanyNames() {
+    const st = this.state; let n = 0;
+    for (const j of st.jobs) { const c = cleanCompany(j.company); if (c !== j.company) { j.company = c; n++; } }
+    for (const b of Object.values(st.boards || {})) { const c = cleanCompany(b.company); if (c !== b.company) b.company = c; }
+    const rekey = (obj, join) => {
+      if (!obj || typeof obj !== 'object') return;
+      for (const k of Object.keys(obj)) {
+        const v = obj[k]; if (v && typeof v === 'object' && v.name) { const c = cleanCompany(v.name); if (c !== v.name) v.name = c; }
+        if (cleanCompany(k) === k) continue;
+        const nk = normCompany(k); if (!nk || nk === k) continue;
+        if (Object.hasOwn(obj, nk)) join(obj[nk], v); else { obj[nk] = v; if (v && typeof v === 'object' && 'key' in v) v.key = nk; }
+        delete obj[k]; n++;
+      }
+    };
+    const byUrl = (a = [], b = []) => [...a, ...b.filter(x => !a.some(y => y.url === x.url))];
+    rekey(st.companies, (to, from) => { for (const [f, v] of Object.entries(from || {})) { if (f === 'funding') to.funding = byUrl(to.funding, v); else if (to[f] === undefined || to[f] === null || to[f] === '' || (Array.isArray(to[f]) && !to[f].length)) to[f] = v; } });
+    rekey(st.history, (to, from) => { to.funding = [...(to.funding || []), ...(from?.funding || [])].sort((a, b) => String(a.at).localeCompare(String(b.at))); to.roles = [...(to.roles || []), ...(from?.roles || [])]; if (from?.boardAt && (!to.boardAt || from.boardAt < to.boardAt)) to.boardAt = from.boardAt; });
+    rekey(st.reputation, (to, from) => { if (from?.result && (!to.result || String(from.result.at) > String(to.result.at))) to.result = from.result; if (from?.request && !to.request) to.request = from.request; });
+    if (n) { this.dirty = true; console.log(`store: ${n} company names read from careers boards now use the company's own name`); }
+    this.rekeyCompanies();
+    return n;
+  }
+  /**
+   * The proof that joins a name ending in a descriptor word to the name without it (R-4.3-04 step 2): both are seen on
+   * the same careers board, or have the same website domain on file. Found from the stored roles, boards and company
+   * records on every load and handed to the one company key (public/filters.mjs). Returns { variantKey: baseKey }.
+   */
+  learnCompanyAliases() {
+    const st = this.state; const info = new Map();
+    const at = name => { const w = companyWords(name); const k = w.join(''); if (!k) return null; if (!info.has(k)) info.set(k, { w, boards: new Set(), domains: new Set() }); return info.get(k); };
+    const host = u => { try { return new URL(/^https?:/i.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
+    const board = u => { const b = u && detectInText(u); return b ? `${b.provider}:${String(b.board).toLowerCase()}` : ''; };
+    for (const j of st.jobs) {
+      const r = at(j.company); if (!r) continue;
+      for (const u of new Set([j.url, j.applyUrl, ...(j.sources || []).map(s => s.url)].filter(Boolean))) { const b = board(u); if (b) r.boards.add(b); }
+      if (j.companyUrl) { const h = host(j.companyUrl); if (h) r.domains.add(h); }
+    }
+    for (const b of Object.values(st.boards || {})) { const r = b?.company && at(b.company); if (r && b.provider && b.board) r.boards.add(`${b.provider}:${String(b.board).toLowerCase()}`); }
+    for (const c of Object.values(st.companies || {})) { const r = c?.name && at(c.name); if (!r) continue; const h = c.domain || (c.website && host(c.website)); if (h) r.domains.add(String(h).replace(/^www\./, '').toLowerCase()); }
+    const alias = {};
+    for (const [k, r] of info) {
+      if (r.w.length < 2 || !DESCRIPTORS.has(r.w[r.w.length - 1])) continue;
+      const base = r.w.slice(0, -1).join(''); const b = info.get(base); if (!b || base.length < 2) continue;
+      if ([...r.boards].some(x => b.boards.has(x)) || [...r.domains].some(x => b.domains.has(x))) alias[k] = base;
+    }
+    for (const k of Object.keys(alias)) { let to = alias[k], n = 0; while (alias[to] && n++ < 5) to = alias[to]; alias[k] = to; }
+    setCompanyAliases(alias); return alias;
+  }
+  /**
+   * Records kept per company (companies, history, reputation) moved to the one company key (R-4.3-04), from each record's
+   * own name (or, for a record with none, a stored role's name under the old key). Two records that now share a key are
+   * joined, never dropped. Says what changed in one log line. Returns { moved, joined }.
+   */
+  rekeyCompanies({ log = console.log } = {}) {
+    const st = this.state; this.learnCompanyAliases();
+    const nameByOld = new Map(); for (const j of st.jobs) { const o = oldNormCompany(j.company); if (!nameByOld.has(o)) nameByOld.set(o, j.company); }
+    let moved = 0, joined = 0; const seen = [];
+    const rekey = (obj, join) => {
+      if (!obj || typeof obj !== 'object') return;
+      for (const k of Object.keys(obj)) {
+        const v = obj[k]; const name = (v && typeof v === 'object' && typeof v.name === 'string' && v.name) || nameByOld.get(k) || k;
+        const nk = normCompany(name); if (!nk || nk === k) continue;
+        if (Object.hasOwn(obj, nk) && obj[nk] !== v) { join(obj[nk], v); joined++; } else { obj[nk] = v; if (v && typeof v === 'object' && 'key' in v) v.key = nk; moved++; }
+        if (seen.length < 8) seen.push(`${k} -> ${nk}`);
+        delete obj[k];
+      }
+    };
+    const byUrl = (a = [], b = []) => [...a, ...b.filter(x => !a.some(y => y.url === x.url))];
+    rekey(st.companies, (to, from) => { for (const [f, v] of Object.entries(from || {})) { if (f === 'funding') to.funding = byUrl(to.funding, v); else if (to[f] === undefined || to[f] === null || to[f] === '' || (Array.isArray(to[f]) && !to[f].length)) to[f] = v; } });
+    rekey(st.history, (to, from) => { to.funding = [...(to.funding || []), ...(from?.funding || [])].sort((a, b) => String(a.at).localeCompare(String(b.at))); to.roles = [...(to.roles || []), ...(from?.roles || [])]; if (from?.boardAt && (!to.boardAt || from.boardAt < to.boardAt)) to.boardAt = from.boardAt; });
+    rekey(st.reputation, (to, from) => { if (from?.result && (!to.result || String(from.result.at) > String(to.result.at))) to.result = from.result; if (from?.request && !to.request) to.request = from.request; });
+    if (moved || joined) { this.dirty = true; log(`store: company records moved to the one company key (R-4.3-04): ${moved} moved, ${joined} joined with a record already there${seen.length ? `; for example ${seen.join(', ')}` : ''}`); }
+    return { moved, joined };
   }
   /** Lookout keeps computer-science roles (and their applications) unless every field is chosen. */
   inScope(p) { return this.state.settings.scope === 'all' || p.cs !== false; }
@@ -130,8 +318,8 @@ export class Store {
   applyScope() {
     this.state.scoped = this.state.settings.scope === 'computing' ? 1 : 0; this.dirty = true;
     if (this.state.settings.scope !== 'computing') { this.offScope.clear(); return 0; }
-    const drop = this.state.jobs.filter(j => j.cs === false && !this.tracked(j.id));
-    for (const j of drop) for (const u of j.urls || [j.url]) if (u) this.offScope.add(canonicalUrl(u));
+    const drop = this.state.jobs.filter(j => j.cs === false && !this.tracked(j.id) && !this.wanted(j));
+    for (const j of drop) for (const u of j.urls || [j.url]) if (u) this.offScope.add(canonicalUrl(u), j.title, j.company);
     this.removeJobs(drop.map(j => j.id));
     for (const j of drop) for (const u of j.urls || [j.url]) if (u) this.gone.delete(canonicalUrl(u)); // set aside, not pruned: choosing every field brings them back
     return drop.length;
@@ -142,7 +330,7 @@ export class Store {
     if (!this.dirty) return; this.dirty = false;
     if (this.db) {
       this.state.closedRoles = [...this.closed.values()];
-      try { this.db.save(this.state, { gone: this.gone, offScope: this.offScope }); } catch (e) { this.dirty = true; throw e; } finally { delete this.state.closedRoles; }
+      try { this.db.save(this.state, { gone: this.gone, offScope: this.offScope.rows() }); } catch (e) { this.dirty = true; throw e; } finally { delete this.state.closedRoles; }
       if (this.migrating) { this.migrating = false; try { await fs.rename(this.file, this.file + '.migrated'); console.log('store: moved db.json into lookout.db (the old file is kept as db.json.migrated)'); } catch { } }
       return;
     }
@@ -162,10 +350,10 @@ export class Store {
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit(type, data) { for (const fn of this.listeners) try { fn(type, data); } catch { } }
 
-  company(name) { return this.state.companies[normCompany(name)]; }
+  company(name) { const k = normCompany(name); return Object.hasOwn(this.state.companies, k) ? this.state.companies[k] : undefined; } // a company called "Constructor" must not find a built-in
   upsertCompany(name, patch) {
     const key = normCompany(name); if (!key) return null;
-    const c = this.state.companies[key] || { name, key, funding: [], founders: [], contacts: null };
+    const c = (Object.hasOwn(this.state.companies, key) ? this.state.companies[key] : null) || { name: cleanCompany(name), key, funding: [], founders: [], contacts: null };
     for (const [k, v] of Object.entries(patch)) {
       if (v === undefined || v === null || v === '') continue;
       if (k === 'funding') { for (const f of v) if (!c.funding.some(x => x.url === f.url)) c.funding.push(f); }
@@ -181,6 +369,7 @@ export class Store {
    * an existing record from another (or the same) source.
    */
   ingest(raw, { keep = false } = {}) { // keep: you chose this role yourself, so age and earlier removal do not apply
+    if (raw?.company) { const c = cleanCompany(raw.company); if (c !== raw.company) raw = { ...raw, company: c }; } // a careers board's name: the company's own
     // Fast path: same source re-reporting a job we already have (most of every poll).
     const quick = raw.url && this.dedupe.byUrl.get(canonicalUrl(raw.url));
     if (quick) { const j = this.byId.get(quick); if (j && j.sources.some(s => s.source === raw.source)) {
@@ -196,9 +385,9 @@ export class Store {
     if (!keep && raw.url && this.offScope.has(canonicalUrl(raw.url))) return { job: null, isNew: false, offScope: true };
     // Plainly another profession by its title ("Sales Representative", "Staff Nurse"): skipped without reading the
     // posting, which is most of the work of taking in a new board. Same answer the full check would give.
-    if (!keep && raw.url && this.state.settings.scope === 'computing' && titleRulesOut(raw.title) && !this.dedupe.byUrl.has(canonicalUrl(raw.url))) { this.offScope.add(canonicalUrl(raw.url)); return { job: null, isNew: false, offScope: true }; }
+    if (!keep && raw.url && this.state.settings.scope === 'computing' && titleRulesOut(raw.title) && !this.wantedTitle(raw.title) && !this.dedupe.byUrl.has(canonicalUrl(raw.url))) { this.offScope.add(canonicalUrl(raw.url), raw.title, raw.company); return { job: null, isNew: false, offScope: true }; }
     const p = enrich(raw);
-    p.precision = p.precision || 'unknown';
+    p.precision = honestPrecision(p.postedAt, p.precision || 'unknown');
     // A role its employer took down: another site's copy of it stays out, and the employer posting it again is noted.
     const tomb = !keep && this.closedMatch(p);
     if (tomb && p.source !== 'ats') return { job: null, isNew: false, closed: true };
@@ -212,22 +401,22 @@ export class Store {
       this.dedupe.unindex(job); mergeInto(job, p); Object.assign(job, deepAttributes(job)); this.dedupe.index(job);
       if (job.sources.length !== before) this.touch();
       // A list's title-only copy looked like computing work; the full posting says otherwise: set it aside now.
-      if (!keep && this.state.settings.scope === 'computing' && job.cs === false && !this.tracked(job.id)) {
+      if (!keep && this.state.settings.scope === 'computing' && job.cs === false && !this.tracked(job.id) && !this.wanted(job)) {
         const urls = [...(job.urls || [job.url]), p.url].filter(Boolean); this.removeJobs([job.id]);
-        for (const u of urls) { this.gone.delete(canonicalUrl(u)); this.offScope.add(canonicalUrl(u)); }
+        for (const u of urls) { this.gone.delete(canonicalUrl(u)); this.offScope.add(canonicalUrl(u), job.title, job.company); }
         return { job: null, isNew: false, offScope: true, removedId: job.id };
       }
       return { job, isNew: false };
     }
     // Outside the fields kept (another profession): remembered so later polls skip it without reading it again.
-    if (!keep && !this.inScope(p)) { if (raw.url) { this.offScope.add(canonicalUrl(raw.url)); if (this.offScope.size > 150000) this.offScope = new Set([...this.offScope].slice(-100000)); } return { job: null, isNew: false, offScope: true }; }
+    if (!keep && !this.inScope(p) && !this.wanted(p)) { if (raw.url) { this.offScope.add(canonicalUrl(raw.url), p.title, p.company); if (this.offScope.size > 150000) this.offScope.trim(100000); } return { job: null, isNew: false, offScope: true }; }
     const now = new Date().toISOString();
     const job = {
       id: hash(`${p.source}|${p.url}|${p.title}|${p.company}`),
       title: p.title, company: p.company, companyUrl: p.companyUrl || '', companyMeta: p.companyMeta || null,
       url: p.url, applyUrl: p.applyUrl || '', urls: [p.url, p.applyUrl].filter(Boolean),
-      location: p.location, country: p.country, remote: p.remote,
-      type: p.type, level: p.level, levelHint: p.levelHint || '', specialty: p.specialty, field: p.field, cs: p.cs, yearsMin: p.yearsMin, yearsMax: p.yearsMax, visa: p.visa, workMode: p.workMode, degrees: p.degrees, pay: p.pay, terms: p.terms,
+      location: p.location, country: p.country, remote: p.remote, ...(p.remoteBy ? { remoteBy: p.remoteBy } : {}),
+      type: p.type, level: p.level, levelHint: p.levelHint || '', specialty: p.specialty, field: p.field, cs: p.cs, csWhy: p.csWhy, yearsMin: p.yearsMin, yearsMax: p.yearsMax, visa: p.visa, workMode: p.workMode, degrees: p.degrees, pay: p.pay, terms: p.terms,
       skills: p.skills, requirements: p.requirements, salary: p.salary, emails: p.emails,
       description: (p.description || '').slice(0, 12000),
       postedAt: p.postedAt || null, precision: p.postedAt ? p.precision : 'unknown', backfill: !!p.backfill, ...(p.repostOf ? { repostOf: p.repostOf } : {}),
@@ -238,6 +427,32 @@ export class Store {
     return { job, isNew: true };
   }
 
+  /**
+   * The posting's own text arrived for a role Lookout held only a title or a list row for (src/fulltext.mjs, R-4.1-02).
+   * The text replaces the stub (the stub's lines, such as a list's "Terms:" or "Sponsorship:", are kept after it), and
+   * the role is read again by the same readers as any new posting: skills, requirements, years, level, kind, pay, and
+   * the place when the role had none. Like a new sighting (ingest), a role the full posting shows is not computing work
+   * leaves the lists unless it is in someone's pipeline. Returns { job, removed }.
+   */
+  rereadText(job, { text = '', location = '' } = {}) {
+    if (!job || !this.byId.has(job.id)) return { job: null, removed: false };
+    // (a list's own "Category:" label is dropped: with the posting's words there, the list's guess at its field is not evidence)
+    const stub = String(job.description || '').split('\n').filter(l => !/^\s*category:/i.test(l)).join('\n').trim(); const body = String(text).trim();
+    job.description = (stub && !body.includes(stub) ? `${body}\n\n${stub}` : body).slice(0, 12000);
+    if (!String(job.location || '').trim() && location) { job.location = String(location).slice(0, 300); job.country = inferCountry(job.location); }
+    job.skills = readSkills(job); job.requirements = requirementLines(job.description);
+    job.salary = cleanSalary(job.salary || extractPay(job.description, { company: job.company, intern: job.type === 'Internship' })?.s || '', job.type);
+    job.emails = [...new Set([...(job.emails || []), ...extractEmails(job.description)])];
+    if (job.type !== 'Internship' && job.type !== 'Apprenticeship') { const t = inferType(job.title, job.levelHint, job.description); if (t === 'Internship' || t === 'Apprenticeship') job.type = t; }
+    this.dedupe.unindex(job); Object.assign(job, deepAttributes(job)); relevel(job); this.dedupe.index(job);
+    this.touch();
+    if (this.state.settings.scope === 'computing' && job.cs === false && !this.tracked(job.id) && !this.wanted(job)) {
+      const urls = [...(job.urls || [job.url])].filter(Boolean); this.removeJobs([job.id]);
+      for (const u of urls) { this.gone.delete(canonicalUrl(u)); this.offScope.add(canonicalUrl(u), job.title, job.company); }
+      return { job: null, removed: true };
+    }
+    return { job, removed: false };
+  }
   /** Fold a re-poster's copy into the root record and drop the copy. Its links stay known, so it is not re-added. */
   fold(root, copy, { repost = true } = {}) {
     this.dedupe.unindex(root); this.dedupe.unindex(copy);
@@ -268,8 +483,8 @@ export class Store {
   closedMatch(p) {
     if (!this.closed.size) return null;
     for (const u of [p.url, p.applyUrl]) { const id = u && this.closedByUrl.get(canonicalUrl(u)); if (id) return this.closed.get(id); }
-    const termsConflict = (a, b) => a.terms?.length && b.terms?.length && !a.terms.some(t => b.terms.includes(t));
-    for (const id of this.closedByFp.get(fingerprint(p)) || []) { const t = this.closed.get(id); if (t && !locationsConflict(t, p) && !termsConflict(t, p)) return t; }
+    // the role key plus place (R-4.3-09): company key, title key, cohort, places that do not conflict
+    for (const id of this.closedByFp.get(fingerprint(p)) || []) { const t = this.closed.get(id); if (t && sameRole({ ...t, level: '' }, { ...p, level: '' })) return t; }
     return null;
   }
   /**
@@ -305,11 +520,12 @@ export class Store {
     if (jobs.length !== this.state.jobs.length) {
       const ids = new Set(jobs.map(j => j.id));
       // Set-aside roles from other fields are only skipped (choosing every field brings them back); the rest are pruned.
-      for (const j of this.state.jobs) if (!ids.has(j.id)) { this.byId.delete(j.id); this.dedupe.unindex(j); const into = offField(j) ? this.offScope : this.gone; for (const u of j.urls || [j.url]) if (u) into.add(canonicalUrl(u)); }
+      for (const j of this.state.jobs) if (!ids.has(j.id)) { this.byId.delete(j.id); this.dedupe.unindex(j); for (const u of j.urls || [j.url]) if (u) { if (offField(j)) this.offScope.add(canonicalUrl(u), j.title, j.company); else this.gone.add(canonicalUrl(u)); } }
       if (this.gone.size > 100000) this.gone = new Set([...this.gone].slice(-80000));
       this.state.jobs = jobs; this.touch();
     }
     this.state.funding = this.state.funding.slice(0, 1500);
-    this.state.alerts = this.state.alerts.slice(0, 300);
+    // Recent alerts: 30 days, every row (R-4.8-10; was the last 300)
+    this.state.alerts = this.state.alerts.filter(a => Date.now() - Date.parse(a.at) <= 30 * 864e5);
   }
 }

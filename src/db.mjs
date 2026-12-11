@@ -17,17 +17,26 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 // Kept as one row per item (an array by id, or an object by key). Everything else is one row per top-level key.
-const COLLECTIONS = { jobs: 'array', boards: 'object', companies: 'object', httpValidators: 'object', nicheDays: 'object' };
+// aiCache (answers by question hash) grows with use, so it is rows too. fitVerdicts (AI verdicts on roles, from before
+// the rule book) is no longer written: it stays listed only so the rows an older version saved are read and then
+// deleted by the next save.
+// reputation: one row per company looked up (src/reputation.mjs).
+const COLLECTIONS = { jobs: 'array', boards: 'object', companies: 'object', httpValidators: 'object', nicheDays: 'object', history: 'object', fitVerdicts: 'object', aiCache: 'object', reputation: 'object' };
 // Sets of strings kept as rows: added and removed one by one.
 const SETS = ['gone', 'offScope'];
 const digest = s => crypto.createHash('sha1').update(s).digest('base64');
 const S1 = '\u0001';
 // What a save compares for each item; anything that changes in a way worth keeping changes one of these.
+/** A cheap fingerprint of a long text: its length and 24 characters spread evenly across it. */
+function textMark(s = '') { const n = s.length; if (n <= 48) return s; let m = `${n}:`; for (let i = 0; i < 24; i++) m += s[Math.floor(i * (n - 1) / 23)]; return m; }
 function itemKey(t, x) {
-  if (t === 'jobs') return [x.title, x.company, x.url, x.applyUrl, (x.urls || []).length, (x.sources || []).length, x.postedAt, x.precision, x.type, x.level, x.levelHint,
-    x.specialty, x.field, x.cs, x.location, x.country, x.remote, x.salary, (x.emails || []).length, (x.skills || []).length, (x.description || '').length, (x.requirements || []).length,
+  // The short lists are compared by what they hold (a skill swapped for another keeps the count but is a change). The
+  // description is too long to compare whole every 15 seconds: its length plus a sample of characters across it stands in.
+  if (t === 'jobs') return [x.title, x.company, x.url, x.applyUrl, (x.urls || []).join(' '), (x.sources || []).map(s => s.source).join(' '), x.postedAt, x.precision, x.type, x.level, x.levelHint,
+    x.specialty, x.field, x.cs, x.location, x.country, x.remote, x.salary, x.pay ? JSON.stringify(x.pay) : '', (x.emails || []).join(' '), (x.skills || []).map(s => s?.name || s).join(' '), textMark(x.description), (x.requirements || []).length, textMark((x.requirements || []).join('\n')),
     x.doubt?.level, (x.doubt?.reasons || []).join(), x.closedAt, x.closedBy, x.repostOf, x.middleman ? JSON.stringify(x.middleman) : '', (x.reposts || []).length, x.backfill,
-    x.visa, x.workMode, x.yearsMin, x.yearsMax, (x.degrees || []).join(), (x.terms || []).join(), x.companyUrl, x.companyMeta ? JSON.stringify(x.companyMeta) : ''].join(S1);
+    x.visa, x.workMode, x.yearsMin, x.yearsMax, (x.degrees || []).join(), (x.terms || []).join(), x.companyUrl, x.companyMeta ? JSON.stringify(x.companyMeta) : '',
+    x.textFetch ? JSON.stringify(x.textFetch) : ''].join(S1);
   if (t === 'boards') return [x.provider, x.board, x.company, x.via, x.watched, x.lastPolled, x.polledOnce, x.errors, x.lastError, x.openRoles, x.newCount, x.lastNewAt, x.fundedAt, x.ycRecent,
     x.lv || 0, (x.listed || []).length, x.missing ? Object.keys(x.missing).length : 0, x.cursor ? JSON.stringify(x.cursor) : ''].join(S1);
   if (t === 'httpValidators') return `${x?.etag || ''}${S1}${x?.lastModified || ''}`;

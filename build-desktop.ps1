@@ -22,6 +22,8 @@ if ($missing) {
 
 $arguments = @(
     '/nologo', '/target:winexe', '/optimize+', "/out:$Out", "/win32icon:$(Join-Path $root 'desktop\lookout.ico')",
+    # per-monitor DPI awareness: without it Windows stretches the window on a 125% / 150% screen and every letter blurs
+    "/win32manifest:$(Join-Path $root 'desktop\Lookout.manifest')",
     "/reference:$(Join-Path $framework 'System.dll')",
     "/reference:$(Join-Path $framework 'System.Core.dll')",
     "/reference:$(Join-Path $framework 'System.Drawing.dll')",

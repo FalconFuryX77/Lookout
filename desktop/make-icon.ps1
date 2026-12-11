@@ -11,30 +11,29 @@ function Draw-Logo([int]$size) {
     $k = $size / 64.0
     $S = { param($v) [single]($v * $k) }
 
-    # rounded background with a diagonal navy gradient
-    $r = & $S 16; $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $path.AddArc(0, 0, 2*$r, 2*$r, 180, 90); $path.AddArc($size-2*$r, 0, 2*$r, 2*$r, 270, 90)
-    $path.AddArc($size-2*$r, $size-2*$r, 2*$r, 2*$r, 0, 90); $path.AddArc(0, $size-2*$r, 2*$r, 2*$r, 90, 90); $path.CloseFigure()
-    $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush ([System.Drawing.PointF]::new(0,0)), ([System.Drawing.PointF]::new($size,$size)), ([System.Drawing.Color]::FromArgb(255,0x1B,0x1F,0x3B)), ([System.Drawing.Color]::FromArgb(255,0x0D,0x10,0x24))
-    $g.FillPath($bg, $path)
+    # The one Lookout mark (public/logo.svg): a flat green-black tile with a faint cream edge, soft-green radar,
+    # the orange signal. Strokes are 3 units of 64, never under 1 px, so the 16 px icon stays crisp.
+    $rr = { param($x, $y, $wd, $ht, $rad) $p = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = 2*$rad
+        $p.AddArc($x, $y, $d, $d, 180, 90); $p.AddArc($x+$wd-$d, $y, $d, $d, 270, 90); $p.AddArc($x+$wd-$d, $y+$ht-$d, $d, $d, 0, 90); $p.AddArc($x, $y+$ht-$d, $d, $d, 90, 90); $p.CloseFigure(); $p }
+    $C = { param($a, $hex) [System.Drawing.Color]::FromArgb([int]($a * 255), [Convert]::ToInt32($hex.Substring(0,2),16), [Convert]::ToInt32($hex.Substring(2,2),16), [Convert]::ToInt32($hex.Substring(4,2),16)) }
+    $g.FillPath((New-Object System.Drawing.SolidBrush (& $C 1 '18241b')), (& $rr 0 0 $size $size (& $S 15)))
+    if ($size -ge 24) { $g.DrawPath((New-Object System.Drawing.Pen (& $C .13 'ece8da'), ([Math]::Max(1, (& $S 2)))), (& $rr (& $S 1) (& $S 1) (& $S 62) (& $S 62) (& $S 14))) }
 
-    $lime = [System.Drawing.Color]::FromArgb(255, 0xC6, 0xF4, 0x32)
     $cx = & $S 30; $cy = & $S 34
-    $w = [Math]::Max(1.2, (& $S 2))
+    $w = [Math]::Max(1, (& $S 3))
     # radar rings
-    $g.DrawEllipse((New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(70, $lime)), $w), $cx-(& $S 20), $cy-(& $S 20), (& $S 40), (& $S 40))
-    $g.DrawEllipse((New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(110, $lime)), $w), $cx-(& $S 12), $cy-(& $S 12), (& $S 24), (& $S 24))
-    # sweep wedge (from 12 o'clock to ~67°) and its leading edge
+    $g.DrawEllipse((New-Object System.Drawing.Pen (& $C .36 'a6dcae'), $w), $cx-(& $S 19.5), $cy-(& $S 19.5), (& $S 39), (& $S 39))
+    $g.DrawEllipse((New-Object System.Drawing.Pen (& $C .6 'a6dcae'), $w), $cx-(& $S 10.5), $cy-(& $S 10.5), (& $S 21), (& $S 21))
+    # sweep wedge (from 12 o'clock, 67 degrees clockwise) and its leading edge
     $wedge = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $wedge.AddPie($cx-(& $S 20), $cy-(& $S 20), (& $S 40), (& $S 40), -90, 67)
-    $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(95, $lime))), $wedge)
-    $edge = New-Object System.Drawing.Pen $lime, ([Math]::Max(1.4, (& $S 2.5))); $edge.StartCap = 'Round'; $edge.EndCap = 'Round'
-    $g.DrawLine($edge, $cx, $cy, (& $S 48.4), (& $S 26.2))
-    $g.FillEllipse((New-Object System.Drawing.SolidBrush $lime), $cx-(& $S 3.2), $cy-(& $S 3.2), (& $S 6.4), (& $S 6.4))
+    $wedge.AddPie($cx-(& $S 19.5), $cy-(& $S 19.5), (& $S 39), (& $S 39), -90, 67)
+    $g.FillPath((New-Object System.Drawing.SolidBrush (& $C .3 'a6dcae')), $wedge)
+    $edge = New-Object System.Drawing.Pen (& $C 1 'cdeccd'), ([Math]::Max(1.2, (& $S 3.6))); $edge.StartCap = 'Round'; $edge.EndCap = 'Round'
+    $g.DrawLine($edge, $cx, $cy, (& $S 47.95), (& $S 26.38))
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush (& $C 1 'cdeccd')), $cx-(& $S 4.4), $cy-(& $S 4.4), (& $S 8.8), (& $S 8.8))
     # the signal: a new opening, just detected
-    $orange = [System.Drawing.Color]::FromArgb(255, 0xFF, 0x7A, 0x45)
-    $g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(64, $orange))), (& $S 37), (& $S 13), (& $S 14), (& $S 14))
-    $g.FillEllipse((New-Object System.Drawing.SolidBrush $orange), (& $S 40), (& $S 16), (& $S 8), (& $S 8))
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush (& $C .3 'ff7a45')), (& $S 35.9), (& $S 10.9), (& $S 17.2), (& $S 17.2))
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush (& $C 1 'ff7a45')), (& $S 39.3), (& $S 14.3), (& $S 10.4), (& $S 10.4))
     $g.Dispose()
     return $bmp
 }

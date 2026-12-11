@@ -1,19 +1,17 @@
 {
   "name": "lookout",
-  "version": "2.4.2",
+  "version": "3.0.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "homepage": "https://falconfuryx77.github.io/Lookout/",
   "repository": { "type": "git", "url": "https://github.com/FalconFuryX77/Lookout.git" },
   "description": "Near-real-time startup job & internship scanner with funding signals, dedupe, contacts and phone alerts",
   "type": "module",
-  "main": "desktop/main.cjs",
   "engines": { "node": ">=20" },
+  "bin": { "lookout": "bin/lookout.mjs" },
   "scripts": {
     "start": "node server.mjs",
-    "desktop": "electron ."
-  },
-  "devDependencies": {
-    "electron": "latest"
+    "test": "node tests/run.mjs",
+    "guide-shots": "node tests/shots.mjs"
   }
 }

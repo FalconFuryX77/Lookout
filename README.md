@@ -8,7 +8,7 @@ A local, near-real-time job scanner that watches freshly funded startups, dedupl
 <p align="center"><a href="https://falconfuryx77.github.io/Lookout/">Website</a> · <a href="https://github.com/FalconFuryX77/Lookout/releases/latest">Download for Windows</a> · <a href="#browser-extension">Browser extension</a></p>
 
 <p align="center"><a href="https://falconfuryx77.github.io/Lookout/#demo"><img src="docs/img/demo-poster.jpg" width="760" alt="Watch the demo of Lookout"></a><br>
-<sub>A two-and-a-half-minute demo, recorded in the real app with a made-up profile. <a href="docs/video/lookout-demo.mp4">Download the MP4</a></sub></p>
+<sub>A two-minute demo, recorded in the real app with a made-up profile. <a href="docs/video/lookout-demo.mp4">Download the MP4</a></sub></p>
 
 ---
 
@@ -21,6 +21,7 @@ A local, near-real-time job scanner that watches freshly funded startups, dedupl
 - [It finds new sources on its own](#it-finds-new-sources-on-its-own)
 - [Profiles and your résumé](#profiles-and-your-résumé)
 - [Browsing](#browsing)
+- [Your own AI agent](#your-own-ai-agent)
 - [Filtering and saved views](#filtering-and-saved-views)
 - [Who to contact](#who-to-contact)
 - [Memory and storage](#memory-and-storage)
@@ -41,8 +42,9 @@ A local, near-real-time job scanner that watches freshly funded startups, dedupl
 
 ## What it does
 
-- **Watches companies directly.** Lookout polls company careers boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Oracle, Workday on `myworkdaysite.com`, YC Work at a Startup) every 1–60 minutes, faster for startups that just raised money.
-- **Links funding to hiring.** Startups that just raised a seed or Series A round (from TechCrunch, Crunchbase, Inc42, Entrackr, YourStory, Google News and the latest YC batches) get their careers board found and watched automatically.
+- **Watches companies directly.** Lookout polls company careers boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Oracle, Workday on `myworkdaysite.com`) every 1–60 minutes, faster for startups that just raised money.
+- **Links funding to hiring.** Startups that just raised a seed or Series A round (from TechCrunch, Crunchbase, Inc42, Entrackr, YourStory, Google News and the latest YC batches) get their careers board found and watched automatically. It also reads ten investors' public portfolio pages once a day for newly backed companies ([which ones, and what their terms say](EXPERIMENTAL.md#investor-pages-that-are-on-by-default)).
+- **Says who is likely to hire soon.** The Signals page lists companies that raised money and have not posted yet, with the plain reasons. Odds are shown only once Lookout has watched enough funded companies to count them, and every prediction is written down and later marked right or wrong, so the app shows its own hit rate. It never guesses what a posting will ask for.
 - **Covers aggregators too.** It also reads HN "Who is hiring", HN YC job posts, Simplify/vanshb03 GitHub lists, InternScan, Startup.jobs, Remote OK, We Work Remotely, Himalayas, Jobicy, Arbeitnow and Remotive.
 - **Grows its own coverage, or uses yours.** It harvests new careers boards from every link it sees and finds new GitHub job lists on its own. You can turn that off, start from the starter list, and share your best boards with friends as a file.
 - **Shows each role once, with the most direct link.** Roles are deduplicated across all sources, short links are followed, and Apply opens the employer's own listing whenever one is known.
@@ -50,10 +52,11 @@ A local, near-real-time job scanner that watches freshly funded startups, dedupl
 - **Weeds out listings that aren't real openings.** When an employer takes a role down, it leaves Lookout within about 20 minutes, and copies of it on other sites stay out. Talent pools, general applications and roles taken down then posted again are hidden, with the reason, unless you ask to see them.
 - **Filters deeply.** Filter by field, 30+ role types, years of experience, visa sponsorship, work mode, location, pay, degree, internship term, funding stage, skills and more. Save any combination as a view.
 - **Alerts you.** Phone alerts (ntfy) fire the moment a role matching a saved view appears, and each view can alert a different phone.
-- **Matches you.** Import your résumé (read locally) and every role gets a score from 0 to 100 and shows which of its skills you have; roles that ask for more experience than you have are hidden.
+- **Matches you.** Import your résumé (read locally) and Lookout's fixed rules give every role one outcome for you: it fits, it is a close call (one fact is open, named), or it is set aside (a stated fact rules it out, quoted). Each role also says "You have 3 of the 6 skills it names" and which ones are not on your profile.
 - **Briefs you.** Open it and one panel says how many roles are new in the last hour and today, which ones suit you best this week, and which applications have gone quiet.
 - **Checks other sites too.** A browser extension compares any job page with your profile and saves it to your pipeline.
-- **Helps you reach out.** It finds published contacts (job post, company site, GitHub org, YC founders), drafts a personalised outreach email, and points you to the company on Wellfound with a short note ready to paste.
+- **Helps you reach out.** It finds published contacts (job post, company site, GitHub org, and YC founders when that [experimental source](EXPERIMENTAL.md) is on), drafts a personalised outreach email, and points you to the company on Wellfound with a short note ready to paste.
+- **Works with your own AI agent.** Connect Claude Code, Cursor, Gemini CLI or Codex through MCP (see [Your own AI agent](#your-own-ai-agent)): it reads For you with each role's outcome, writes evaluations, tailored CVs checked line by line against your profile, cover letters and a form's answers, and prepares applications that wait in **Approvals** for your yes, or, only if you choose Apply for me, sends them within your limits.
 - **Tracks your search.** Drag roles across a pipeline board (saved, applied, contacted, interviewing, closed), keep notes on each, and get a nudge when an application has had no reply for a week.
 - **Stays current.** New company boards (rebuilt every month from Common Crawl) and words for new kinds of work arrive from GitHub once a day, and the app tells you when a new version is out.
 - **Stays on your machine.** Everything is stored locally in one database file you can back up with one click.
@@ -95,19 +98,25 @@ Lookout only scans while it's running, so keep the computer awake if you want ar
 
 1. Install **ntfy** (free on [Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy) and [iOS](https://apps.apple.com/app/ntfy/id1625396347)). Subscribe to a long, hard-to-guess topic name.
 2. In Lookout, open **Settings → Phone alerts**, enter the same topic, and press **Send test push**.
-3. Click the **bell** next to any saved view and choose **My phone**.
+3. That's it: with **Only tell me about roles that fit my profile** on (Settings → AI, on at first), the roles that fit reach your phone, as chosen in **Settings → How roles are chosen** (see [For you and How roles are chosen](#for-you-and-how-roles-are-chosen)). Each alert records why it was sent.
 
-**Sending a view to someone else.** Each view has its own alert destination. Click its bell and pick **A separate channel**, then enter either a topic name (`lookout-aisha-7fk2`, on your ntfy server) or a full address (`https://ntfy.sh/lookout-aisha-7fk2`). That person subscribes to the same name in their ntfy app. One view per friend means each of them only hears about roles that fit them. A role that matches several views is sent once per channel. Quiet hours only mute your own phone.
+**Bells.** With that switch off, alerts come from saved views instead, as before: click the **bell** next to a view and choose **My phone**. While the switch is on the bells are not used at all (a bell neither narrows nor sends).
+
+**Sending a view to someone else** (with that switch off). Each view has its own alert destination. Click its bell and pick **A separate channel**, then enter either a topic name (`lookout-aisha-7fk2`, on your ntfy server) or a full address (`https://ntfy.sh/lookout-aisha-7fk2`). That person subscribes to the same name in their ntfy app. One view per friend means each of them only hears about roles that fit them. A role that matches several views is sent once per channel. Quiet hours only mute your own phone.
 
 ### LinkedIn
 
-Lookout reads LinkedIn's **public** job search, the pages anyone sees logged out. It needs no account, cookie or password, and none is ever stored. Set your searches in **Settings → LinkedIn searches**, one per line as `keywords | location` (add `| remote` for remote-only). It checks every 4 minutes, asks only for roles posted in the last 3 hours, and reads the newest first, so a new role usually shows up within minutes of LinkedIn listing it. A slower sweep of the last day (about every half hour) fills in anything posted while your computer was off. Each new role's full description is fetched once; a role that is already closed when it is found is skipped. Roles found only on LinkedIn are looked at again from time to time, so one that stops taking applications leaves the list (see [Listings that may not be real](#listings-that-may-not-be-real)).
+LinkedIn is an [experimental source](EXPERIMENTAL.md): **off** in a new copy of Lookout, with no searches set, because automated access is against LinkedIn's terms of use. Switch it on yourself in **Settings → Sources → Experimental sources** (Lookout shows LinkedIn's terms first and asks), then add searches. A copy that already had LinkedIn searches before 3.0.0 keeps reading them, as if you had switched it on.
+
+When it is on, Lookout reads LinkedIn's **public** job search, the pages anyone sees logged out. It needs no account, cookie or password, and none is ever stored. Set your searches in **Settings → LinkedIn searches**, one per line as `keywords | location` (add `| remote` for remote-only). It checks every 4 minutes, asks only for roles posted in the last 3 hours, and reads the newest first, so a new role usually shows up within minutes of LinkedIn listing it. A slower sweep of the last day (about every half hour) fills in anything posted while your computer was off. Each new role's full description is fetched once; a role that is already closed when it is found is skipped. Roles found only on LinkedIn are looked at again from time to time, so one that stops taking applications leaves the list (see [Listings that may not be real](#listings-that-may-not-be-real)).
 
 Phone alerts for LinkedIn are only sent for roles posted in the last two hours; older ones still appear in the app. Each alert says how old the posting was when it was sent ("Posted 12 min ago").
 
-This is deliberately gentle: a few searches, small pages, a pause between requests. LinkedIn rate-limits anonymous traffic, so if it starts refusing, Lookout backs off and tries again later. Automated access is against LinkedIn's terms of use; that is your call to make. Clear the box to turn it off.
+This is deliberately gentle: a few searches, small pages, a pause between requests. LinkedIn rate-limits anonymous traffic, so if it starts refusing, Lookout backs off and tries again later. Automated access is against LinkedIn's terms of use; that is your call to make. Switch it off again in Settings → Sources → Experimental sources, or clear the box.
 
-Each alert has **Open listing** and **Email** buttons. If a scan finds more than 4 matches at once, they arrive as a single digest. Optional quiet hours are supported (for example `23:30-07:00`).
+Each alert has **Open listing** and **Email** buttons. If a scan finds more than 4 matches at once, they arrive as a single digest. **Settings → When to alert** paces them: at most one alert with sound an hour, a daily number of alerts with sound (the rest come in a roundup at 7 pm), and optional quiet hours (off unless you set them, for example `23:30-07:00`; what waits comes in one roundup when they end). Nothing is dropped. **How loud** sets each kind of alert on ntfy's five steps, Min to Max.
+
+**Away from home.** **Settings → Other devices** lets a phone on the same Wi-Fi open Lookout. To reach it from anywhere, run a tunnel program of your own on this computer (for example `cloudflared tunnel --url http://127.0.0.1:4173` or `ngrok http 4173`) and paste its https address there; Lookout checks it leads back to Lookout and shows the phone link and a QR code. Lookout does not start or include a tunnel. This has been tested with a stand-in, not with every tunnel program or phone.
 
 Alerts only fire for genuinely new roles. Startup imports and old listings never buzz your phone.
 
@@ -131,7 +140,7 @@ The fastest signal is the company's own careers board: a role appears there befo
 
 | Source | What | Checked every |
 |---|---|---|
-| Company careers boards | Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, YC company pages | 1 min (you added it), 2 min (just raised), 3 min (posting actively), 10–30 min (quiet), 60 min (YC pages) |
+| Company careers boards | Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee; YC company pages only when that [experimental source](EXPERIMENTAL.md) is on | 1 min (you added it), 2 min (just raised), 3 min (posting actively), 10–30 min (quiet), 60 min (YC pages) |
 | Funding signals | TechCrunch (Venture, Startups), Crunchbase News, Entrackr, Inc42, YourStory, Google News (seed/Series A, India), yc-oss batch and hiring data | 5 min (YC data every 6 h) |
 | Founder-posted roles | HN "Who is hiring" (new comments only), HN YC job posts | 1 min |
 | Curated GitHub lists | SimplifyJobs internships and new grad, vanshb03, India Tech Internships, plus lists Lookout discovers | 2–5 min |
@@ -145,7 +154,7 @@ The fastest signal is the company's own careers board: a role appears there befo
 - **Adaptive polling.** Boards that just raised money or are actively posting get checked more often. Boards that keep failing back off, and dead ones are dropped.
 - **Verified ownership only.** A board is attached to a company only when the company's own website links to it. Board names are never guessed from company names, because generic names like "elite" belong to unrelated companies.
 - **Yield tracking.** The **Sources** page shows each source's unique contribution, boards grouped by polling speed, where new sources came from, and a running discovery log. Each source has an on/off switch there.
-- **Platforms read directly:** Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, YC, Oracle Cloud recruiting, and Workday sites on `myworkdaysite.com`. Workday's main domain (`myworkdayjobs.com`) puts a browser security check in front of automated requests, so those companies are only seen when a list or job board carries their roles.
+- **Platforms read directly:** Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Oracle Cloud recruiting, and Workday sites on `myworkdaysite.com`. Workday's main domain (`myworkdayjobs.com`) puts a browser security check in front of automated requests, so those companies are only seen when a list or job board carries their roles.
 
 ### Your own boards and lists (Settings → Sources)
 
@@ -170,14 +179,16 @@ The file is plain JSON, easy to read and edit by hand:
 
 **Settings → Profile** is where Lookout learns who it is searching for.
 
-- **Import your résumé** (PDF, Word .docx, or pasted text). It is read on your computer by the scanner itself; nothing is uploaded and no outside service is involved. Lookout pulls out your name, links, skills, education, experience and years of experience, saves them to the profile, and you can edit any of it afterwards. Scanned or image-only PDFs have no text to read; paste the text instead.
-- **Skills** are split into technical ones (languages, frameworks, tools, engineering disciplines) and general ones ("Sales", "Operations", "Communication"). Technical skills are shown first and drive the match; general ones are kept but shown quieter, in the profile, on each role and in the Skills filter.
-- **Matching.** Each role shows a score from 0 to 100 and "You have 7 of 12", with the skills you have and the ones you are missing. A long skill list does not need every item: the first six skills count in full and each one after that counts three quarters. 100 means you have everything it names, and every missing skill takes at least three points off. A posting that names only one or two technical skills is scored as if it named three ("Names few skills"): 2 of 2 reads 67, not 100, because it says less. Every row shows its score, in the same colour; the length of the ring is the score. The list sorts three ways (the sort button next to the filters):
+- **Import your résumé** (PDF, Word .docx, or pasted text). It is read on your computer by the scanner itself and not sent anywhere. Lookout pulls out your name, links, skills, education, experience and years of experience, saves them to the profile, and you can edit any of it afterwards. Scanned or image-only PDFs have no text to read; paste the text instead.
+- **Skills** are split into technical ones (languages, frameworks, tools, engineering disciplines) and general ones ("Sales", "Operations", "Communication"). Technical skills are shown first. Both kinds count: a role that names Python, Java, Operations and Partnerships asks for four skills, and "Operations" is had only when it is on your profile.
+- **Matching.** Each role says how it lines up with your profile: **Fits**, **Close call** (one fact is open, and it says which) or **Set aside** (a stated fact rules it out, quoted; it stays in Jobs with the reason, and a role in a country where you may not work says "Outside" and your country). Each also says "You have 7 of the 12 skills it names. Not on your profile: ...", with a skill named only as nice to have marked so; a posting naming fewer than three says "Names few skills", and one whose text Lookout does not have says "Skills not known" (for a role a list gave only a title for, Lookout reads the posting's own text later, a few at a time, and the count follows). There is no 0 to 100 number. The list sorts two ways (the sort button next to the filters):
   - **Newest:** most recently posted first, grouped by hour, day and week.
-  - **Best match:** highest match score first; among equal scores, the most recently posted.
-  - **Best chance:** match and freshness weighed together, for the roles where applying now gives you the best shot. Match counts for up to 55 points; being early for up to 35 (all of it for a role posted this minute, half after a day and a half), and being early counts for more the better you match, so a poor match stays down however fresh it is; 10 more for signs your application reaches a person (the employer's own listing, a contact to write to, a funded startup, few other sites carrying it). What you tend to save and apply to nudges it.
+  - **Best match:** roles that fit first, then close calls, then roles set aside; inside each, your kinds of work first, then roles whose place and skills are known, then fresher ones and ones naming more of your skills.
 
-  Roles you have already applied to or closed drop to the bottom of both match sorts. **Filters → Skills → My skills** ticks every technical skill on your profile in one click.
+  Roles you have already applied to or closed drop to the bottom of Best match. **Filters → Skills → My skills** ticks every technical skill on your profile in one click.
+
+  In every sort, a company with several roles in the list (Jobs, For you, saved views, search) shows once, where its first role sorts, with a line under it such as "7 more roles at Stripe, 2 new" that opens the rest in place. Up and Down stop at that line and Enter opens it; a link to a folded role opens its company. The header still counts roles: "63 roles at 41 companies".
+- **Education** is a list of entries: each degree or school is one row that opens to its level, subject, school or board, years, grade and "Still studying", with **Add education** and Remove. An education table in a résumé gives one entry per row. Your citizenship is a dropdown, and the countries you may also work in and your languages are chips you add from a dropdown. Your agent can fix an entry too ("fix my education in Lookout"), each change listed with an Undo.
 - **Your links.** Separate boxes for GitHub, LinkedIn, your portfolio or personal site, and any other links (Kaggle, Hugging Face, LeetCode, Devpost, a blog). Importing a résumé fills them from the links in it.
 - **Scan my links** reads those links on your computer and shows what your own work says about your skills:
   - **GitHub:** each repository's languages, the libraries in its dependency files (`package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, Gradle/Maven, `pubspec.yaml`, ...) and tell-tale files (Dockerfiles, CI workflows, Terraform, Kubernetes). No login needed; GitHub allows 60 requests an hour without one, about 25 repositories. A token in **Settings → Reading your links** lifts that.
@@ -186,22 +197,50 @@ The file is plain JSON, easy to read and edit by hand:
   - **LinkedIn** is never read (it needs your login). On your LinkedIn profile choose **More → Save to PDF** and use **Import LinkedIn PDF**; it adds its skills and roles to the profile rather than replacing the résumé's.
 - **Skill strength.** After a scan each skill is **strong** (your recent code uses it), **working** (listed, or shown once) or **familiar** (shows up rarely or long ago); hover a skill to see why. Skills your work shows but your profile doesn't list are offered as suggestions to add or dismiss. Nothing is added without you. Best match counts strong skills fully and listed-only ones a little less. Tick **Scan again once a week** to keep it current.
 - **Projects found** lists your most substantial recent repositories with the stack each uses, ready to add to your projects.
-- **Best match learns from you.** Once you have saved or applied to 5 roles and acted on 15, a small model in the app learns what you go for (field, stage, remote or not, visa, pay listed, funded company, skill fit) from what you save, apply to and hide, and nudges Best match toward roles like those. It never looks at posting dates, runs in the app window, and can be turned off in Settings.
-- **Several profiles.** Use one per person sharing the computer, or one per kind of role you are going for. Each profile has its own résumé, skills, saved views, pipeline and blocked companies. Switch from the name at the bottom of the sidebar. Alerts keep going out for every profile's views, whichever one is open; give each person's views their own channel (the bell on a saved view) so pushes reach the right phone. Phone settings, sources and the job list itself are shared.
+- **Best match learns from you.** Once you have saved or applied to 5 roles and acted on 15, a small model in the app learns what you go for (field, stage, remote or not, visa, pay listed, skill fit) from what you save, apply to and hide, and uses it only to order roles that are otherwise level in Best match; it never moves a close call above a fit. It never looks at posting dates, runs in the app window, and can be turned off in Settings.
+- **Several profiles.** Use one per person sharing the computer, or one per kind of role you are going for. Each profile has its own résumé, skills, saved views, pipeline, blocked companies and phone alerts (ntfy server, topic, token, quiet hours). Switch from the name at the bottom of the sidebar. Alerts keep going out for every profile's views, whichever one is open, each to its own profile's phone. A new profile starts with no topic, so it sends nothing until you give it one. Phone settings, sources and the job list itself are shared.
 
 ## Browsing
 
-Rows on the left, the selected role on the right. Each row shows the title, company, location and up to three facts (pay, visa, experience, remote, funding), and on the right either your match score or where the role is in your pipeline.
+Rows on the left, the selected role on the right. Each row shows the title, company, location and up to three facts (pay, visa, experience, remote, funding), and on the right how many of the skills it names you have ("3 of 6") or where the role is in your pipeline. A role that is not a plain fit says so under its facts (Close call, Set aside, or Outside and your country).
 
 - **Grouped by freshness.** Sorted by newest, the list is split into Last hour, Today, This week and Earlier. "Last hour" means a posting time known to the minute; a role that only carries today's date goes under Today.
-- **Save or hide from the list.** Hover a row for the two buttons, with Undo for a hide.
-- **The briefing.** With no role open, the right side shows how many roles are new in the last hour and today (click a number to filter to them), your best matches of the week, applications with no reply for a week, and any setup steps you have left.
-- **A role.** The match score and what it is based on, then the facts (including how soon after posting Lookout found it), requirements, skills, contacts, your progress as five steps from Saved to Closed, the sources it was seen on, other roles at the same company, and the full posting set as headings, paragraphs and lists.
+- **Save or hide from the list.** The two buttons sit at the end of every row, with Undo for a hide. Messages and their Undo appear in a strip under the screen, so nothing is ever covered.
+- **The briefing.** With no role open, the right side shows how many roles are new in the last hour and today (click a number to filter to them), the roles that fit you this week, applications with no reply for a week, and any setup steps you have left.
+- **A role.** How it lines up with your profile (fits, close call or set aside, with why, and the skills sentence), then the facts (including how soon after posting Lookout found it), requirements, skills, contacts, your progress as five steps from Saved to Closed, the sources it was seen on, other roles at the same company, and the full posting set as headings, paragraphs and lists.
 - **Did you apply?** Open a listing with Apply and, when you come back to the window, Lookout asks whether to mark it applied.
 - **Pipeline.** Five columns you can drag cards between. A card shows your note and how long it has been in that step; anything applied to or contacted more than a week ago is marked "Follow up?".
 - **On a phone** (through **Settings → Other devices**), the screens sit behind a tab bar at the bottom, tables become cards, and the pipeline swipes sideways.
 
-**Settings → Appearance** has the theme (system, light, dark) and density (comfortable or compact).
+**Settings → Appearance** has the theme (System, Light, Dark, and a high-contrast light and dark), your own accent colour (moved lighter or darker if needed so it stays readable on the theme), density (comfortable or compact), and switches that take For you, Signals, Pipeline, Sources or Saved views out of the sidebar. The look is warm paper and ink: a serif for titles and the computer's own sans for text. No font is downloaded, so text stays sharp at every zoom and the window asks nothing of Google; company logos still come from DuckDuckGo. Text is at least 4.5:1 against what it sits on in every theme (7:1 in the high-contrast ones), and every control's outline at least 3:1. A Paper or Slate theme chosen in an earlier version opens as Light or Dark. **Size** makes everything smaller or larger (Ctrl + and Ctrl − work too, and the Lookout window remembers it) and **Font** offers Classic, All sans, All serif or Mono accents, all from fonts already on the computer. The window's title bar and loading screen follow the theme, and a paired browser extension follows the app's theme, accent and font. **Settings → Guide** explains every screen with a numbered picture.
+
+### For you and How roles are chosen
+
+**For you**, at the top of the sidebar, holds the roles that fit the open profile and the close calls: fits of the last 14 days, close calls of the last 14 days, older fits, then roles with two or more facts open. Inside each, your kinds of work come first. A line at the top says how many fit and how many are close calls out of how many on file, with **Show more** and **Show all**; Jobs still lists every role. When your profile lacks a fact a rule needs (the country you live in, most of all), one line at the top says so and how many roles it could not check.
+
+**Settings → How roles are chosen** holds your limits, per profile. No AI judges roles: Lookout's fixed rules set a role aside only on a stated fact (a place where you may not work, other graduation years, the right to work, a citizenship or security clearance, a required degree or language, more years than you allow, a senior title with no years stated above your experience, an internship or entry role below it, a title you always hide, a kind of work you removed, or none of three or more required skills). Years above yours (2 at first: exactly that many is a close call), titles you always hide, I want remote roles, Also show roles in other countries, Show internships anyway and Hide unpaid roles can all be changed. Your country, the other countries you may work in, your citizenship and your languages are in Profile.
+
+**Your keywords and your rules** (Settings) come after Lookout's own rules. **Also look for** shows a role with one of your words, and lets it alert, even when it is not computing work; **Never show** sets such a role aside. Your own rules say "if a role has this, and not that, then treat it as a fit, set it aside, put it first or last, alert at a loudness, never alert, label it, or allow or forbid Apply for me", each with **Try it** over the stored roles first. Every role a keyword or rule changed says so in words. Lookout's own rules are listed there too, each with a switch and its numbers. The format is in [`RULES-FORMAT.md`](RULES-FORMAT.md).
+
+Lookout itself needs no account and no key. AI is optional: your own Google Gemini key in **Settings → AI**, or your own coding agent ([Your own AI agent](#your-own-ai-agent)). With a key, a company's name and what Lookout already read about it go to Google when you look up its reputation; your résumé and profile are never sent, and no AI judges roles; with no key nothing goes to any AI service. On Google's free tier, Google may use what is sent to improve its products. An AI agent you connect is your own, under its own terms, and may be a paid product.
+
+## Your own AI agent
+
+If you use an AI coding agent, connect it in **Settings → AI → Connect your agent**. The card shows the command that works on your computer:
+
+```
+<node> "<Lookout folder>/bin/lookout.mjs" connect
+```
+
+`<node>` is the Node.js that runs Lookout: plain `node` when that is the one your terminal finds, otherwise its full path (in the Windows download, `<Lookout folder>\runtime\node.exe`, so nothing else needs installing; a path with a space starts with `&` for PowerShell). (`npx lookout connect` will be the short form once Lookout is published to npm; it is not published yet.) The command finds Claude Code, Cursor, Gemini CLI and Codex by their settings files, shows what it will change, backs each file up, and adds one MCP server, `mcp/server.mjs`. Restart the agent and ask it to "check Lookout". Your agent may use your contact details to fill forms unless you switch that off in Settings, AI (or connect with `--contact no`). `--print` shows the entry without writing; `--remove` undoes it; `lookout status` and `lookout start` do what they say.
+
+The agent then works inside Lookout with your own account and limits: it reads For you and every role, with each company fact's source; each role comes with the outcome Lookout's rules gave it; it writes evaluations, tailored CVs (every line must name the profile entry it came from; a line Lookout cannot find on your profile is flagged and left out of the PDF until you confirm it), cover letters and a form's answers, all labelled as its own; and it puts applications in **Approvals**. Settings → **Applying** decides the rest: **Ask me first** (default) or **Apply for me**, with limits (only roles that fit by Lookout's rules, 5 a day, the first 10 always to you, Pause). The connector always stops at a sign-in, a bot check, a question your profile cannot answer, or anything asking for a password, code, payment or ID, and never works around a bot check. Approvals also keeps **Everything sent**. Tools (35), playbooks (12) and the by-hand setup for each agent: [`mcp/README.md`](mcp/README.md).
+
+**Tailored CVs.** In a role, **What goes on the CV** says who chooses: **Agent decides**, **Agent assists** (your picks are a suggestion, and the agent's note names anything it left out) or **You decide** (exactly the projects, jobs and skills you tick). The default is in Settings → Profile, where you can also set your own **CV template** (a CV file of yours, kept on this computer); the agent then reproduces its look as closely as it can, and every fact still comes from your profile.
+
+**What your agent may change.** Anything you can change in Settings, when you ask it to (profile, kinds of work, keywords, your rules, Lookout's rules, views, alerts, sources, companies, the look), each listed in Settings → **What your agent changed** with an Undo. Five things only you change, at the computer: Ask me first or Apply for me and its limits; Let Lookout start your agent and its limits; Other devices, the tunnel address and the device key; API keys, the agent key and the browser program; clearing a profile, deleting data or restoring a backup.
+
+**Let Lookout start your agent** (Settings → AI, off at first) lets Lookout start Claude Code in the background, on Sonnet, for one task at a time with nothing to ask you: a company's reputation when you press **Look up reputation**; a tuning review as often as **Keeping the rules sharp** says (your agent reads about 100 roles and says, quoting each posting, where the rules read it wrongly; Lookout adjusts the word lists only once several reviews agree, with Undo); and, from two buttons in a role, **Make my CV for this role** and **Prepare this application**. Each run sees only the Lookout tools its task needs. A prepared application always waits in Approvals: in that run your agent has no browser and cannot open or send a form. Each kind has its own switch; the limits are yours (runs a day, minutes and dollars a run), with larger ones for a tuning review (15 minutes, $1.50), a prepared application (10 minutes, $1.00) and a CV (8 minutes, $0.75), never above numbers you set yourself. These runs were checked with a stand-in program in the tests; how long and how much a real run takes depends on Claude Code and your plan.
 
 ## Filtering and saved views
 
@@ -212,7 +251,7 @@ Press **F** to open the filter sheet. Every count updates live, and active filte
 | Filter | Options |
 |---|---|
 | Posted | last 15 min, 1 h, 6 h, 24 h, 3 d, 7 d, 30 d, any. Short windows only count roles with an exact posting time. |
-| Field | Software & IT, Hardware & physical engineering, Product & design, Business, Science & research. Click once to include, twice to exclude. |
+| Field | Computing, Hardware & physical engineering, Product & design, Business, Science & research. Click once to include, twice to exclude. |
 | Role | AI/ML, data science, data engineering, analytics, frontend, backend, full-stack, mobile, DevOps/cloud, security, QA, embedded, IT & support, quant, and more |
 | Experience | pick any stages (internship, apprenticeship, entry / new grad, mid, senior, lead, part-time, contract); a role shows if it matches **any** of them. Plus a years slider, with an option to include roles that don't say. |
 | Visa sponsorship | sponsors, no sponsorship, citizens/clearance only, not stated. One click for "I need sponsorship". |
@@ -226,7 +265,7 @@ Press **F** to open the filter sheet. Every count updates live, and active filte
 
 **Saved views** in the sidebar store any filter combination. A view shows its total, plus a green `+N` for roles posted in the last hour. Turn on its bell to get phone alerts.
 
-**Best match** sorting ranks roles by freshness, funding, seniority, reachability, how many sources confirmed them, and your skills (set in **Settings → Your profile**).
+**Best match** sorting puts roles that fit your profile first, then close calls, then roles set aside (set in **Settings → Profile** and **How roles are chosen**).
 
 ## Who to contact
 
@@ -235,7 +274,7 @@ For each role, Lookout looks only at **published** sources, and each address lin
 1. emails written in the job post (common on HN)
 2. the company website: home, contact, about, team, careers and jobs pages, plus `/.well-known/security.txt` for discovery only
 3. the public email on the company's GitHub organization
-4. founders listed on the company's YC profile, with LinkedIn and X links
+4. founders listed on the company's YC profile, with LinkedIn and X links (only when the YC [experimental source](EXPERIMENTAL.md) is on)
 
 Inboxes like `security@`, `press@`, `privacy@` and `noreply@` are filtered out. When no personal address exists, it offers `first@domain` pattern guesses, clearly marked **Unverified**.
 
@@ -359,12 +398,14 @@ src/
   util.mjs             HTTP with conditional requests, HTML/RSS parsing
 public/                the web UI (index.html, app.js, app.css, filters.mjs, skills.mjs, links.mjs, logo.svg)
 extension/             the Edge/Chrome extension (reader.js reads a job page; popup compares it with your profile)
+mcp/                   the agent connector: server.mjs (stdio MCP server), tools.mjs, playbooks/, README.md
+bin/lookout.mjs        lookout connect / status / start (src/connect.mjs edits the agents' settings files)
+src/agent.mjs          what a connected agent may read and write; src/cv.mjs checks a CV against the profile and prints it
 starter/               the starter list of boards and lists, and make-starter.mjs that builds it
 docs/                  the landing page
 desktop/
   Lookout.cs           source for Lookout.exe
   lookout.ico          app icon (generated by make-icon.ps1)
-  main.cjs             optional Electron wrapper (not needed)
 build-desktop.ps1      builds Lookout.exe
 setup-desktop.ps1      installs Desktop + sign-in shortcuts
 data/db.json           your data (not committed)
@@ -381,7 +422,7 @@ npm start                     # run the scanner + UI on http://127.0.0.1:4173
 .\release.ps1                 # build dist\Lookout-windows.zip and dist\Lookout-extension.zip; add -Thumbprint or -PfxPath to code-sign Lookout.exe
 ```
 
-- **Environment variables:** `PORT` (default 4173), `HOST` (default `127.0.0.1`; set `0.0.0.0` to reach it from your phone on the same Wi-Fi, then open the link from **Settings → Other devices** on the phone once).
+- **Environment variables:** `PORT` (default 4173), `HOST` (default `127.0.0.1`). To reach Lookout from your phone on the same Wi-Fi, switch on **Settings → Other devices** and open the link shown there on the phone once; setting `HOST=0.0.0.0` does the same and locks the switch.
 - **Dependencies:** none at runtime. The server uses only Node's built-in modules, and the UI is plain HTML, CSS and JS.
 - **Migrations:** run automatically on startup (see `src/store.mjs`), so older `db.json` files upgrade in place.
 
@@ -392,7 +433,7 @@ npm start                     # run the scanner + UI on http://127.0.0.1:4173
 | The window stays on "Starting Lookout…" or shows an error | Check `lookout-desktop.log` next to `Lookout.exe`. The usual causes are a missing `runtime` folder or port 4173 in use. |
 | "Node.js was not found" | The `runtime` folder that comes with Lookout is missing. Unzip the download again, keeping every folder, or install Node.js 22.13 or newer. |
 | Port 4173 is already in use | Another Lookout is probably running (check the tray). The app reuses it. Otherwise set `PORT`. |
-| No phone alerts | Send a test push from Settings. Check the view's bell is on and quiet hours aren't active. |
+| No phone alerts | Send a test push from Settings. Check quiet hours aren't active. With smart alerts on, only roles that fit (How roles are chosen) are sent; with them off, check the view's bell is on. |
 | A role is classified wrongly | The rules are in `src/taxonomy.mjs`. Exclude it with a keyword, or hide the company. |
 
 ## Browser extension
@@ -418,7 +459,8 @@ Lookout runs a small web server on your computer, so it guards against other web
 ## Privacy and limits
 
 - Runs entirely on your computer and binds to `127.0.0.1` by default. Your data never leaves it, except phone pushes to the ntfy server you choose.
-- Reads only public, unauthenticated feeds and APIs, and links back to every source. Wellfound, LinkedIn and YC's logged-in Work at a Startup block automated access, so they aren't scraped.
+- Reads only public pages, feeds and APIs, never anything behind a login, and links back to every source. It never works around a bot or security check: a site that answers with one is simply not read.
+- **Six experimental sources are switched off by default: LinkedIn, YC company pages, Wellfound company pages, and the portfolio pages of Bessemer, CRV and Peak XV.** Those sites' terms of use do not allow automated reading, so each is off until you switch it on yourself, at your own discretion, in **Settings → Sources → Experimental sources**. [EXPERIMENTAL.md](EXPERIMENTAL.md) quotes the terms, explains why the modules exist, and lists the limits built in. With both off, Lookout still reads Hacker News job posts (through its official API) and the community `yc-oss` data about YC companies; YC company boards and YC founder names need the YC switch.
 - **Scan my links** reads only the links you give it, from your computer. For pages that need JavaScript it starts a browser you already have (your default if it can, else Chrome, Edge, Brave, Vivaldi, Chromium or Opera; pick one in **Settings → Reading your links**) headless, with an empty throwaway profile, controlled over a private pipe rather than a network port, and closes it afterwards. It never sees your normal browser's windows, cookies or logins. Firefox can't be driven yet; with no usable browser, those pages are read as plain downloads.
 - "Real time" means polling. Most sources are checked every 1–5 minutes, but a source can publish late, and nothing runs while the computer sleeps.
 - Skills, visa, years and pay are extracted from posting text with rules. They're accurate for most roles but not perfect, so read the posting before applying.
@@ -428,6 +470,8 @@ Lookout runs a small web server on your computer, so it guards against other web
 
 Copyright (C) 2026 FalconFuryX77
 
-Lookout is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+Lookout is free and open source, under the [GNU Affero General Public License, version 3 or later](LICENSE) (AGPL-3.0-or-later). Lookout itself needs no account and no key; an AI agent you connect is your own and may be a paid product. How to contribute is in [CONTRIBUTING.md](CONTRIBUTING.md); how to report a security problem is in [SECURITY.md](SECURITY.md).
 
-In short: use it, change it and share it freely. If you share a changed version, or run one as a service other people use over a network, you have to make your source code available under the same license.
+In short: you may use Lookout for any purpose, read and change its code, and share it, changed or not. If you share a changed version, or let others use a changed version over a network, you must make its source available under the same licence.
+
+Every version of Lookout has been published under this licence.

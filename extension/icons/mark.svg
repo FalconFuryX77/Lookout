@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Lookout">
+  <!-- The one Lookout mark: the radar tile of the original icon in the new look's green-black and soft green, with the
+       orange signal kept. Flat colours and strokes of 3 units or more so it stays crisp at 16 px. The same drawing is in
+       the sidebar (index.html), desktop/make-icon.ps1 (the exe icon), desktop/Lookout.cs (the loading screen) and the
+       extension's icons/mark.svg: change them together. -->
+  <rect width="64" height="64" rx="15" fill="#18241b"/>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="none" stroke="#ece8da" stroke-opacity=".13" stroke-width="2"/>
+  <!-- radar rings -->
+  <circle cx="30" cy="34" r="19.5" fill="none" stroke="#a6dcae" stroke-opacity=".36" stroke-width="3"/>
+  <circle cx="30" cy="34" r="10.5" fill="none" stroke="#a6dcae" stroke-opacity=".6" stroke-width="3"/>
+  <!-- sweep wedge -->
+  <path d="M30 34V14.5A19.5 19.5 0 0 1 47.95 26.38Z" fill="#a6dcae" fill-opacity=".3"/>
+  <path d="M30 34L47.95 26.38" stroke="#cdeccd" stroke-width="3.6" stroke-linecap="round"/>
+  <circle cx="30" cy="34" r="4.4" fill="#cdeccd"/>
+  <!-- the signal: a new opening, just detected -->
+  <circle cx="44.5" cy="19.5" r="8.6" fill="#ff7a45" fill-opacity=".3"/>
+  <circle cx="44.5" cy="19.5" r="5.2" fill="#ff7a45"/>
+</svg>

@@ -1,0 +1,118 @@
+/* Lookout: the two high-contrast themes, and the picker that shows every theme. Light and Dark are in app.css.
+   A theme is only a set of variables; no component is styled differently. Each block below sets every colour variable
+   app.css's Light and Dark set, so nothing is left for them to fill in; the same block colours that theme's preview
+   swatch (.th-sw) in Settings → Appearance.
+
+   Kept by both (WCAG 2 contrast, measured on the rendered app; measure again after a change): main and secondary text
+   7:1 or more on every surface; muted text, the accent, the AI colour and the status colours 7:1 or more wherever they
+   are text; control outlines (--line3) 4.5:1 or more; decoration lines (--line, --line2) 3:1 or more. A picked accent
+   must reach 7:1 here too (--accent-min). They keep the warm paper and ink of the design, pushed to the ends. */
+
+/* High contrast, light: black ink on warm white, every line a clear grey, text fields outlined. */
+:root[data-theme="contrast-light"],.th-sw[data-theme="contrast-light"]{
+  --bg:#fdfcf8; --panel:#ffffff; --raised:#ebe8dc; --hover:#f2f0e7; --active:#dfdbcb;
+  --line:#8c8a7e; --line2:#6f6d62; --line3:#3d4039;
+  --text:#000; --text2:#141814; --text3:#2f342e;
+  --live:#123b1f; --live-dim:#d9e9d2; --live-ink:#fff;
+  --warn:#432d00; --warn-dim:#f4e5c2; --bad:#6e130f; --bad-dim:#f6e0da; --good:#123b1c; --good-dim:#d9e9d2;
+  --info:#112b4c; --info-dim:#e1e8f0;
+  --primary-bg:#000; --primary-ink:#fff; --bad-ink:#fff;
+  --tag-bg:var(--raised); --field:#fff; --field-line:var(--line3); --field-focus:2px solid var(--live); --accent-min:7;
+  --shadow-pop:0 18px 50px rgba(0,0,0,.22),0 0 0 1px var(--line2); --shadow-card:0 24px 60px rgba(0,0,0,.16);
+  color-scheme:light;
+}
+
+/* High contrast, dark: warm white on black, the same rules the other way round. */
+:root[data-theme="contrast-dark"],.th-sw[data-theme="contrast-dark"]{
+  --bg:#000; --panel:#0b0d0b; --raised:#232823; --hover:#171a17; --active:#2f352f;
+  --line:#687066; --line2:#80897d; --line3:#b9c1b3;
+  --text:#fff; --text2:#f3f0e6; --text3:#d3d3c6;
+  --live:#b6eec0; --live-dim:#18301d; --live-ink:#000;
+  --warn:#ffdb94; --warn-dim:#33290f; --bad:#ffbdb6; --bad-dim:#341c19; --good:#bdf2c4; --good-dim:#18301d;
+  --info:#c4def8; --info-dim:#18232f;
+  --primary-bg:#fff; --primary-ink:#000; --bad-ink:#000;
+  --tag-bg:var(--raised); --field:#000; --field-line:var(--line3); --field-focus:2px solid var(--live); --accent-min:7;
+  --shadow-pop:0 18px 50px rgba(0,0,0,.6),0 0 0 1px var(--line2); --shadow-card:0 24px 60px rgba(0,0,0,.5);
+  color-scheme:dark;
+}
+/* The Sources page's "how often" bar: from the accent down to a quiet grey, with bigger steps than Light and Dark. */
+:root[data-theme="contrast-light"],:root[data-theme="contrast-dark"]{
+  --tier2:color-mix(in srgb,var(--live) 82%,var(--panel)); --tier3:color-mix(in srgb,var(--live) 66%,var(--panel));
+  --tier10:var(--text2); --tier15:var(--text3); --tier30:color-mix(in srgb,var(--text3) 82%,var(--panel)); --tier60:color-mix(in srgb,var(--text3) 66%,var(--panel));
+}
+
+/* ── the picker: System, then the light themes and the dark ones, each a button with a small preview ── */
+.th-pref{align-items:flex-start;flex-wrap:wrap}
+.th-pref > span{padding-top:9px}
+.th-pick{display:grid;gap:10px;justify-items:start;min-width:0}
+.th-grp{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.th-gh{width:40px;font-size:.84em;color:var(--text3)}
+.th-opt{--th-edge:var(--line3);display:inline-flex;align-items:center;gap:9px;padding:5px 12px 5px 5px;border:1px solid var(--line3);border-radius:var(--r1);background:transparent;color:var(--text);cursor:pointer;font-weight:500;font-size:.93em;white-space:nowrap;transition:background .12s,color .12s,border-color .12s}
+.th-opt:hover{background:var(--hover)}
+.th-opt.on{background:var(--active);color:var(--text);border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text)}
+/* The preview takes its colours from the theme it shows (data-theme on the swatch), its edge from the theme in use. */
+.th-sw{position:relative;display:block;width:44px;height:28px;border-radius:5px;background:var(--bg);overflow:hidden;flex-shrink:0}
+.th-sw::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--th-edge)}
+.th-sw i{position:absolute;display:block;border-radius:2px}
+.th-sw i:nth-child(1){left:13px;top:6px;right:0;bottom:0;border-radius:4px 0 0 0;background:var(--panel);box-shadow:0 0 0 1px var(--line2)} /* a panel on the page */
+.th-sw i:nth-child(2){left:19px;top:12px;width:16px;height:3px;background:var(--text)} /* a line of text */
+.th-sw i:nth-child(3){left:19px;top:19px;width:9px;height:3px;background:var(--live)} /* the accent */
+/* System: half Light, half Dark */
+.th-two{display:flex;background:none}
+.th-two .th-sw{width:22px;border-radius:0} .th-two .th-sw::after{content:none}
+.th-two .th-sw i:nth-child(1){left:6px} .th-two .th-sw i:nth-child(2){left:10px;width:8px} .th-two .th-sw i:nth-child(3){left:10px;width:5px}
+.th-pick > .th-opt{margin-left:48px}
+@media (max-width:760px){.th-gh{width:100%} .th-pick > .th-opt{margin-left:0}}
+
+/* ── the accent colour ── */
+.acc{display:flex;align-items:center;gap:8px}
+.acc input[type=color]{flex:none;width:46px;height:var(--ctl);padding:3px;border:1px solid var(--line3);cursor:pointer}
+.acc input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.acc input[type=color]::-webkit-color-swatch{border:0;border-radius:calc(var(--r1) - 3px)}
+.acc input[type=color]::-moz-color-swatch{border:0;border-radius:calc(var(--r1) - 3px)}
+.acc input[type=color]:focus-visible{outline:2px solid color-mix(in srgb,var(--live) 75%,transparent);outline-offset:2px;border-color:var(--line3)}
+#accentNote{margin:0 0 4px;text-align:right} #accentNote:empty{display:none}
+
+/* ════════════ polish pass: the mark, text size, font choices, help-text gaps ════════════ */
+/* The name beside the mark stays in the serif title font whatever Font is chosen. */
+:root{--brand-serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif}
+.brand{gap:10px}
+.brand .brand-mark{width:28px;height:28px;flex:none;display:block}
+.brand span{font-family:var(--brand-serif);padding-top:1px}
+
+/* Text size in a browser tab (the desktop window zooms the whole view itself, like Ctrl +). theme.js sets
+   data-size and --lk-zoom; vh units are zoomed with the page, so the full-height shell divides them back out. */
+:root[data-size]{zoom:var(--lk-zoom,1)}
+:root[data-size] .shell{height:calc(100vh / var(--lk-zoom,1))}
+.lk-size{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.lk-pct{min-width:4ch;text-align:right;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
+.card .lk-hint{margin:-6px 0 4px;text-align:right}
+.card .lk-hint + .pref{border-top:1px solid var(--line)}
+
+/* Font choices (lk2.font, applied by theme.js). Only fonts that come with Windows, macOS or Linux; each list ends in
+   a generic family. Classic is app.css's own: serif titles, the system sans. */
+:root[data-font="sans"]{--serif:var(--sans)}
+:root[data-font="serif"]{--sans:"Sitka Text",Charter,"Bitstream Charter",Cambria,"Noto Serif","DejaVu Serif",Georgia,serif}
+:root[data-font="serif"] body{font-variant-numeric:lining-nums} /* Georgia and Cambria default to old-style figures */
+:root[data-font="serif"] :is(.nav em,.vw .ct,.h-count,.qs b,.eng-meta,.t-time,.col-h span:last-child,.r-fit,.mc-ring b,.mono){font-variant-numeric:lining-nums tabular-nums}
+:root[data-font="mono"]{--serif:var(--sans)}
+:root[data-font="mono"] :is(.nav em,.vw .ct,.h-count,.qs b,.eng-meta,.t-time,.col-h span:last-child,.r-fit,.mc-ring b,.side-h,.sub-h,.pill,.lk-pct,.th-gh,.tile b,.brief-stats b){font-family:var(--mono);letter-spacing:-.01em}
+.lk-fonts button b{font-weight:600;margin-right:2px}
+.lk-f-classic b{font-family:var(--brand-serif)}
+.lk-f-sans b,.lk-f-mono{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif}
+.lk-f-serif,.lk-f-serif b{font-family:"Sitka Text",Charter,"Bitstream Charter",Cambria,"Noto Serif","DejaVu Serif",Georgia,serif}
+.lk-f-mono b{font-family:"Cascadia Mono",ui-monospace,Consolas,monospace}
+.lk-font-pref,.lk-size-pref{flex-wrap:wrap}
+.lk-fonts{justify-content:flex-end}
+
+/* Help text under a field in the Filters panel: the same 8 px gap below the field everywhere. */
+.tri-help.field-help{margin:8px 0 12px 2px}
+.kw-label + .kw-label{margin-top:12px}
+/* A short window (or a large size): the saved views scroll inside their part of the sidebar instead of running
+   under the profile button below them; the rest of the sidebar keeps its size, and the sidebar scrolls as a whole
+   only when even that does not fit. */
+.side > *{flex-shrink:0}
+.side > .side-sec{flex-shrink:1;min-height:84px;overflow-y:auto;overflow-x:hidden}
+/* the narrow sidebar (icons only): the profile button's arrows stuck out of it and gave it a sideways scrollbar */
+@media (max-width:1280px) and (min-width:761px){ .side .who > i{display:none} .side{overflow-x:hidden} }
+/* ════════════ end polish pass ════════════ */

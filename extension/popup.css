@@ -1,16 +1,49 @@
-:root{
-  --bg:#0b0b0e;--panel:#111115;--raised:#19191e;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.14);
-  --text:#f2f2f0;--text2:#a5a5ad;--text3:#73737c;--live:#c6f432;--live-dim:rgba(198,244,50,.12);--live-ink:#0b0d05;
-  --warn:#f5a524;--warn-dim:rgba(245,165,36,.12);--bad:#f2555a;--good:#3dd68c;
+/* The Lookout app's own look (public/app.css and themes.css): warm paper and ink, a deep green accent, serif titles,
+   pill buttons. look.js sets data-theme, data-font and data-density from the app (when paired); with none, the
+   computer's light or dark setting decides. */
+:root,:root[data-theme="light"]{
+  --bg:#f3f1e7;--panel:#f8f7f1;--raised:#ebe8dc;--hover:#eeebe0;--line:#dedac9;--line2:#cbc6b2;--line3:#777b70;
+  --text:#1c211c;--text2:#383e37;--text3:#595f56;--live:#245a35;--live-dim:#dcebd3;--live-ink:#f8f7f1;
+  --warn:#6b4800;--warn-dim:#f4e5c2;--bad:#9a2b26;--good:#245a2f;--primary-bg:#1c211c;--primary-ink:#f8f7f1;--field:#fbfaf6;
+  color-scheme:light;
 }
-@media (prefers-color-scheme:light){:root{
-  --bg:#ffffff;--panel:#f6f6f4;--raised:#efefec;--line:#e8e8e4;--line2:#d8d8d3;
-  --text:#18181b;--text2:#56565e;--text3:#85858d;--live:#4f7600;--live-dim:rgba(95,138,0,.1);--live-ink:#fff;
-  --warn:#a86200;--warn-dim:rgba(178,106,0,.1);--bad:#c62f33;--good:#0f8a52;
+@media (prefers-color-scheme:dark){:root:not([data-theme]){
+  --bg:#121712;--panel:#192019;--raised:#212821;--hover:#1d241d;--line:#2e362e;--line2:#3e473e;--line3:#7c8476;
+  --text:#ece8da;--text2:#d2cfc1;--text3:#a9ab9d;--live:#9fd3a9;--live-dim:#1e3a24;--live-ink:#141914;
+  --warn:#f0cd80;--warn-dim:#3b3013;--bad:#f2a29a;--good:#a6dcae;--primary-bg:#ece8da;--primary-ink:#141914;--field:#151b15;
+  color-scheme:dark;
 }}
+:root[data-theme="dark"]{
+  --bg:#121712;--panel:#192019;--raised:#212821;--hover:#1d241d;--line:#2e362e;--line2:#3e473e;--line3:#7c8476;
+  --text:#ece8da;--text2:#d2cfc1;--text3:#a9ab9d;--live:#9fd3a9;--live-dim:#1e3a24;--live-ink:#141914;
+  --warn:#f0cd80;--warn-dim:#3b3013;--bad:#f2a29a;--good:#a6dcae;--primary-bg:#ece8da;--primary-ink:#141914;--field:#151b15;
+  color-scheme:dark;
+}
+:root[data-theme="contrast-light"]{
+  --bg:#fdfcf8;--panel:#fff;--raised:#ebe8dc;--hover:#f2f0e7;--line:#8c8a7e;--line2:#6f6d62;--line3:#3d4039;
+  --text:#000;--text2:#141814;--text3:#2f342e;--live:#123b1f;--live-dim:#d9e9d2;--live-ink:#fff;
+  --warn:#432d00;--warn-dim:#f4e5c2;--bad:#6e130f;--good:#123b1c;--primary-bg:#000;--primary-ink:#fff;--field:#fff;
+  color-scheme:light;
+}
+:root[data-theme="contrast-dark"]{
+  --bg:#000;--panel:#0b0d0b;--raised:#232823;--hover:#171a17;--line:#687066;--line2:#80897d;--line3:#b9c1b3;
+  --text:#fff;--text2:#f3f0e6;--text3:#d3d3c6;--live:#b6eec0;--live-dim:#18301d;--live-ink:#000;
+  --warn:#ffdb94;--warn-dim:#33290f;--bad:#ffbdb6;--good:#bdf2c4;--primary-bg:#fff;--primary-ink:#000;--field:#000;
+  color-scheme:dark;
+}
+:root{
+  --sans:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  --brand-serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  --mono:"Cascadia Mono",ui-monospace,Consolas,monospace;
+  --fs:13.5px;
+}
+:root[data-font="sans"],:root[data-font="mono"]{--serif:var(--sans)}
+:root[data-font="serif"]{--sans:"Sitka Text",Charter,"Bitstream Charter",Cambria,"Noto Serif","DejaVu Serif",Georgia,serif}
+:root[data-density="compact"]{--fs:13px}
 *{box-sizing:border-box}
 html,body{margin:0}
-body{width:380px;min-height:120px;background:var(--bg);color:var(--text);font:13.5px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body{width:380px;min-height:120px;background:var(--bg);color:var(--text);font:var(--fs)/1.5 var(--sans);-webkit-font-smoothing:antialiased}
 body.page{width:auto;max-width:520px;margin:24px auto;border:1px solid var(--line);border-radius:14px;overflow:hidden}
 a{color:inherit}
 .top{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
@@ -48,7 +81,81 @@ button:disabled{opacity:.55;cursor:default}
 .note{padding:10px 12px;border-radius:10px;background:var(--panel);border:1px solid var(--line);color:var(--text2)}
 .note b{color:var(--text)}
 label{display:grid;gap:5px;margin:12px 0;color:var(--text2);font-size:.92em}
-input{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--panel);color:var(--text)}
+input{font:inherit;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--line2);background:var(--panel);color:var(--text)}
 .sk.pick{cursor:pointer;border:0;background:transparent;font:inherit;font-size:.9em;font-weight:400;height:auto;padding:2px 9px;border-radius:99px;color:var(--text3);text-decoration:line-through}
 .sk.pick.on{color:var(--text);text-decoration:none;box-shadow:inset 0 0 0 1px var(--live)}
 .sk.pick:hover{box-shadow:inset 0 0 0 1px var(--live)}
+.fact{color:var(--text2);font-size:.92em;margin-top:4px}
+.fact a{color:var(--live);text-decoration:underline;text-underline-offset:2px}
+.big span{font-size:.95em}
+textarea.prompt{display:block;width:100%;resize:vertical;min-height:120px;padding:8px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--panel);color:var(--text);font:12px/1.45 ui-monospace,Consolas,monospace}
+/* Fill this form (fill-panel.js) and My details (options page): added in 1.4.0, in the panel's existing style */
+#formBox:empty{display:none}
+#formBox + #jobBox:not([hidden]){margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+#formBox:empty + #jobBox{margin-top:0;padding-top:0;border-top:0}
+.fill-card{margin-top:0}
+.fill-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.fill-list li{font-size:.92em;overflow-wrap:anywhere}
+.fill-list a{color:var(--text);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:2px}
+.fill-list a:hover{text-decoration-color:var(--live)}
+.fill-list span{color:var(--text3)}
+.fill-list span::before{content:" · "}
+.fill-more{margin-top:10px;font-size:.92em;color:var(--text2)}
+.fill-more summary,.asked summary{cursor:pointer;color:var(--text2)}
+.fill-more .fill-list{margin-top:6px}
+.fill-note{font-size:.86em;margin:10px 0 0}
+.fill-offer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;padding:8px 10px;border-radius:9px;background:var(--live-dim);font-size:.92em}
+.fill-offer span{display:flex;gap:6px;flex:none}
+.fill-offer button{height:28px;padding:0 10px}
+.fill-frame{margin-top:10px}
+.asked{margin-top:14px;padding:10px 12px;border-radius:10px;background:var(--panel);border:1px solid var(--line);font-size:.92em}
+.asked summary span{color:var(--text3);margin-left:4px}
+.asked .lab{margin-top:10px}
+.asked-list{list-style:none;margin:0;padding:0;display:grid;gap:3px}
+.asked-list li{display:flex;justify-content:space-between;gap:10px}
+.asked-list li span{min-width:0}
+.asked-list em{font-style:normal;color:var(--text2);text-align:right;max-width:55%;overflow-wrap:anywhere}
+.asked-list i{font-style:normal;color:var(--text3)}
+.asked-list .req{font-size:.85em}
+.asked-list .by{font-weight:500;font-size:.8em;color:var(--live);margin-left:4px}
+select,textarea.field{font:inherit;padding:0 10px;border-radius:8px;border:1px solid var(--line2);background:var(--panel);color:var(--text)}
+select{height:34px}
+textarea.field{padding:7px 10px;min-height:64px;resize:vertical}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;align-items:end}
+.pair label{margin:8px 0}
+h2.sec{font-size:1.02em;margin:22px 0 4px;letter-spacing:-.01em}
+h3.grp{font-size:.9em;color:var(--text2);font-weight:600;margin:16px 0 0}
+.hint{color:var(--text3);font-size:.86em}
+.sep{border:0;border-top:1px solid var(--line);margin:20px 0 0}
+
+/* ════════ the app's look (polish pass): the mark and name, serif titles, pills, the one switch ════════ */
+.top{gap:9px;padding:12px 14px}
+.top .mark{display:block;width:22px;height:22px;flex:none}
+.top b.name{font:600 18px/1 var(--brand-serif);letter-spacing:-.01em;padding-top:1px}
+.top .muted{font-size:.92em}
+h1,h2.sec,.big b{font-family:var(--serif);font-weight:500}
+h1{font-size:1.3em}
+.big b{font-size:1.7em;font-variant-numeric:lining-nums tabular-nums}
+:root[data-font="mono"] :is(.big b,.status,.lab,.sk,.asked-list .req,.asked summary span){font-family:var(--mono);letter-spacing:-.01em}
+:root[data-font="serif"] body{font-variant-numeric:lining-nums}
+.status.on i{background:var(--good)}
+.status.off i{background:var(--warn)}
+button,.btn{height:36px;padding:0 16px;border-radius:999px;border:1px solid var(--line3);background:transparent;color:var(--text);transition:background .12s,opacity .12s}
+button:hover,.btn:hover{background:var(--hover)}
+button.primary{background:var(--primary-bg);color:var(--primary-ink);border-color:var(--primary-bg)}
+button.primary:hover{background:var(--primary-bg);opacity:.88}
+.fill-offer button{height:30px;padding:0 12px}
+button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid color-mix(in srgb,var(--live) 75%,transparent);outline-offset:2px}
+input,select,textarea.field,textarea.prompt{background:var(--field);border-color:var(--line3);border-radius:10px}
+.sk{box-shadow:inset 0 0 0 1px var(--line2)}
+.sk.pick{height:auto;border-radius:999px}
+.found,.note,.asked{background:var(--panel);border-color:var(--line);border-radius:12px}
+.warn{border-radius:12px}
+.fact a,.foot a{text-underline-offset:3px}
+input[type=checkbox]{appearance:none;-webkit-appearance:none;box-sizing:border-box;display:inline-block;flex:none;width:44px;min-width:44px;height:26px;margin:0;padding:0;border:1px solid var(--line3);border-radius:13px;background:var(--field);position:relative;cursor:pointer;vertical-align:middle}
+input[type=checkbox]::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--text3);transition:transform .15s}
+input[type=checkbox]:checked{background:var(--primary-bg);border-color:var(--primary-bg)}
+input[type=checkbox]:checked::after{background:var(--primary-ink);transform:translateX(18px)}
+body.page{border-color:var(--line2);background:var(--panel)}
+body.page .top{background:var(--bg)}
+/* ════════ end polish pass ════════ */
