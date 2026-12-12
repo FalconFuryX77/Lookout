@@ -29,9 +29,9 @@ export const FIELD_NAMES = Object.keys(FIELDS);
 export const WORK_MODES = ['Remote', 'Hybrid', 'On-site'];
 // The person's limits and switches, with their defaults (RULES.md: years table D24, hidden titles R-4.5-13, D3, D4, D12)
 // onlyMine: "Only my kinds" (R-4.6-07, off); followRoles: what "From companies you follow" in For you holds (D16)
-export const DEFAULT_LIMITS = { yearsAbove: 2, hideTitles: [], alwaysRemote: true, showAbroad: false, internsAnyway: false, hideUnpaid: false, onlyMine: false, followRoles: 'all' };
+export const DEFAULT_LIMITS = { yearsAbove: 0, hideTitles: [], alwaysRemote: true, showAbroad: false, internsAnyway: false, hideUnpaid: false, onlyMine: false, followRoles: 'all' };
 export const FIT_FIELDS = ['level', 'yearsHave', 'yearsAbove', 'hideTitles', 'roleKinds', 'avoidKinds', 'fields', 'places', 'alwaysRemote', 'showAbroad', 'internsAnyway', 'hideUnpaid', 'workModes', 'summary', 'onlyMine', 'followRoles'];
-const FIT_VERSION = 4; // 2026-12-11: kinds, fields and places filled by rules from the profile (build step 14)
+const FIT_VERSION = 5; // 2026-12-13: years above yours starts at 0 (a stated requirement above the person's years sets the role aside). 4: // 2026-12-11: kinds, fields and places filled by rules from the profile (build step 14)
 const DESC_CHARS = 1200;
 /** What each rule set aside, as Settings and For you say it. */
 export const RULE_SAID = Object.fromEntries(Object.entries(RULE_LABEL).map(([k, v]) => [k, v.charAt(0).toLowerCase() + v.slice(1)]));
@@ -138,12 +138,15 @@ function merge(built, by, prev, full) {
 export function migrateFit(fp, profile = {}) {
   if (!fp || typeof fp !== 'object' || fp.v === FIT_VERSION) return false;
   fp.source ||= {};
+  // Version 5: the default for years above yours is 0. A number the person set themselves stays.
+  const zeroAbove = () => { if (fp.source.yearsAbove !== 'you') { fp.yearsAbove = DEFAULT_LIMITS.yearsAbove; fp.source.yearsAbove = 'default'; if (fp.auto) fp.auto.yearsAbove = DEFAULT_LIMITS.yearsAbove; } };
+  if (fp.v === 4) { zeroAbove(); fp.v = FIT_VERSION; fp.hash = fitHash(fp); return true; }
   // Version 4 (build step 14): kinds, fields and places are filled by rules. The fit profile is built again once, on
   // load (builtFrom is cleared), and every value the person edited or removed stays theirs (merge keeps source 'you').
   fp.builtFrom = '';
   if (fp.v === 3) {
     for (const [k, v] of Object.entries(DEFAULT_LIMITS)) if (!(k in fp)) { fp[k] = structuredClone(v); fp.source[k] = 'default'; if (fp.auto) fp.auto[k] = structuredClone(v); }
-    fp.v = FIT_VERSION; fp.hash = fitHash(fp); return true;
+    zeroAbove(); fp.v = FIT_VERSION; fp.hash = fitHash(fp); return true;
   }
   const have = typeof fp.yearsHave === 'number' ? fp.yearsHave : typeof profile.yearsExp === 'number' ? profile.yearsExp : 0;
   if (!('yearsHave' in fp)) { fp.yearsHave = have; fp.source.yearsHave ||= fp.builtWith === 'rules' ? 'rules' : 'ai'; }

@@ -58,7 +58,7 @@ export function yoursService(d) {
       profile: p.id, also: y.also, never: y.never, rules: y.rules, limits: LIMITS_LINE,
       base: BASE_RULES.map(r => ({ id: r.id, label: r.label, on: !y.base.off[r.id], offSince: y.base.off[r.id] || null })),
       fixed: NOT_OPEN.map(([id, label]) => ({ id, label })),
-      numbers: { yearsAbove: Number.isInteger(fp?.yearsAbove) ? fp.yearsAbove : 2, ...num },
+      numbers: { yearsAbove: Number.isInteger(fp?.yearsAbove) ? fp.yearsAbove : 0, ...num },
       facts: FACTS, actions: ACTIONS, views: known(p).views, setAsideTitles: store.offScope?.size || 0,
     };
   }
@@ -107,7 +107,7 @@ export function yoursService(d) {
   function setNumber(p, key, value) {
     const y = get(p); const v = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
     const c = checkBaseNumber(key, v, y.base.n); if (c.error) throw new Error(c.error);
-    if (key === 'yearsAbove') { const fp = d.fitOf(p); const before = fp?.yearsAbove ?? 2; d.setFit(p, { yearsAbove: v }); d.broadcast('yours', { profile: p.id }); return { before, after: v, what: `Years above yours a role may ask: ${before} to ${v}` }; }
+    if (key === 'yearsAbove') { const fp = d.fitOf(p); const before = fp?.yearsAbove ?? 0; d.setFit(p, { yearsAbove: v }); d.broadcast('yours', { profile: p.id }); return { before, after: v, what: `Years above yours a role may ask: ${before} to ${v}` }; }
     const before = baseNumbers(y.base.n)[key];
     put(p, { ...y, base: { ...y.base, n: { ...y.base.n, [key]: v } } }, `number ${key} set to ${v}`);
     return { before, after: v, what: `${BASE_NUMBERS[key].said}: ${before} to ${v}` };

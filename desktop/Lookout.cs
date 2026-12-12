@@ -366,7 +366,9 @@ namespace Lookout
                 if (!await IsServerReadyAsync())
                 {
                     StartScanner();
-                    await WaitForServerAsync(TimeSpan.FromSeconds(90));
+                    // A big database, or rules that changed since last time, can take minutes before the scanner answers.
+                    // While its process is alive Lookout keeps waiting on the loading page; only a scanner that stopped is an error.
+                    await WaitForServerAsync(TimeSpan.FromMinutes(30));
                 }
                 core.Navigate(AppUrl);
             }

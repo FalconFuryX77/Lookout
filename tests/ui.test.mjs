@@ -134,7 +134,7 @@ try {
   const jd = await api(B, `/api/fit/job/${encodeURIComponent(ids.rich)}/judge`, {});
   check('...and no AI is asked about one role: there is no judging route, and the AI status says nothing about judging', jd.status === 404 && !('mode' in outs[1].data.status) && !('waiting' in outs[1].data.status) && !('queued' in outs[1].data.status), JSON.stringify([jd.data, outs[1].data.status]));
   const fitNow = outs[2].data.fit;
-  check('the open profile has a fit profile, built by rules here, every field marked (the limits as defaults)', fitNow?.builtWith === 'rules' && fitNow.level === 'fresher' && fitNow.yearsAbove === 2 && fitNow.hideTitles.length === 0 && Object.entries(fitNow.source || {}).every(([k, x]) => x === (['yearsAbove', 'hideTitles', 'alwaysRemote', 'showAbroad', 'internsAnyway', 'hideUnpaid', 'onlyMine', 'followRoles'].includes(k) ? 'default' : 'rules')), JSON.stringify([fitNow?.builtWith, fitNow?.level, fitNow?.source]));
+  check('the open profile has a fit profile, built by rules here, every field marked (the limits as defaults)', fitNow?.builtWith === 'rules' && fitNow.level === 'fresher' && fitNow.yearsAbove === 0 && fitNow.hideTitles.length === 0 && Object.entries(fitNow.source || {}).every(([k, x]) => x === (['yearsAbove', 'hideTitles', 'alwaysRemote', 'showAbroad', 'internsAnyway', 'hideUnpaid', 'onlyMine', 'followRoles'].includes(k) ? 'default' : 'rules')), JSON.stringify([fitNow?.builtWith, fitNow?.level, fitNow?.source]));
   const ed = await api(B, '/api/fit', { set: { yearsAbove: 3, workModes: ['Remote', 'Hybrid', 'On-site'] } });
   check('a fit profile field can be edited, and is then marked yours', ed.status === 200 && ed.data.fit.yearsAbove === 3 && ed.data.fit.source.yearsAbove === 'you' && (await api(B, '/api/fit', { set: { level: 'wizard' } })).status === 400);
   await api(B, '/api/fit', { reset: ['yearsAbove', 'workModes'] });
@@ -562,6 +562,9 @@ try {
   check('For you, with no country on the profile: one banner says to add it and how many roles it could not check (R-4.5-21), never a line on every role', /^Add the country you live in: [\d,]+ roles? could not be checked\./.test(fyBan.banner) && fyBan.tags.every(t => ['Fits', 'Close call', 'Not settled', 'A company you follow'].includes(t)), JSON.stringify(fyBan).slice(0, 300));
   check('...and its sections are headed in the agreed order', fyBan.secs.length >= 1 && fyBan.secs[0] === 'Fit your profile, posted in the last 14 days', JSON.stringify(fyBan.secs));
   // (the whole list, so a company's newest roles are in it whatever the first page holds)
+  // (fixture changed 2026-12-13: most made-up roles ask 2+ or 3+ years, which the default of 0 years above now sets aside,
+  // leaving no company with folded new roles; the person sets 2 years above for the fold checks, then it is reset)
+  await api(B, '/api/fit', { set: { yearsAbove: 2 } }); await js(`location.reload(); return 1;`); await sleep(2500); await waitFor(`document.querySelector('#v-jobs.fy #list .row .r-tag .tag')`, 15000);
   const fyG = await js(`let l = [...document.querySelectorAll('#list .co-more')].find(x => / new$/.test(x.textContent)); let all = false; if (!l) { [...document.querySelectorAll('#list button')].find(b => /^Show all \\d+/.test(b.textContent))?.click(); all = true; await w(900); l = [...document.querySelectorAll('#list .co-more')].find(x => / new$/.test(x.textContent)); } if (!l) return { none: true };
     const key = l.dataset.co, said = +l.textContent.match(/, (\\d+) new$/)[1], n = +l.dataset.n, co = l.previousElementSibling.querySelector('.r-co').textContent;
     l.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); await w(400);
@@ -575,6 +578,7 @@ try {
     const fyK = await js(`const rows = [...document.querySelectorAll('#list .row')].filter(r => r.querySelector('.r-co').textContent === ${JSON.stringify(fyG.co)}); const out = { n: rows.length, sel: document.querySelector('#list .row.sel')?.dataset.id, third: rows[2]?.dataset.id }; const c = [...document.querySelectorAll('#list .co-more')].find(x => x.getAttribute('aria-expanded') === 'true'); c?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); await w(300); document.querySelector('#dClose')?.click(); await w(300); return out;`);
     check('...and from the keyboard there: Down to the line, Enter opens it, Down goes on to the next folded role', fyK.n === fyG.n + 1 && fyK.sel === fyK.third, JSON.stringify(fyK));
   }
+  await api(B, '/api/fit', { reset: ['yearsAbove'] }); await js(`location.reload(); return 1;`); await sleep(2500); await waitFor(`document.querySelector('#fyMore')`, 15000);
   // (back to the first page of For you, as the window opens it, when the fold check above had to show them all)
   if (!await js(`return !!document.querySelector('#fyMore');`)) { await js(`location.reload(); return 1;`); await sleep(2500); await waitFor(`document.querySelector('#fyMore')`, 15000); }
   const fyB = await js(`document.querySelector('#fyMore').click(); await w(1500); for (let l, i = 0; (l = document.querySelector('#list .co-more[aria-expanded=false]')) && i < 500; i++) l.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); await w(300); const main = [...document.querySelectorAll('#list .row')].filter(r => !r.closest('.fy-followed')); const a = main.length; const ids = main.map(r => r.dataset.id); return { a, unique: new Set(ids).size === ids.length, left: !!document.querySelector('#fyMore'), line: document.querySelector('#fyLine').textContent };`);
@@ -589,7 +593,7 @@ try {
   const chOpen = async () => { await js(`location.hash = '#settings'; return 1;`); return waitFor(`/^For /.test(document.querySelector('#chWho')?.textContent || '') && document.querySelector('#chooseCard [data-chips="hideTitles"]')?.textContent`, 15000); };
   await chOpen();
   const chBefore = await js(`${CH_READ} return read();`);
-  check('How roles are chosen starts at the approved defaults, and the removed controls are gone', chBefore.yearsAbove === '2' && chBefore.remote === true && chBefore.abroad === false && chBefore.interns === false && chBefore.unpaid === false && chBefore.hide === '' && chBefore.gone === '', JSON.stringify(chBefore));
+  check('How roles are chosen starts at the approved defaults, and the removed controls are gone (0 years above since 2026-12-13)', chBefore.yearsAbove === '0' && chBefore.remote === true && chBefore.abroad === false && chBefore.interns === false && chBefore.unpaid === false && chBefore.hide === '' && chBefore.gone === '', JSON.stringify(chBefore));
   const set = await js(`${CH_READ}
     const click = async s => { card.querySelector(s).click(); await w(700); };
     const num = async (n, v) => { card[n].value = v; card[n].dispatchEvent(new Event('change', { bubbles: true })); await w(800); };
@@ -612,7 +616,7 @@ try {
   const other = await api(B, '/api/profiles', { action: 'create', label: 'Other Person' }); const otherId = other.data.profiles?.find(x => x.active)?.id;
   await js(`location.reload(); return 1;`); await sleep(1500); await chOpen();
   const fresh = await js(`${CH_READ} return read();`);
-  check('...per profile: another profile has its own (the defaults), and the daily AI limit is the computer’s, shared', fresh.yearsAbove === '2' && fresh.remote === true && fresh.abroad === false && fresh.hide === '' && fresh.kinds === '' && fresh.aiBudget === '150', JSON.stringify(fresh));
+  check('...per profile: another profile has its own (the defaults), and the daily AI limit is the computer’s, shared', fresh.yearsAbove === '0' && fresh.remote === true && fresh.abroad === false && fresh.hide === '' && fresh.kinds === '' && fresh.aiBudget === '150', JSON.stringify(fresh));
   await js(`location.hash = '#foryou'; return 1;`); await sleep(2500);
   check('For you with no résumé or skills still lists roles (statement 14), each saying to add skills, with the banner to add the country', await waitFor(`document.querySelector('#list .row') && document.querySelector('#list .ai-note [data-to="profileForm"]')`, 8000) && await js(`document.querySelector('#list .row').click(); await w(1200); return /Add your skills to see how they line up/.test(document.querySelector('#detail .matchcard')?.textContent || '');`), await js(`return (document.querySelector('#list')?.textContent || '').slice(0, 160);`));
   await api(B, '/api/profiles', { action: 'switch', id: 'p1' }); await api(B, '/api/profiles', { action: 'delete', id: otherId });

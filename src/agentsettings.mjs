@@ -106,7 +106,7 @@ export function agentSettings(d) {
       case 'rule': return { get: () => yrs.get(p).rules.find(r => r.id === t.id) || null, set: v => { const y = yrs.get(p); if (!v) yrs.deleteRule(p, t.id); else { yrs.saveRule(p, v); if (Number.isInteger(t.index)) { const ids = yrs.get(p).rules.map(r => r.id).filter(x => x !== t.id); ids.splice(Math.min(t.index, ids.length), 0, t.id); yrs.orderRules(p, ids); } } void y; } };
       case 'ruleOrder': return { get: () => yrs.get(p).rules.map(r => r.id), set: v => yrs.orderRules(p, v) };
       case 'base': return { get: () => !yrs.get(p).base.off[t.id], set: v => yrs.switchBase(p, t.id, v) };
-      case 'number': return { get: () => (t.key === 'yearsAbove' ? d.fitOf(p)?.yearsAbove ?? 2 : yrs.view(p).numbers[t.key]), set: v => yrs.setNumber(p, t.key, v) };
+      case 'number': return { get: () => (t.key === 'yearsAbove' ? d.fitOf(p)?.yearsAbove ?? 0 : yrs.view(p).numbers[t.key]), set: v => yrs.setNumber(p, t.key, v) };
       case 'setting': return SETTINGS[t.key]?.own ? { get: () => own(p)[t.key] ?? null, set: v => { own(p)[t.key] = v; } } : { get: () => (t.key === 'appearance' ? S.settings.appearance : S.settings[t.key]) ?? null, set: v => d.setComputer(t.key, v) };
       case 'view': return { get: () => views(p).find(v => v.id === t.id) || null, set: v => { const l = views(p).filter(x => x.id !== t.id); if (v) l.splice(Math.min(t.index ?? l.length, l.length), 0, v); setViews(p, l); } };
       case 'block': return { get: () => blocked(p).some(c => normCo(c) === normCo(t.company)), set: v => { const l = blocked(p).filter(c => normCo(c) !== normCo(t.company)); if (v) l.push(t.company); setBlocked(p, l); } };

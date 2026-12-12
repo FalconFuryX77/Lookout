@@ -895,8 +895,9 @@ try {
   const P = () => profiles()[0]; const o = j => engine.judgeNow(P(), j);
 
   const rf = rulesFit(profile, now);
-  check('fit profile: the defaults are the approved ones: 2 years above, no hidden titles, remote wanted, the three new switches off, no Hide / Let AI decide, must-haves or deal-breakers',
-    rf.yearsAbove === 2 && rf.hideTitles.length === 0 && rf.alwaysRemote === true && rf.showAbroad === false && rf.internsAnyway === false && rf.hideUnpaid === false && !('seniorTitles' in rf) && !('internships' in rf) && !('mustHaves' in rf) && !('dealBreakers' in rf) && rf.yearsHave === 0, JSON.stringify(rf));
+  // (changed 2026-12-13 by the owner: a role that states more years than the person has is set aside by default, so 0 years above)
+  check('fit profile: the defaults are the approved ones: 0 years above, no hidden titles, remote wanted, the three new switches off, no Hide / Let AI decide, must-haves or deal-breakers',
+    rf.yearsAbove === 0 &&rf.hideTitles.length === 0 && rf.alwaysRemote === true && rf.showAbroad === false && rf.internsAnyway === false && rf.hideUnpaid === false && !('seniorTitles' in rf) && !('internships' in rf) && !('mustHaves' in rf) && !('dealBreakers' in rf) && rf.yearsHave === 0, JSON.stringify(rf));
   engine.rebuild('p1');
   // (changed with build step 14, R-4.4-07: kinds of work are now read by rules from the profile, each with its evidence;
   // kinds to avoid are still never inferred)
@@ -916,9 +917,14 @@ try {
   const words = JSON.stringify([senior12, intern, backend, cleared, director, phd, usRole, remoteRole].map(o));
   check('no verdict word and no number anywhere in an outcome: no "Not judged yet", "apply", "Strong match", score or percent', !/Not judged|"verdict"|Strong match|"score"|"pct"|%/.test(words), words.match(/Not judged|verdict|Strong match|score|pct|%/)?.[0]);
   // the person's limits change the outcome (D24: the years number stays editable and shifts the table)
-  check('years: gap 1 fits, gap 3 is set aside with the default of 2 years above', o(oneToThree).o === 'fit' && o(threePlus).rule === 'years');
+  // (changed 2026-12-13 by the owner: a role that states more years than the person has is not shown by default; the
+  // person's own "years above" turns gaps up to it into a close call)
+  check('years: with the default of 0 years above, a gap of 1 and a gap of 3 are both set aside, without a "years above" clause', o(oneToThree).rule === 'years' && /^Asks for at least 1 years?\b/.test(o(oneToThree).why) && /You have 0 years\.$/.test(o(oneToThree).why) && !/above yours/.test(o(oneToThree).why) && o(threePlus).rule === 'years', `${o(oneToThree).why} | ${o(threePlus).why}`);
+  entry.fit = editFit(entry.fit, { set: { yearsAbove: 2 } }).fit;
+  check('years: with 2 years above, a gap of 1 is a close call with the check line; a gap of 3 is set aside naming the 2', o(oneToThree).o === 'close' && /^Asks for more experience than you have: 1\+ years/.test(o(oneToThree).open[0].line) && /You have 0 years\.$/.test(o(oneToThree).open[0].line)
+    && o(threePlus).rule === 'years' && /, and you set aside roles asking more than 2 years above yours\.$/.test(o(threePlus).why), `${JSON.stringify(o(oneToThree).open)} | ${o(threePlus).why}`);
   entry.fit = editFit(entry.fit, { set: { yearsAbove: 3 } }).fit;
-  check('years: with 3 years above, a gap of exactly 3 is a close call with a check line', o(threePlus).o === 'close' && o(threePlus).open[0].line === 'One step above your experience: asks 3+ years, you have 0 years.', JSON.stringify(o(threePlus).open));
+  check('years: with 3 years above, a gap of exactly 3 is a close call with a check line', o(threePlus).o === 'close' && /^Asks for more experience than you have: 3\+ years/.test(o(threePlus).open[0].line) && /You have 0 years\.$/.test(o(threePlus).open[0].line), JSON.stringify(o(threePlus).open));
   entry.fit = editFit(entry.fit, { set: { yearsAbove: 2, yearsHave: 1 } }).fit;
   check('years: "Years of experience I have" changes the outcome (1 year: a gap of 2 is a close call)', o(threePlus).o === 'close', JSON.stringify(o(threePlus)));
   entry.fit = editFit(entry.fit, { set: { yearsHave: 0, hideTitles: ['Developer'] } }).fit;
@@ -943,7 +949,7 @@ try {
     moved && oldFit.yearsAbove === 2 && oldFit.source.yearsAbove === 'you' && oldFit.places.join() === 'Pune' && !('dealBreakers' in oldFit) && !('mustHaves' in oldFit) && oldFit.avoidKinds.length === 0 && oldFit.hideTitles.length === 0 && oldFit.showAbroad === false && oldFit.hash === fitHash(oldFit) && !migrateFit(oldFit, {}), JSON.stringify(oldFit));
   const was = { level: 'fresher', yearsHave: 0, yearsAbove: 3, hideTitles: ['Director', 'VP', 'Head of', 'Principal'], seniorTitles: 'ai', internships: 'ai', alwaysRemote: true, roleKinds: [], avoidKinds: [], fields: [], places: [], workModes: [], mustHaves: [], dealBreakers: [], summary: 's', source: { yearsAbove: 'default', hideTitles: 'default', seniorTitles: 'default', internships: 'default', alwaysRemote: 'default' } };
   migrateFit(was, {});
-  check('migration (defaults): 3 years above becomes 2, the four hidden titles go (the seniority table reads them), Hide / Let AI decide go', was.yearsAbove === 2 && was.hideTitles.length === 0 && !('seniorTitles' in was) && !('internships' in was) && was.alwaysRemote === true, JSON.stringify(was));
+  check('migration (defaults): 3 years above becomes the default of 0 (changed 2026-12-13), the four hidden titles go (the seniority table reads them), Hide / Let AI decide go', was.yearsAbove === 0 &&was.hideTitles.length === 0 && !('seniorTitles' in was) && !('internships' in was) && was.alwaysRemote === true, JSON.stringify(was));
   const mine = { ...structuredClone(was), v: undefined, yearsAbove: 5, hideTitles: ['Manager'], avoidKinds: ['QA / Testing'], alwaysRemote: false, source: { yearsAbove: 'you', hideTitles: 'you', avoidKinds: 'you', alwaysRemote: 'you' } };
   migrateFit(mine, {});
   check('migration (your edits): your years above, hidden titles, removed kinds and remote choice are kept', mine.yearsAbove === 5 && mine.hideTitles.join() === 'Manager' && mine.avoidKinds.join() === 'QA / Testing' && mine.alwaysRemote === false);
@@ -1282,13 +1288,18 @@ try {
 
   // R-4.5-10, R-4.5-11, R-4.5-12, D4, D24: level and years, both sides
   const yrs = (m, prof = india, x = {}) => out(J({ title: 'Software Engineer', yearsMin: m, ...x }), prof);
-  check('years: for 0 years, asking 1 fits, 2 is a close call, 3 is set aside', yrs(1).o === 'fit' && yrs(2).o === 'close' && yrs(2).open[0].line === 'One step above your experience: asks 2+ years, you have 0 years.' && yrs(3).rule === 'years', `${why(yrs(1))} | ${why(yrs(2))} | ${why(yrs(3))}`);
+  // (changed 2026-12-13 by the owner: stated years the person does not have set the role aside by default; "years above"
+  // set by the person makes gaps up to it a close call)
+  check('years: for 0 years with the default (0 above), asking 0 fits; asking 1, 2 or 3 is set aside, in words without a "years above" clause', yrs(0).o === 'fit' && [1, 2, 3].every(m => yrs(m).rule === 'years') && yrs(2).why === 'Asks for at least 2 years. You have 0 years.', `${why(yrs(0))} | ${why(yrs(1))} | ${why(yrs(2))} | ${why(yrs(3))}`);
+  const yrsA = (m, prof = india) => out(J({ title: 'Software Engineer', yearsMin: m }), prof, fp({ yearsAbove: 2, source: { yearsAbove: 'you' } }));
+  check('years: for 0 years with 2 years above set by the person, asking 1 or 2 is a close call with the check line, 3 is set aside naming the 2', yrsA(1).o === 'close' && yrsA(2).o === 'close' && yrsA(2).open[0].line === 'Asks for more experience than you have: 2+ years. You have 0 years.'
+    && yrsA(3).rule === 'years' && yrsA(3).why === 'Asks for at least 3 years. You have 0 years, and you set aside roles asking more than 2 years above yours.', `${why(yrsA(1))} | ${why(yrsA(2))} | ${why(yrsA(3))}`);
   const mdb = out(J({ title: 'Solutions Architect', yearsMin: 8, description: 'Ideally 8+ years of experience in a customer facing role.' }), { ...india, yearsExp: 5, gradYear: 2020 });
   check('years: "Ideally 8+ years" is one step softer: a gap of 3 becomes a close call (MongoDB)', mdb.o === 'close' && /^Prefers 8\+ years, not a requirement/.test(mdb.open[0].line), why(mdb));
   const intern10 = out(J({ title: 'Software Engineer Intern', type: 'Internship', yearsMin: 10, description: 'Backed by a 110+ year legacy.' }));
   check('years: an internship is never set aside by years (most such figures are misreads)', intern10.o === 'close' && intern10.open[0].f === 'years', why(intern10));
   const four = { ...india, yearsExp: 4, gradYear: 2020 };
-  check('years: a person with 4 years: "5-8 years" fits, "7+ years" is set aside', yrs(5, four).o === 'fit' && yrs(7, four).rule === 'years');
+  check('years: a person with 4 years: "4+ years" fits; by default "5-8 years" and "7+ years" are set aside; with 2 years above, "5-8 years" is a close call and "7+ years" still set aside', yrs(4, four).o === 'fit' && yrs(5, four).rule === 'years' && yrs(7, four).rule === 'years' && yrsA(5, four).o === 'close' && yrsA(7, four).rule === 'years', `${why(yrs(4, four))} | ${why(yrs(5, four))} | ${why(yrsA(5, four))} | ${why(yrsA(7, four))}`);
   const sen = (t, prof = india) => out(J({ title: t }), prof);
   check('title: "Senior Software Engineer" with no years is set aside for 0 years (Okta)', sen('Senior Software Engineer, Core Service Interfaces').rule === 'senior' && sen('Senior Software Engineer, Core Service Interfaces').why === 'The title says Senior and states no years; you have 0 years of paid work.');
   const y = v => ({ ...india, yearsExp: v, gradYear: 2018 });
@@ -1299,7 +1310,9 @@ try {
   const mts = sen('Member of Technical Staff');
   check('title: "Member of Technical Staff" is not a level word: the level is not stated, a Fit with the caution (decided 2026-12-11)', mts.o === 'fit' && mts.cautions.includes('Level not stated.'), why(mts));
   check('title: senior and junior words together are a close call ("Deep Learning Computer Architect New Grad")', sen('Deep Learning Computer Architect New Grad').o === 'close' && /mixes senior and junior/.test(sen('Deep Learning Computer Architect New Grad').open[0].line));
-  check('title: stated years beat every title word ("Senior Engineer, 1-2 years" fits a fresher)', out(J({ title: 'Senior Engineer', yearsMin: 1 })).o === 'fit');
+  // (fixture changed 2026-12-13: a fresher is now set aside by 1 stated year, so the person has the 1 year it asks;
+  // with no years stated the Senior title alone sets that person aside, see above)
+  check('title: stated years beat every title word ("Senior Engineer, 1-2 years" fits a person with 1 year)', out(J({ title: 'Senior Engineer', yearsMin: 1 }), y(1)).o === 'fit' && sen('Senior Engineer', y(1)).rule === 'senior', why(out(J({ title: 'Senior Engineer', yearsMin: 1 }), y(1))));
   check('title: "Founding engineer" is never set aside by its title', sen('Founding Engineer').o !== 'aside');
   const dell = J({ title: 'Inventory Management (Undergraduate Intern)', type: 'Internship', location: 'Bengaluru, India' });
   const analyst3 = { ...india, yearsExp: 3, gradYear: 2021 };
@@ -1340,7 +1353,8 @@ try {
   check('kinds: an AI\'s "avoid" never hides a role; a kind the person removed does', out(qa, india, fp({ avoidKinds: ['QA / Testing'], source: { avoidKinds: 'ai' } })).o === 'fit' && out(qa, india, fp({ avoidKinds: ['QA / Testing'], source: { avoidKinds: 'you' } })).why === 'A QA / Testing role; you removed this kind.');
 
   // R-4.6-10 order of For you, and the sections
-  const P = O.personOf(india, fp({ roleKinds: ['Backend'] }), NOW);
+  // (fixture changed 2026-12-13: 2 years above set by the person, so the 2-year role stays the close call this order needs)
+  const P = O.personOf(india, fp({ roleKinds: ['Backend'], yearsAbove: 2, source: { yearsAbove: 'you' } }), NOW);
   const fresh = J({ title: 'Backend Developer', specialty: 'Backend', yearsMin: 0 }), other = J({ title: 'Data Analyst', specialty: 'Data Analytics', yearsMin: 0 });
   const closeOne = J({ title: 'Backend Developer', specialty: 'Backend', yearsMin: 2 }), old = { ...J({ title: 'Backend Developer', specialty: 'Backend', yearsMin: 0 }), postedAt: new Date(NOW - 40 * 864e5).toISOString() };
   const ord = [old, closeOne, other, fresh].map(j => ({ j, r: O.outcomeOf(j, F.readPosting(j), P) })).sort((a, b) => O.compareKeys(O.orderKey(a.j, a.r, NOW), O.orderKey(b.j, b.r, NOW))).map(x => x.j.id);
@@ -1369,16 +1383,20 @@ try {
   const fpA = { ...F.rulesFit(a, NOW), source: {} };
   const appear = [R('Python Developer Intern', 'MediNex Workforce', 'Remote (India)'), R('Software Engineer Intern (6 months, PPO opportunity)', 'Elip AI', 'Bengaluru, India'), R('MERN Stack Web Developer Internship in Jaipur', 'Requin Solutions', 'Jaipur, India'),
     R('Software Intern', 'Philips', 'Bengaluru, India', { stub: true }), R('Machine Learning Intern', 'Aftershoot', 'Remote, India'), R('Cloud Platform Engineer Intern (India)', 'SambaNova', 'Bengaluru, Karnataka, India'),
-    R('Software Engineer - AI', 'Synthio Labs', 'IN / Remote (IN)', { yearsMin: 1, description: 'US citizenship/visa not required. Experience: 1+ years.' }), R('Junior AI Engineer', 'AccioJob', 'Pune, India'), R('2027 Intern - Software Developer (Product)', 'Quadeye', 'Gurugram, India', { stub: true })];
+    R('Junior AI Engineer', 'AccioJob', 'Pune, India'), R('2027 Intern - Software Developer (Product)', 'Quadeye', 'Gurugram, India', { stub: true })];
+  // (moved 2026-12-13 from must-appear: Synthio Labs states "Experience: 1+ years" and person (a) has 0, so by the
+  // owner's rule it is set aside by default)
   const never = [R('Options Execution Trader', 'Jane Street', 'New York, NY', { skills: ['Trading', 'Options', 'Risk Management'] }), R('Junior Solutions Architect', 'Wellspring', 'Sydney, Australia'),
     R('Senior Backend Kotlin / Java Software Engineer', 'Scalable GmbH', 'Munich, Germany'), R('Lead Data Analyst', 'Chubb', 'Bengaluru, India'), R('Software Engineer Internship 2027 Gurgaon', 'Agoda', 'Gurgaon, India', { closedAt: new Date(NOW).toISOString() }),
     R('Software Engineering Internship, Resource Management Team', 'Smartsheet', 'Bellevue, WA', { description: 'You are a rising senior (will graduate in 2028) or a rising junior (will graduate in 2029).' }),
-    R('Software Engineer Intern', 'Faraway Robotics', 'Palo Alto, CA', { description: 'Applicants must be authorized to work in the US.' }), R('Software Engineer, C++ - Top Secret Clearance', 'SpaceX', 'Hawthorne, CA', { description: 'Must hold an active Top Secret clearance.' })];
+    R('Software Engineer Intern', 'Faraway Robotics', 'Palo Alto, CA', { description: 'Applicants must be authorized to work in the US.' }), R('Software Engineer, C++ - Top Secret Clearance', 'SpaceX', 'Hawthorne, CA', { description: 'Must hold an active Top Secret clearance.' }),
+    R('Software Engineer - AI', 'Synthio Labs', 'IN / Remote (IN)', { yearsMin: 1, description: 'US citizenship/visa not required. Experience: 1+ years.' })];
   const res = list => list.map(j => ({ j, r: F.judge(j, a, fpA, NOW) }));
   const ra = res(appear), rn = res(never);
   const inFor = x => O.sectionOf(x.j, x.r, NOW) >= 0;
   check('acceptance (a): every must-appear role is in For you (fits or close calls)', ra.every(inFor), ra.filter(x => !inFor(x)).map(x => `${x.j.title}: ${x.r.o} ${x.r.why || x.r.open?.map(o => o.line).join(' ')}`).join(' | '));
   check('acceptance (a): every must-never role is out, with its reason shown (or not open)', rn.every(x => !inFor(x) && (x.r.o === 'closed' || !!x.r.why)), rn.filter(inFor).map(x => `${x.j.title}: ${x.r.o}`).join(' | '));
+  check('acceptance (a): a role stating more years than the person has (Synthio Labs, 1+ years for 0) is set aside by years, quoting the posting', (x => x.r.rule === 'years' && /^Asks for at least 1 years?: “/.test(x.r.why))(rn.find(x => x.j.company === 'Synthio Labs')), rn.find(x => x.j.company === 'Synthio Labs').r.why);
   check('statement 3: a role needing a clearance or citizenship the person does not hold is never in For you', rn.filter(x => /Clearance/.test(x.j.title)).every(x => !inFor(x) && x.r.rules.includes('citizen')));
   check('statement 4: a role where the person may not work is never in For you; one with no place says "Place not stated"', rn.filter(x => /Australia|Germany|NY|CA/.test(x.j.location)).every(x => !inFor(x)) && F.judge(R('Developer Intern', 'Nowhere', ''), a, fpA, NOW).cautions.includes('Place not stated.'));
   check('statement 5: a role asking for other graduation years is never in For you', rn.filter(x => x.j.company === 'Smartsheet').every(x => !inFor(x) && x.r.rules.includes('gradyear')));
@@ -1836,8 +1854,10 @@ ${headP('Technical Skills')}${para('Languages: Rust, TypeScript, SQL')}
   const NOW = Date.parse('2026-12-11T12:00:00Z');
   const me = { skills: ['Python', 'SQL'], yearsExp: 0, gradYear: 2027, country: 'India', degree: 'Bachelor', experience: [] };
   const P = (yours = {}, p = {}) => O.personOf({ ...me, ...p }, { yearsAbove: 2, source: {} }, NOW, yours);
+  // (fixture changed 2026-12-13: the role asks 0 years, not 1, since a year above the person's is now a close call or a
+  // set-aside, and these tests are about keywords and rules, not years)
   const long = ' We build robots for warehouses. You will write Python and SQL services and work with the mechanical team on actuators every day.'.repeat(4);
-  const job = (j = {}) => ({ id: 'k1', title: 'Mechatronics Engineer', company: 'Acme Robotics', type: 'Full-time', level: 'Entry', cs: null, specialty: 'Robotics & Autonomy', field: 'Computing', yearsMin: 1, location: 'Pune, India', workMode: 'Hybrid', visa: 'Not stated',
+  const job = (j = {}) => ({ id: 'k1', title: 'Mechatronics Engineer', company: 'Acme Robotics', type: 'Full-time', level: 'Entry', cs: null, specialty: 'Robotics & Autonomy', field: 'Computing', yearsMin: 0, location: 'Pune, India', workMode: 'Hybrid', visa: 'Not stated',
     skills: [{ name: 'Python', sure: true }, { name: 'SQL', sure: true }, { name: 'Kubernetes', sure: true }], sources: [{ source: 'ats' }], postedAt: new Date(NOW - 2 * 864e5).toISOString(), precision: 'date', firstSeen: new Date(NOW - 2 * 864e5).toISOString(), description: `Requirements:${long} Robótica y control.`, ...j });
   const pf = (x = {}) => ({ rd: 1, pl: [{ t: 'Pune, India', c: 'India' }], nice: ['Kubernetes'], ...x });
   const run = (y, j = job(), f = pf(), ctx = {}, p = {}) => { if (y.rules) y = { ...y, rules: y.rules.map(r => Y.checkRule(r).rule || (() => { throw new Error(Y.checkRule(r).error); })()) }; const PP = P(y, p); const base = O.outcomeOf(j, f, PP); const h = Y.matchLayer(j, f, base, PP, { now: NOW, ...ctx }); return { base, h, r: h ? Y.applyLayer(base, h, PP) : base, PP }; };
@@ -1959,7 +1979,10 @@ ${headP('Technical Skills')}${para('Languages: Rust, TypeScript, SQL')}
     // Solidgate "Mid/Senior Backend Engineer (Banking)": "preferred" in the brackets is about Node.js, not the years
     const sg = roleOf('Mid/Senior Backend Engineer (Banking)', 'Solidgate', "You're a great fit if you have\n— 2+ years of backend development experience (Node.js/TypeScript preferred, but other backend programming languages are considered as well)\n— Strong command of SQL — PostgreSQL or MySQL");
     check('years (R-4.1-09): "2+ years of backend development experience (Node.js/TypeScript preferred, but ...)" states 2 years; the preference is about the languages', sg.e.yearsMin === 2 && sg.e.yearsSure === 'stated', `${sg.e.yearsMin} ${sg.e.yearsSure}`);
-    check('years (R-4.5-10): so for 0 years with "years above" 2 that role is a Close call with the check line, not a Fit', sg.r.o === 'close' && sg.r.open[0].line === 'One step above your experience: asks 2+ years, you have 0 years.', JSON.stringify(sg.r.open || sg.r.why));
+    // (line changed 2026-12-13 by the owner's rule; with the default of 0 years above the same role is set aside)
+    const sg0 = O.outcomeOf({ ...sg.e, id: 'Solidgate0', cs: true }, PO.readPosting(sg.e), O.personOf({ ...me, yearsExp: 0, country: '' }, { yearsAbove: 0, source: {} }, NOW));
+    check('years (R-4.5-10): so for 0 years with "years above" 2 that role is a Close call with the check line, not a Fit; with the default 0 it is set aside', sg.r.o === 'close' && sg.r.open[0].line === 'Asks for more experience than you have: 2+ years: “— 2+ years of backend development experience (Node.js/TypeScript preferred, but other backend programming languages are considered as well)”. You have 0 years.'
+      && sg0.o === 'aside' && sg0.rule === 'years' && /^Asks for at least 2 years: “— 2\+ years of backend/.test(sg0.why), JSON.stringify([sg.r.open || sg.r.why, sg0.why]));
     const jg = T.yearsOf('Software Engineer Applied AI', 'About the role\nThe ideal candidate will have at least two years of software engineering experience, with strong expertise in LLM-powered applications, full-stack development, and scalable system architecture.\nRequirements\nAt least 2 years of relevant software engineering experience.');
     check('years (R-4.1-09): "The ideal candidate will have at least two years" is a requirement, not a preference (Jobgether)', jg?.min === 2 && jg.sure !== 'preferred', JSON.stringify(jg));
     check('years (R-4.1-09): a bracket that is only the preference still softens: "3+ years of Go experience (preferred)"', T.yearsOf('Developer', 'Requirements:\n3+ years of Go experience (preferred)').sure === 'preferred');
@@ -2410,7 +2433,9 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   const fp3 = F.buildFit({ profile: asha, prev: F.editFit(F.buildFit({ profile: asha, now: NOW2 }), { set: { avoidKinds: ['Mobile'] } }).fit, now: NOW2 });
   check('R-4.4-07: a kind you put in Not for me never comes back among your kinds', !fp3.roleKinds.includes('Mobile') && fp3.roleKinds.includes('Backend'), JSON.stringify(fp3.roleKinds));
   const v3 = { ...F.buildFit({ profile: {}, now: NOW2 }), v: 3 }; delete v3.onlyMine; delete v3.followRoles; v3.yearsAbove = 4; v3.source.yearsAbove = 'you';
-  check('R-4.4-08: a fit profile built before this is rebuilt once on load, keeping your values', F.migrateFit(v3, asha) && v3.builtFrom === '' && v3.v === 4 && v3.onlyMine === false && v3.followRoles === 'all' && v3.yearsAbove === 4 && !F.migrateFit(v3, asha) && F.buildFit({ profile: asha, prev: v3, now: NOW2 }).yearsAbove === 4);
+  check('R-4.4-08: a fit profile built before this is rebuilt once on load, keeping your values', F.migrateFit(v3, asha) && v3.builtFrom === '' && v3.v === 5 && v3.onlyMine === false && v3.followRoles === 'all' && v3.yearsAbove === 4 && !F.migrateFit(v3, asha) && F.buildFit({ profile: asha, prev: v3, now: NOW2 }).yearsAbove === 4);
+  { const mk = you => { const f = { ...F.buildFit({ profile: {}, now: NOW2 }), v: 4 }; f.yearsAbove = 2; f.source.yearsAbove = you ? 'you' : 'default'; return f; }; const dflt = mk(false), mine = mk(true);
+    check('years above yours: a profile still on the old default of 2 moves to 0 once on load; a number you set yourself stays', F.migrateFit(dflt, asha) && dflt.yearsAbove === 0 && dflt.v === 5 && F.migrateFit(mine, asha) && mine.yearsAbove === 2 && !F.migrateFit(dflt, asha), JSON.stringify([dflt.yearsAbove, mine.yearsAbove])); }
   // R-4.6-07: kinds order; "Only my kinds" hides other computing kinds; unsure roles are not judged by kind
   const qa = { id: 'q1', title: 'QA Engineer', company: 'X', specialty: 'QA / Testing', cs: true, type: 'Full-time', postedAt: new Date(NOW2 - 864e5).toISOString() };
   const mob = { ...qa, id: 'm1', title: 'Flutter Developer', specialty: 'Mobile' };

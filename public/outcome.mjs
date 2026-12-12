@@ -109,7 +109,7 @@ export function personOf(profile = {}, fp = null, now = Date.now(), yours = null
     kinds: Array.isArray(f.roleKinds) ? f.roleKinds : [],
     // a kind hides roles only when the person removed it (never one an AI or a rule guessed)
     removedKinds: f.source?.avoidKinds === 'you' && Array.isArray(f.avoidKinds) ? f.avoidKinds : [],
-    yearsAbove: Number.isInteger(f.yearsAbove) ? f.yearsAbove : 2,
+    yearsAbove: Number.isInteger(f.yearsAbove) ? f.yearsAbove : 0,
     hideTitles: Array.isArray(f.hideTitles) ? f.hideTitles : [],
     onlyMine: f.onlyMine === true, // "Only my kinds" (R-4.6-07): other kinds of computing work are set aside
     wantRemote: f.alwaysRemote !== false, abroad: f.showAbroad === true, internsAnyway: f.internsAnyway === true, hideUnpaid: f.hideUnpaid === true,
@@ -320,12 +320,13 @@ export function outcomeOf(job, pf = {}, P = personOf()) {
       // options by degree ("10+ with a Bachelor's, or 4+ with a Master's"): the person's degree, else the lowest
       const m = pf.yd && P.degreeRank !== null && pf.yd[Math.min(4, Math.max(2, P.degreeRank))] !== undefined ? pf.yd[Math.min(4, Math.max(2, P.degreeRank))] : job.yearsMin;
       const gap = m - have, above = P.yearsAbove;
-      let step = gap > above ? 2 : gap >= 2 && gap === above ? 1 : 0;
+      // a role asking a full year or more beyond what the person has is never a plain fit: a close call up to the limit, set aside past it
+      let step = gap >= 1 && gap > above ? 2 : gap >= 1 ? 1 : 0;
       if (pf.yp) step = Math.max(0, step - 1);                // preferred years count one step softer
       if (pf.yu && step === 2) step = 1;                        // years read outside the requirement lines never set aside
       if ((intern || entryTitle) && step === 2) step = 1;       // most such figures on an internship or entry title are misreads
-      if (step === 2) setAside('years', `Asks for at least ${yrs(m)}${quote(pf.yq)}. You have ${yrs(have)}, and you set aside roles asking more than ${yrs(above)} above yours.`);
-      else if (step === 1) check('years', pf.yp ? `Prefers ${m}+ years, not a requirement${quote(pf.yq)}. You have ${yrs(have)}.` : `One step above your experience: asks ${m}+ years, you have ${yrs(have)}.`);
+      if (step === 2) setAside('years', `Asks for at least ${yrs(m)}${quote(pf.yq)}. You have ${yrs(have)}${above > 0 ? `, and you set aside roles asking more than ${yrs(above)} above yours` : ''}.`);
+      else if (step === 1) check('years', pf.yp ? `Prefers ${m}+ years, not a requirement${quote(pf.yq)}. You have ${yrs(have)}.` : `Asks for more experience than you have: ${m}+ years${quote(pf.yq)}. You have ${yrs(have)}.`);
     }
   } else if (typeof job.yearsMax === 'number') {
     // only a maximum is stated ("up to 2 years"): the posting says what it wants, and it is not more than the person has

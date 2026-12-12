@@ -160,7 +160,7 @@ try {
 
   // ---------------------------------------------------------------- the person
   const prof = await A.call('get_profile');
-  check('get_profile: skills, experience, projects, entry ids for CV lines, the fit profile and the limits', !prof.err && prof.data.skills.includes('Python') && prof.data.entries.some(e => e.id === 'experience:0') && prof.data.fitProfile?.level && prof.data.howRolesAreChosen?.limits?.yearsAbove === 2 && prof.data.howRolesAreChosen.factsRead?.languages?.length && !('whoDecides' in prof.data.howRolesAreChosen), JSON.stringify(prof.data.howRolesAreChosen));
+  check('get_profile: skills, experience, projects, entry ids for CV lines, the fit profile and the limits', !prof.err && prof.data.skills.includes('Python') && prof.data.entries.some(e => e.id === 'experience:0') && prof.data.fitProfile?.level && prof.data.howRolesAreChosen?.limits?.yearsAbove === 0 && prof.data.howRolesAreChosen.factsRead?.languages?.length && !('whoDecides' in prof.data.howRolesAreChosen), JSON.stringify(prof.data.howRolesAreChosen));
   check('get_profile carries no name, email, phone or links', SECRET_BITS.every(s => !prof.text.includes(s)), SECRET_BITS.filter(s => prof.text.includes(s)).join(', '));
   await api(B, '/api/settings', { agentContact: false }); // the person switches it off
   const cd0 = await A.call('get_contact_details');
@@ -593,8 +593,12 @@ try {
   const tr = await A.call('your_rules', { what: 'try', rule });
   check('your_rules try: how many stored roles it changes, with examples each way and their totals, before saving', !tr.err && tr.data.roles > 0 && typeof tr.data.changed === 'number' && tr.data.nowSetAside.examples.length <= 20 && tr.data.nowSetAside.total >= tr.data.nowSetAside.examples.length && !(await api(B, '/api/yours')).data.rules.length, tr.text.slice(0, 200));
   const sv = await A.call('your_rules', { what: 'save', rule });
+  // (fixture changed 2026-12-13: the made-up remote roles ask 2+ years, which the default of 0 years above now sets aside
+  // on its own; the person sets 2 years above for this check, so Lookout alone leaves the role open and the rule decides)
+  await api(B, '/api/fit', { set: { yearsAbove: 2 } });
   const remoteRole = (await A.call('search_roles', { work_mode: 'Remote', per: 100 })).data.roles[0];
-  check('a saved rule takes effect at once, and the agent\'s tools say why in words', !sv.err && remoteRole?.outcome === 'set aside' && remoteRole.why[0] === 'Set aside by your rule ‘No remote roles’.' && remoteRole.labels?.[0] === 'Remote' && remoteRole.lookoutAlone, JSON.stringify(remoteRole?.why));
+  await api(B, '/api/fit', { reset: ['yearsAbove'] });
+  check('a saved rule takes effect at once, and the agent\'s tools say why in words', !sv.err && remoteRole?.outcome === 'set aside' && remoteRole.why[0] === 'Set aside by your rule ‘No remote roles’.' && remoteRole.labels?.[0] === 'Remote' && remoteRole.lookoutAlone && remoteRole.lookoutAlone.outcome !== 'set aside', JSON.stringify([remoteRole?.why, remoteRole?.lookoutAlone]));
   const lr = await A.call('lookout_rules', { what: 'switch', id: 'closed', on: false });
   const lr2 = await A.call('lookout_rules', { what: 'set_number', key: 'closeDays', value: 10 });
   check('lookout_rules: "taken down" cannot be switched off; a number can be set', lr.err && /cannot be switched off/.test(lr.text) && !lr2.err && (await api(B, '/api/yours')).data.numbers.closeDays === 10, lr.text.slice(0, 120));
@@ -658,10 +662,14 @@ try {
     const pkBad = [await A.call('cv_picks', { role_id: ids.plain, what: 'set', off: { projects: ['projects:99'] } }), await A.call('cv_picks', { role_id: ids.plain, what: 'set', mode: 'boss' }), await A.call('cv_picks', { role_id: 'no-such-role' })];
     check('...an entry that is not on the profile, a wrong mode or an unknown role is refused', pkBad.every(r => r.err), pkBad.map(r => r.text.slice(0, 60)).join(' | '));
     // the brief says a role is set aside as get_role does, by Lookout's rules or the person's own; the picks stay as they are
+    // (fixture changed 2026-12-13: this role asks 2+ years, which the default of 0 years above sets aside on its own; the
+    // person sets 2 years above for this check so only their rule sets it aside)
+    await api(B, '/api/fit', { set: { yearsAbove: 2 } });
     const briefOpen = await A.call('get_cv_brief', { role_id: ids.plain });
     const ruleSaved = await api(B, '/api/yours', { what: 'rule', rule: { name: 'Not Kestrel', if: [{ fact: 'company', op: 'is', value: ['Kestrel Systems'] }], then: [{ do: 'aside' }, { do: 'label', text: 'Agent decides' }] } });
     const briefAside = await A.call('get_cv_brief', { role_id: ids.plain }); const roleAside = await A.call('get_role', { role_id: ids.plain });
     for (const r of (await api(B, '/api/yours')).data.rules) await api(B, '/api/yours', { what: 'deleteRule', id: r.id });
+    await api(B, '/api/fit', { reset: ['yearsAbove'] });
     check('get_cv_brief: a role the person\'s own rule sets aside says so, as get_role does, and the role\'s picks are unchanged', !briefOpen.data.role.setAsideByRules && ruleSaved.status === 200 && /Set aside by your rule ‘Not Kestrel’/.test(briefAside.data.role.setAsideByRules || '') && !!roleAside.data.setAsideByRules && briefAside.data.mode === 'you', JSON.stringify([briefOpen.data.role.setAsideByRules, briefAside.data.role.setAsideByRules, briefAside.data.mode]));
     const rec = (await api(B, '/api/agent-changes?per=100')).data.changes;
     const fnd = re => rec.find(c => re.test(c.what) && !c.undone);
