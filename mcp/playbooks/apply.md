@@ -23,7 +23,7 @@ The person can press **Prepare this application** in a role; Lookout then starts
 
 ## Before you prepare anything
 
-- **The person's choice comes first.** When the person asked for a role themselves, prepare it, even if Lookout's rules set it aside or the profile misses a requirement: tell them the reason and go ahead. The two points below are for roles you choose yourself.
+- **The person's choice comes first.** When the person asked for a role themselves and Lookout's rules set it aside or the profile misses a requirement, tell them the reason first and stop. If they then say to go ahead anyway, do it: that choice is final and you never refuse it. The two points below are for roles you choose yourself.
 - **Do not pick a role Lookout's rules set aside.** `get_role` then shows `setAsideByRules` with the reason.
 - **Check the posting's hard requirements against the profile first** (`get_role`'s `description` and `requirements`, `get_profile`): the graduation years it takes, the right to work in a country (and whether it sponsors visas), the place and the days on site, the years of experience, and the degree. If the profile fails one, tell the person which requirement fails, quoting the posting, and move to the next role (unless they asked for this role themselves). When the profile does not say (for example no country), say so and ask the person before you prepare.
 - A close call in `for_you` has one open fact (its `why` names it): it is not a recommendation until you have checked that fact in the posting. Apply for me sends only for a fit (`get_apply_rules`).
@@ -40,7 +40,7 @@ The person can press **Prepare this application** in a role; Lookout then starts
 ## Steps
 
 1. `get_apply_rules` with the `role_id`. Read `mode`, `mayApplyNow`, `forRole` and `alwaysStop`.
-2. `get_role`. If it is closed, may not be real, or Lookout's rules set it aside (`setAsideByRules`), tell the person. Then check the hard requirements (above) and tell the person if the profile fails one. Stop there only for a role you chose yourself; a role the person asked for goes on.
+2. `get_role`. If it is closed, may not be real, or Lookout's rules set it aside (`setAsideByRules`), tell the person. Then check the hard requirements (above) and tell the person if the profile fails one. Once the person has said to go ahead anyway, go on.
 3. Prepare what the form will need, if it is not prepared yet (`get_role` shows `prepared`): the CV (`tailor-cv` playbook, then `render_cv_pdf`), a cover letter if the form asks for one (`cover-letter`), and answers to the form's questions (`save_answers`, each with where it came from; leave an answer empty and say "needs you" when the profile cannot answer it).
 4. If `forRole.mayApplyNow` is false: `prepare_application` with the reason `get_apply_rules` gave (for example "Ask me first is on"), and stop. Tell the person it is waiting in Approvals.
 5. If it is true: open the application link in your browser.

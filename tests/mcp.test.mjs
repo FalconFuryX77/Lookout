@@ -511,7 +511,12 @@ try {
   const smId = smSaved.data?.id || smSaved.data?.job?.id;
   const fyAll = await A.call('for_you', { per: 100 });
   const smRole = await A.call('get_role', { role_id: smId });
-  check('a posting for 2028 and 2029 graduates is set aside for a 2027 graduate: it is not in the agent\'s for_you, and get_role says why, and that the person may still ask for it', smId && !fyAll.data.roles.some(r => r.id === smId) && /graduating in 2028 or 2029\. Your profile says 2027/.test(smRole.data?.setAsideByRules || '') && /not a stop/.test(smRole.data.setAsideByRules), `${smId} | ${smRole.data?.setAsideByRules || smRole.text.slice(0, 160)}`);
+  check('a posting for 2028 and 2029 graduates is set aside for a 2027 graduate: it is not in the agent\'s for_you, and get_role says why, and that the person may still ask for it', smId && !fyAll.data.roles.some(r => r.id === smId) && /graduating in 2028 or 2029\. Your profile says 2027/.test(smRole.data?.setAsideByRules || '') && /go ahead anyway/.test(smRole.data.setAsideByRules), `${smId} | ${smRole.data?.setAsideByRules || smRole.text.slice(0, 160)}`);
+  { const hView = (await api(B, `/api/role-run?id=${encodeURIComponent(smId)}`)).data;
+    const hNo = await api(B, '/api/role-run', { id: smId, kind: 'cv' });
+    const hYes = await api(B, '/api/role-run', { id: smId, kind: 'cv', override: true });
+    if (hYes.status === 200) await api(B, '/api/role-run', { id: smId, kind: 'cv', action: 'cancel' });
+    check('Make my CV for a set-aside role: the first ask stops with the reason and names the Anyway button; with the person\'s override the rules never stop it', /set this role aside/.test(hView?.held || '') && hNo.status === 409 && /set this role aside/.test(hNo.data.error) && /Anyway/.test(hNo.data.error) && !/set this role aside/.test(hYes.data?.error || ''), `${hNo.status} ${hNo.data?.error} | ${hYes.status} ${hYes.data?.error || 'started'}`); }
   check('...and the board\'s name became the company\'s own: Northwind', smRole.data?.company?.name === 'Northwind' || smRole.data?.company === 'Northwind' || /"company": "Northwind"/.test(smRole.text), smRole.text.slice(0, 120));
   check('for_you says per role its outcome and why; a close call names its open fact', fyAll.data.roles.every(r => r.outcome === 'fit' || (r.outcome === 'close call' && r.why?.every(w => typeof w === 'string' && w))), JSON.stringify(fyAll.data.roles.find(r => r.outcome === 'close call') || {}).slice(0, 200));
   // a fit came back with no reasons at all (2026-12-11): every role now says why in words, how its years

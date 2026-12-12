@@ -3074,8 +3074,8 @@ function wireWork(j, d) {
 
 // "Make my CV for this role" and "Prepare this application" (src/rolerun.mjs): Lookout starts the person's agent for
 // one role, with no conversation; the state shows the way a reputation look-up does (waiting, running, done, failed)
-const ROLE_RUN = { cv: { button: 'Make my CV for this role', doing: 'Making your CV', done: 'Your agent made the CV below', again: 'Make it again', what: 'a tailored CV and its PDF, from your profile only' },
-  prepare: { button: 'Prepare this application', doing: 'Preparing this application', done: 'Your agent prepared this application. It waits in Approvals', again: 'Prepare it again', what: 'an evaluation, a tailored CV and its PDF, a cover letter if the posting asks for one, and answers to questions the posting lists. It never opens or sends the form' } };
+const ROLE_RUN = { cv: { button: 'Make my CV for this role', doing: 'Making your CV', done: 'Your agent made the CV below', again: 'Make it again', anyway: 'Make my CV anyway', what: 'a tailored CV and its PDF, from your profile only' },
+  prepare: { button: 'Prepare this application', doing: 'Preparing this application', done: 'Your agent prepared this application. It waits in Approvals', again: 'Prepare it again', anyway: 'Prepare it anyway', what: 'an evaluation, a tailored CV and its PDF, a cover letter if the posting asks for one, and answers to questions the posting lists. It never opens or sends the form' } };
 const usd = n => `$${Number(n).toFixed(2)}`;
 async function loadRoleRuns(j, work) {
   const box = $('#runBox'); if (!box) return;
@@ -3086,17 +3086,19 @@ async function loadRoleRuns(j, work) {
   const one = kind => {
     const x = d[kind]; const W = ROLE_RUN[kind]; const lim = `up to ${durShort(x.limits.minutes * 6e4)} and ${usd(x.limits.budgetUsd)}`;
     if (x.state === 'running') return `<div class="rep-wait"><span class="spin"></span><span><b>${W.doing}.</b> Lookout started ${esc(d.program)} ${esc(agoLong(Date.parse(x.startedAt)))}, ${lim}.</span><button type="button" class="btn sm" data-rr-cancel="${kind}">Cancel</button></div>`;
-    const btn = (label, primary) => `<button type="button" class="btn${primary ? ' primary' : ''} sm" data-rr="${kind}"${x.why ? ' disabled' : ''}>${label}</button>`;
+    // held: Lookout's rules would hold the role back, or the agent stopped on a requirement. The reason shows first; the Anyway button is the person's override
+    const stopped = x.state === 'ended'; const anyway = !!d.held || stopped;
+    const btn = (label, primary) => `<button type="button" class="btn${primary ? ' primary' : ''} sm" data-rr="${kind}"${anyway ? ' data-rr-over="1"' : ''}${x.why ? ' disabled' : ''}>${anyway ? W.anyway : label}</button>`;
     const said = x.state === 'saved' ? `<p class="fine"><b>${W.done}${kind === 'prepare' ? ` (<a class="link" href="#approvals">open Approvals</a>)` : ''}.</b> ${esc(repDay(x.endedAt))} at ${esc(repTime(x.endedAt))}${x.costUsd !== null ? `, ${usd(x.costUsd)} as reported by ${esc(d.program)}` : ''}.</p>`
       : ['timeout', 'error', 'ended', 'cancelled'].includes(x.state) ? `<p class="rep-note">${x.state === 'cancelled' ? '' : 'It did not finish. '}${esc(x.note || '')}</p>` : '';
     const off = !x.allowed ? ` <a class="link" href="#settings" data-to="runRow">Switch it on</a>.` : '';
-    return `${said}<div class="rep-ask">${btn(x.state === 'saved' ? W.again : W.button, x.state !== 'saved')}<div class="rep-ask-txt"><p class="fine">${esc(d.program)} makes ${W.what}, ${lim}.</p>${x.why ? `<p class="fine">${esc(x.why)}${off}</p>` : ''}</div></div>`;
+    return `${said}<div class="rep-ask">${btn(x.state === 'saved' ? W.again : W.button, x.state !== 'saved')}<div class="rep-ask-txt">${d.held ? `<p class="rep-note">${esc(d.held)} The choice is yours: your agent will do it if you ask.</p>` : stopped ? `<p class="fine">The choice is yours: ask again and your agent will do it without stopping.</p>` : ''}<p class="fine">${esc(d.program)} makes ${W.what}, ${lim}.</p>${x.why ? `<p class="fine">${esc(x.why)}${off}</p>` : ''}</div></div>`;
   };
   box.innerHTML = `<details class="fold" data-part="runs"${S.runsOpen === false ? '' : ' open'}><summary>Your agent, started by Lookout<span class="sum">${esc(['cv', 'prepare'].map(k => d[k].state === 'running' ? `${ROLE_RUN[k].doing}…` : '').filter(Boolean).join(' ') || 'Nothing to answer: it does the task and stops')}</span></summary><div style="margin-top:12px">${one('cv')}${one('prepare')}</div></details>`;
   hydrateIcons(box);
   box.querySelector('details').addEventListener('toggle', e => { S.runsOpen = e.target.open; });
   const post = async (b, body) => { b.disabled = true; try { await api('/api/role-run', { method: 'POST', body: JSON.stringify(body) }); } catch (e) { toast(e.message); } loadRoleRuns(j, work); };
-  $$('[data-rr]', box).forEach(b => b.onclick = () => post(b, { id: j.id, kind: b.dataset.rr }));
+  $$('[data-rr]', box).forEach(b => b.onclick = () => post(b, { id: j.id, kind: b.dataset.rr, ...(b.dataset.rrOver ? { override: true } : {}) }));
   $$('[data-rr-cancel]', box).forEach(b => b.onclick = () => post(b, { id: j.id, kind: b.dataset.rrCancel, action: 'cancel' }));
 }
 

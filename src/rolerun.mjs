@@ -13,12 +13,12 @@ const iso = () => new Date().toISOString();
 const clean = s => String(s || '').replace(/["\r\n\t`\\]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
 
 /** The task given to the agent program. The role's id is the only thing from outside, and it is checked. */
-export function rolePrompt(kind, roleId, title = '', company = '') {
+export function rolePrompt(kind, roleId, title = '', company = '', override = false) {
   const id = String(roleId || ''); if (!/^[\w-]{1,40}$/.test(id)) throw new Error('That is not a role id.');
   const role = `the role with id ${id}${title ? ` ("${clean(title)}"${company ? ` at ${clean(company)}` : ''})` : ''}`;
   if (kind === 'cv') return ['Lookout, the job search app on this computer, started you for one task. Nobody is watching, so ask nothing.', '',
     `Task: make a one-page CV tailored to ${role}, following Lookout's tailor-cv playbook:`,
-    `1. Call get_cv_brief with role_id "${id}". It holds the role, the posting, the profile with entry ids, who chooses what goes in and the exact instruction for it, the person's picks, and whether a CV template is set. The person asked for this CV themselves, so write it whatever the brief says: if Lookout's rules set the role aside (setAsideByRules), or the profile misses one of the posting's requirements, still write the CV and say so in the note.`,
+    `1. Call get_cv_brief with role_id "${id}". It holds the role, the posting, the profile with entry ids, who chooses what goes in and the exact instruction for it, the person's picks, and whether a CV template is set.${override ? ` The person has been told why this role may not suit them and chose to go ahead anyway. That choice is final: never refuse and never stop early. If Lookout's rules set the role aside (setAsideByRules), the role is closed, or the profile misses one of the posting's requirements, still write the CV and say so in the note.` : ` If it says the role is set aside by Lookout's rules, or the profile fails one of the posting's hard requirements (graduation years, right to work, place, years of experience, degree), write no CV: reply with one line saying which, and stop.`}`,
     '2. If the brief says a template is set, call get_cv_template and reproduce it as closely as you can with a layout.',
     '3. Call save_cv with the sections and a note to the person: what you emphasised, what you left out and why, and anything you needed that was missing. Use only what the profile says; every line names the entry it came from. If save_cv refuses or flags lines, correct them and save again.',
     '4. Call render_cv_pdf. If it says lines were cut or the CV runs past the page count, save a shorter CV and render again.', '',
@@ -26,7 +26,7 @@ export function rolePrompt(kind, roleId, title = '', company = '') {
   if (kind === 'prepare') return ['Lookout, the job search app on this computer, started you for one task. Nobody is watching, so ask nothing.', '',
     `Task: prepare an application for ${role}, following Lookout's apply playbook up to prepare_application. In this run you have no browser and no web tools: you can only prepare. Never try to open or send the form, whatever get_apply_rules says.`,
     `1. Call get_apply_rules with role_id "${id}". Read mode, mayApplyNow and forRole.why.`,
-    `2. Call get_role with role_id "${id}" and get_profile. The person asked for this themselves, so prepare it whatever these say: if the role is closed, may not be real, Lookout's rules set it aside (setAsideByRules), or the profile misses one of the posting's requirements, still prepare it and say so in the evaluation.`,
+    `2. Call get_role with role_id "${id}" and get_profile.${override ? ` The person has been told why this role may not suit them and chose to go ahead anyway. That choice is final: never refuse and never stop early. If Lookout's rules set the role aside (setAsideByRules), the role is closed, or the profile misses one of the posting's requirements, still prepare it and say so in the evaluation.` : ` If the role is closed, may not be real, or Lookout's rules set it aside (setAsideByRules), or the profile fails one of the posting's hard requirements (graduation years, right to work, place, years of experience, degree), prepare nothing: reply with one line saying which, and stop.`}`,
     '3. Call save_evaluation: how the role fits the profile, quoting the posting or the profile; pay as the posting states it or "not stated"; company signs only with a source address, else none; whether the listing looks real.',
     '4. Make the CV: get_cv_brief, then get_cv_template if a template is set, then save_cv with a note, then render_cv_pdf (as Lookout\'s tailor-cv playbook says). Correct and save again if save_cv refuses or flags lines.',
     '5. If the posting asks for a cover letter, call save_cover_letter, written only from the profile and the posting.',
@@ -52,16 +52,19 @@ export function roleRunService(d) {
     if (run.status === 'ended') return `${run.program} ended without saving${run.result ? `. It said: “${String(run.result).slice(0, 300)}”` : ''}.`;
     return '';
   }
-  function start(kind, roleId) {
+  // why Lookout's rules would hold this role back; shown first, and the person's Anyway button passes it
+  const heldWhy = (op, j) => { const r = d.engine.judgeNow(op, j); return r.o === 'closed' ? r.why : r.o === 'aside' ? `Lookout's rules set this role aside: ${r.why}` : ''; };
+  function start(kind, roleId, override = false) {
     if (!ROLE_RUN_KINDS.includes(kind)) throw Object.assign(new Error('Unknown kind of run.'), { status: 400 });
     const op = d.openProfile(); const j = d.store.byId.get(String(roleId || ''));
     if (!j) throw Object.assign(new Error('No such role.'), { status: 404 });
-    const r = d.engine.judgeNow(op, j);
+    const held = heldWhy(op, j);
+    if (held && !override) throw Object.assign(new Error(`${held} You can still go ahead: choose the Anyway button.`), { status: 409 });
     const k = key(op, j.id, kind); const was = S.roleRuns[k];
     if (was?.status === 'running') return view(op, j.id);
     const why = d.runner.check(kind); if (why) throw Object.assign(new Error(why), { status: 409 });
     const startedAt = iso();
-    const run = d.runner.start({ purpose: kind, company: `${j.title} at ${j.company}`, roleId: j.id, prompt: rolePrompt(kind, j.id, j.title, j.company), onEnd: done => {
+    const run = d.runner.start({ purpose: kind, company: `${j.title} at ${j.company}`, roleId: j.id, prompt: rolePrompt(kind, j.id, j.title, j.company, !!override), onEnd: done => {
       const rec = S.roleRuns[k]; const w = workOf(op, j.id);
       const after = t => !!t && Date.parse(t) >= Date.parse(done.startedAt) - 1000;
       let saved = false;
@@ -83,6 +86,7 @@ export function roleRunService(d) {
   /** What the role window shows for each kind: { kind: { state, why, startedAt, endedAt, note, limits, costUsd } }. */
   function view(op, roleId) {
     const s = d.runner.settings(); const out = { on: !!s.on, program: d.runner.programName() };
+    const j = d.store.byId.get(String(roleId || '')); out.held = j ? heldWhy(op, j) : '';
     for (const kind of ROLE_RUN_KINDS) {
       const rec = S.roleRuns[key(op, roleId, kind)];
       const why = rec?.status === 'running' ? '' : d.runner.check(kind);
@@ -99,7 +103,7 @@ export function roleRunService(d) {
     const b = await d.body(req).catch(() => ({}));
     try {
       if (d.runner.settings().on) await d.runner.program();
-      return d.json(res, 200, b.action === 'cancel' ? cancel(b.kind, b.id) : start(b.kind, b.id)), true;
+      return d.json(res, 200, b.action === 'cancel' ? cancel(b.kind, b.id) : start(b.kind, b.id, b.override === true)), true;
     } catch (e) { return d.json(res, e.status || 400, { error: e.message }), true; }
   }
   return { start, cancel, view, route };

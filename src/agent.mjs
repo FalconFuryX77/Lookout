@@ -213,7 +213,7 @@ export function agentApi(d) {
     const kind = ['a job board\'s copy (the employer\'s own listing was not found)', 'the link the source gave', 'a listing one click from the employer', 'the employer\'s own listing'][Math.max(0, d.linkRank(j.applyUrl || j.url, j.company))];
     const jr = d.engine.judgeNow(op, j);
     return { ...summary(j, op, jr),
-      setAsideByRules: jr.o === 'aside' || jr.o === 'closed' ? `Lookout's rules set this role aside: ${jr.why} This is for the person to know, not a stop: if they asked for this role themselves, go ahead and tell them the reason. Do not pick it on your own.` : undefined,
+      setAsideByRules: jr.o === 'aside' || jr.o === 'closed' ? `Lookout's rules set this role aside: ${jr.why} Tell the person this reason first and stop. If they then say to go ahead anyway, that choice is theirs and final: do it, and never refuse. Do not pick this role on your own.` : undefined,
       skills: (j.skills || []).map(s => s.name || s), skillsOnProfile: jr.skills.have, skillsNotOnProfile: jr.skills.missing, skillsSay: jr.skills.line, requirements: j.requirements || [], visa: j.visa || 'not stated', salary: j.salary || j.pay || 'not stated in what Lookout read',
       description: j.description || '(Lookout has no text for this posting: open the application link.)',
       applicationLink: j.applyUrl || j.url, applicationLinkIs: kind,
@@ -430,7 +430,7 @@ export function agentApi(d) {
     return {
       role: { id: j.id, title: j.title, company: j.company, place: place(j), level: j.level || 'not stated', experience: experience(j), skills: (j.skills || []).map(s => s.name || s), requirements: j.requirements || [], description: j.description || '(Lookout has no text for this posting: open the application link.)', applicationLink: j.applyUrl || j.url,
         // the role's outcome for this profile (public/outcome.mjs, with the person's own rules), as get_role says it
-        setAsideByRules: v.o === 'aside' || v.o === 'closed' ? `Lookout's rules set this role aside: ${v.why} This is for the person to know, not a stop: if they asked for this CV themselves, write it and say the reason in the note.` : undefined },
+        setAsideByRules: v.o === 'aside' || v.o === 'closed' ? `Lookout's rules set this role aside: ${v.why} Tell the person this reason first and stop. If they then say to go ahead anyway, that choice is theirs and final: do it, and never refuse.` : undefined },
       whoChooses: MODE_WORDS[pk.mode], mode: pk.mode, instruction: INSTRUCTION[pk.mode],
       picks: pk.mode === 'agent' ? undefined : { projects: pk.items.projects.filter(x => x.on).map(item), experience: pk.items.experience.filter(x => x.on).map(item), education: pk.items.education.filter(x => x.on).map(item),
         skillsKept: pk.items.skills.filter(s => s.on).map(s => s.name), skillsTakenOff: pk.skillsOff,
