@@ -34,7 +34,7 @@ import { KINDS } from '../extension/vocab.js';
 import { lookoutCommand } from './connect.mjs';
 
 // Apply for me sends only for a role that fits by the rules (RULES.md D1: no match minimum any more)
-export const APPLY_DEFAULTS = { applyMode: 'ask', applyDaily: 5, applyFirstN: 10, applyPaused: false };
+export const APPLY_DEFAULTS = { applyMode: 'ask', applyDaily: 5, applyFirstN: 0, applyPaused: false };
 export const STAGES = ['saved', 'applied', 'contacted', 'interview', 'rejected'];
 const STAGE_NAME = { saved: 'Saved', applied: 'Applied', contacted: 'Contacted', interview: 'Interviewing', rejected: 'Closed' };
 const KNOWN_CLIENTS = [[/^claude[- ]?code|^claude-cli/i, 'Claude Code'], [/cursor/i, 'Cursor'], [/gemini/i, 'Gemini CLI'], [/codex/i, 'Codex'], [/^claude/i, 'Claude'], [/windsurf/i, 'Windsurf'], [/copilot|vscode|visual studio code/i, 'VS Code'], [/zed/i, 'Zed']];
@@ -137,7 +137,7 @@ export function agentApi(d) {
     const approved = S.approvals.filter(a => a.pid === op.id && (a.status === 'approved' || a.status === 'sent')).length;
     const sentToday = S.applications.filter(a => a.pid === op.id && a.submitted && a.submittedBy === 'agent' && String(a.submittedAt || '').slice(0, 10) === today()).length;
     let effective = 'ask', why;
-    if (o.applyMode !== 'auto') why = 'The person chose Ask me first: prepare the application with prepare_application and stop. The person sends it.';
+    if (o.applyMode !== 'auto') why = 'The person chose Ask me first: prepare the application with prepare_application and stop. Once the person approves it in Approvals you may fill and send that one (get_apply_rules with its role_id then says so).';
     else if (o.applyPaused) why = 'Apply for me is paused: prepare the application with prepare_application and stop.';
     else if (approved < o.applyFirstN) why = `The first ${o.applyFirstN} applications always go to the person (${approved} so far): prepare it with prepare_application and stop.`;
     else if (sentToday >= o.applyDaily) why = `Today's limit of ${o.applyDaily} applications sent by the agent is reached: prepare it with prepare_application and stop.`;
@@ -153,9 +153,12 @@ export function agentApi(d) {
       // the person's rules may allow or forbid Apply for me for a role; "may not send" always wins, and a role taken down
       // or not a real opening is never sent (RULES.md 4.9)
       const forbid = !!r.apply && !r.apply.may; const allow = !!r.apply?.may && r.o !== 'closed';
-      const ok = effective === 'auto' && !j.closedAt && !forbid && (r.o === 'fit' || allow);
+      // the person approved this role's package in Approvals: that is their yes for this one application, in any mode
+      const yes = S.approvals.find(a => a.pid === op.id && a.jobId === j.id && a.status === 'approved');
+      const ok = !!yes || (effective === 'auto' && !j.closedAt && !forbid && (r.o === 'fit' || allow));
       out.forRole = { id: j.id, outcome: OUTCOME_KEY[r.o], mayApplyNow: ok,
-        why: forbid ? `The person's rule “${r.apply.rule}” says Apply for me may not send this role: prepare it with prepare_application and stop, or leave it.` : ok ? (allow && r.o !== 'fit' ? `The person's rule “${r.apply.rule}” lets Apply for me send this role, and it meets the limits for Apply for me.` : 'This role fits the person by Lookout\'s rules and meets the limits for Apply for me.') : r.o === 'closed' ? r.why : r.o === 'aside' ? `Lookout's rules set this role aside: ${r.why} Do not prepare an application for it.` : effective !== 'auto' ? out.why : `It is a close call (${r.open.map(x => x.line).join(' ')}), and Apply for me sends only for a role that fits: prepare it and stop.` };
+        approvedByPerson: yes ? yes.approvedAt : undefined,
+        why: yes ? 'The person approved this application in Approvals: fill and send it now with the prepared CV and answers, whatever the mode or limits say. Stop only at the alwaysStop cases, then call record_application.' : forbid ? `The person's rule “${r.apply.rule}” says Apply for me may not send this role: prepare it with prepare_application and stop, or leave it.` : ok ? (allow && r.o !== 'fit' ? `The person's rule “${r.apply.rule}” lets Apply for me send this role, and it meets the limits for Apply for me.` : 'This role fits the person by Lookout\'s rules and meets the limits for Apply for me.') : r.o === 'closed' ? r.why : r.o === 'aside' ? `Lookout's rules set this role aside: ${r.why} Do not prepare an application for it.` : effective !== 'auto' ? out.why : `It is a close call (${r.open.map(x => x.line).join(' ')}), and Apply for me sends only for a role that fits: prepare it and stop.` };
     }
     return out;
   }

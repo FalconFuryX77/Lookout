@@ -107,6 +107,9 @@ export async function formPanel({ tab, box, agent = null, onState = () => {} }) 
   try { pages = await run(tab.id, 'scan'); }
   catch { ctl.state = 'unreadable'; box.innerHTML = ''; onState(ctl.state); return ctl; } // the job part of the panel says so already
   let saved = await store.get();
+  // an application the person approved in Lookout's Approvals for this page, if there is one: the panel then offers it by name
+  let prep = null; try { prep = typeof agent === 'function' ? await agent() : agent; } catch { prep = null; }
+  const prepN = () => (prep ? (prep.answers?.filter(a => a.answer).length || 0) + (prep.coverLetter ? 1 : 0) : 0);
   ctl.app = findApp(saved.applications, tab.url);
 
   // opening the panel on a page you already filled: its values now go into the record, and anything you typed
@@ -135,8 +138,9 @@ export async function formPanel({ tab, box, agent = null, onState = () => {} }) 
       const could = v.fields.filter(f => f.cls === 'fill' && (s.details[f.kind] !== undefined || (f.kind === 'fullName' && s.details.firstName) || (f.kind === 'location' && s.details.city))).length;
       if (result) html += filledHtml(result, v);
       else html += `<div class="found fill-card"><b>Application form · ${plural(v.fields.length, 'question')}</b><div class="sub">${v.system ? `${esc(v.system)} · ` : ''}${hasDetails ? `My details has answers for ${could} of ${ask === v.fields.length ? 'them' : `the ${ask} it can fill`}` : 'Add your details once, then fill forms like this in one click'}</div></div>`;
+      if (!result && prepN()) html += `<div class="note fill-prepared"><b>Your agent prepared ${plural(prepN(), 'answer')} for this form</b>${prep.title ? `, for ${esc(prep.title)}${prep.company ? ` at ${esc(prep.company)}` : ''}` : ''}, and you approved it in Lookout. One click puts them in, with your details. You check the form and send it.</div>`;
       if (v.inFormCheck) html += '<div class="warn">This form has a check near the end. Lookout leaves it alone: complete it yourself before you send the form.</div>';
-      html += `<div class="acts">${hasDetails ? `<button class="${result ? '' : 'primary'}" id="fillNow">${result ? 'Fill again' : 'Fill this form'}</button>` : '<button class="primary" id="addDetails">Add my details</button><button id="fillNow">Fill this form</button>'}${hasDetails ? '<button id="myDetails">My details</button>' : ''}</div><p class="msg" id="fillMsg"></p>`;
+      html += `<div class="acts">${hasDetails || prepN() ? `<button class="${result ? '' : 'primary'}" id="fillNow">${result ? 'Fill again' : prepN() ? 'Fill with what your agent prepared' : 'Fill this form'}</button>` : '<button class="primary" id="addDetails">Add my details</button><button id="fillNow">Fill this form</button>'}${hasDetails ? '<button id="myDetails">My details</button>' : ''}</div><p class="msg" id="fillMsg"></p>`;
       html += offersHtml(v);
       if (ctl.app) html += askedHtml(ctl.app, { open: false, actions: true });
     }
@@ -191,7 +195,7 @@ export async function formPanel({ tab, box, agent = null, onState = () => {} }) 
         saved = await store.get();
         const frameIds = [...new Set(pages.filter(p => p.fields.length).map(p => p.frameId))];
         // an application approved in Lookout for this page, if there is one (asked of Lookout only now)
-        const prepared = typeof agent === 'function' ? await agent().catch(() => null) : agent;
+        const prepared = typeof agent === 'function' ? await agent().catch(() => prep) : agent;
         const filler = pickFiller({ agent: prepared });
         const res = await filler.fill({ tabId: tab.id, frameIds: frameIds.length ? frameIds : [0], values: saved.details, pages });
         if (res.some(r => r.refused)) { pages = res; render(); return; }

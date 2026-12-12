@@ -37,6 +37,7 @@ export function rolePrompt(kind, roleId, title = '', company = '', override = fa
 }
 
 /** d: { S, store, engine, runner, openProfile, broadcast, json, body, log, isLoopbackAddr, ownPage } */
+const BUSY = /One at a time\./;
 export function roleRunService(d) {
   const { S } = d;
   S.roleRuns ||= {}; // "pid|role|kind" -> { kind, runId, startedAt, status, note, endedAt, costUsd }
@@ -44,6 +45,18 @@ export function roleRunService(d) {
   const workOf = (op, id) => S.agentWork?.[`${op.id}|${id}`] || null;
   // a run that was going when Lookout stopped: it ended with Lookout
   for (const r of Object.values(S.roleRuns)) if (r?.status === 'running' && !d.runner.runOf(r.runId)) { r.status = 'error'; r.note = 'Lookout was closed while it ran.'; r.endedAt ||= iso(); }
+  // asks that wait their turn: the oldest starts as soon as the agent is free; one that can no longer start says why
+  function drain() {
+    const next = Object.entries(S.roleRuns).filter(([, r]) => r?.status === 'queued').sort((a, b) => String(a[1].queuedAt).localeCompare(String(b[1].queuedAt)))[0];
+    if (!next) return;
+    const [, r] = next; const op = d.openProfile(); const j = d.store.byId.get(r.roleId);
+    const why = !j ? 'The role is no longer in Lookout.' : op.id !== r.pid ? '' : d.runner.check(r.kind);
+    if (j && op.id !== r.pid) return; // another profile is open: it waits
+    if (BUSY.test(why)) return;
+    if (why) { r.status = 'error'; r.note = why; r.endedAt = iso(); d.store.touch(); d.broadcast('work', { id: r.roleId }); return; }
+    try { launch(op, j, r.kind, !!r.override); } catch (e) { r.status = 'error'; r.note = e.message; r.endedAt = iso(); d.store.touch(); }
+  }
+  const drainTimer = setInterval(() => { try { drain(); } catch { /* next tick */ } }, 3000); drainTimer.unref?.();
   function saidOf(run) {
     const min = Math.max(1, Math.round(run.limitMs / 6e4));
     if (run.status === 'timeout') return `Lookout stopped ${run.program} after ${min} minute${min === 1 ? '' : 's'}, the longest this kind of run may take.`;
@@ -62,7 +75,15 @@ export function roleRunService(d) {
     if (held && !override) throw Object.assign(new Error(`${held} You can still go ahead: choose the Anyway button.`), { status: 409 });
     const k = key(op, j.id, kind); const was = S.roleRuns[k];
     if (was?.status === 'running') return view(op, j.id);
-    const why = d.runner.check(kind); if (why) throw Object.assign(new Error(why), { status: 409 });
+    if (was?.status === 'queued') return view(op, j.id);
+    const why = d.runner.check(kind);
+    // the agent is on another task: the person's ask is kept and starts by itself when its turn comes (nobody waits)
+    if (BUSY.test(why)) { S.roleRuns[k] = { kind, status: 'queued', queuedAt: iso(), roleId: j.id, pid: op.id, override: !!override }; d.store.touch(); d.broadcast('work', { id: j.id }); return view(op, j.id); }
+    if (why) throw Object.assign(new Error(why), { status: 409 });
+    return launch(op, j, kind, !!override);
+  }
+  function launch(op, j, kind, override) {
+    const k = key(op, j.id, kind);
     const startedAt = iso();
     const run = d.runner.start({ purpose: kind, company: `${j.title} at ${j.company}`, roleId: j.id, prompt: rolePrompt(kind, j.id, j.title, j.company, !!override), onEnd: done => {
       const rec = S.roleRuns[k]; const w = workOf(op, j.id);
@@ -81,6 +102,7 @@ export function roleRunService(d) {
   function cancel(kind, roleId) {
     const op = d.openProfile(); const rec = S.roleRuns[key(op, String(roleId || ''), kind)];
     if (rec?.status === 'running') d.runner.cancel(rec.runId);
+    if (rec?.status === 'queued') { rec.status = 'cancelled'; rec.endedAt = iso(); rec.note = ''; d.store.touch(); d.broadcast('work', { id: String(roleId || '') }); }
     return view(op, String(roleId || ''));
   }
   /** What the role window shows for each kind: { kind: { state, why, startedAt, endedAt, note, limits, costUsd } }. */
@@ -89,8 +111,10 @@ export function roleRunService(d) {
     const j = d.store.byId.get(String(roleId || '')); out.held = j ? heldWhy(op, j) : '';
     for (const kind of ROLE_RUN_KINDS) {
       const rec = S.roleRuns[key(op, roleId, kind)];
-      const why = rec?.status === 'running' ? '' : d.runner.check(kind);
-      out[kind] = { allowed: !!s.on && !!s[kind], why, state: rec ? rec.status : 'none', startedAt: rec?.startedAt || null, endedAt: rec?.endedAt || null, note: rec?.note || '', costUsd: rec?.costUsd ?? null, limits: d.runner.limits(kind), name: RUN_KIND_NAME[kind] };
+      // busy on another task is no reason to refuse: the ask waits its turn
+      const why0 = rec?.status === 'running' || rec?.status === 'queued' ? '' : d.runner.check(kind); const why = BUSY.test(why0) ? '' : why0;
+      const ahead = rec?.status === 'queued' ? Object.values(S.roleRuns).filter(r => r?.status === 'queued' && r.queuedAt < rec.queuedAt).length : 0;
+      out[kind] = { allowed: !!s.on && !!s[kind], why, state: rec ? rec.status : 'none', busy: BUSY.test(why0), ahead, startedAt: rec?.startedAt || null, endedAt: rec?.endedAt || null, note: rec?.note || '', costUsd: rec?.costUsd ?? null, limits: d.runner.limits(kind), name: RUN_KIND_NAME[kind] };
     }
     return out;
   }

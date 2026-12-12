@@ -58,6 +58,7 @@ import { makeRunner } from './src/runagent.mjs';
 import { pathToFileURL } from 'node:url';
 import dgram from 'node:dgram';
 import { forwardedBy, clientAddress, cleanTunnelUrl, tunnelHostOf, makeLockout, checkReach } from './src/tunnel.mjs';
+import { makeTunnelRunner, tunnelProgramFor } from './src/tunnelrun.mjs';
 import { yoursService } from './src/yourrules.mjs';
 import { textOf } from './public/yours.mjs';
 import { agentSettings } from './src/agentsettings.mjs';
@@ -166,7 +167,8 @@ const cookieKey = req => (String(req.headers.cookie || '').match(/(?:^|;\s*)lk_k
 const bearer = req => (String(req.headers.authorization || '').match(/^Bearer\s+([\w-]+)$/i) || [])[1] || '';
 const sameKey = (a, b) => !!a && !!b && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 // ---- reaching Lookout from anywhere, through the person's own tunnel (src/tunnel.mjs; Settings → Other devices)
-// Lookout starts no tunnel. The person runs one (Cloudflare Tunnel, ngrok...) pointed at this port and pastes its public
+// Lookout bundles no tunnel. The person runs one (Cloudflare Tunnel, ngrok...; Lookout can start their ngrok for them,
+// see tunnelRun below) pointed at this port and pastes its public
 // https address here. A tunnel client on this computer hands every request over from 127.0.0.1, so the socket cannot
 // tell a stranger from this computer. A request therefore counts as FROM OUTSIDE when it is addressed to any name other
 // than this computer's own (127.0.0.1, localhost, ::1, or one of its network addresses), or when it carries any header
@@ -231,7 +233,15 @@ function checkTunnel() {
 }
 /** What Settings → Other devices shows about the tunnel and outside access (this computer only: the link holds the key). */
 const tunnelAccess = () => ({ port: PORT, tunnel: S.settings.tunnelUrl ? { url: S.settings.tunnelUrl, link: `${S.settings.tunnelUrl}/?key=${S.settings.deviceKey}`,
-  state: reach.url === S.settings.tunnelUrl && reach.state ? reach.state : 'checking', detail: reach.url === S.settings.tunnelUrl ? reach.detail : '', checkedAt: reach.at ? new Date(reach.at).toISOString() : null } : null, outside: locks.state(), warning: outsideWarning });
+  state: reach.url === S.settings.tunnelUrl && reach.state ? reach.state : 'checking', detail: reach.url === S.settings.tunnelUrl ? reach.detail : '', checkedAt: reach.at ? new Date(reach.at).toISOString() : null } : null, outside: locks.state(), warning: outsideWarning, run: tunnelRun.state() });
+// Lookout starts the person's own ngrok for the saved address (src/tunnelrun.mjs; Settings → Other devices, "Start my
+// tunnel when Lookout opens"), after it is listening, and stops it when it exits. The switch is the person's alone
+// (src/agentsettings.mjs, PERSON_ONLY): S.settings.tunnelStart, true or false once decided. It is switched on the first
+// time an ngrok address is saved, and once for an ngrok address saved before the switch existed; after that it stays as
+// the person set it. Without an ngrok address it is not set at all (off).
+if (typeof S.settings.tunnelStart !== 'boolean') { if (tunnelProgramFor(S.settings.tunnelUrl)) { S.settings.tunnelStart = true; store.touch(); } else delete S.settings.tunnelStart; }
+const tunnelRun = makeTunnelRunner({ url: () => S.settings.tunnelUrl, on: () => S.settings.tunnelStart === true, port: PORT, log: (...a) => log(...a),
+  reach: async () => (await checkTunnel()).state, onChange: () => broadcast('access', {}), onRunning: () => setTimeout(() => checkTunnel(), 2000).unref() });
 /** null when the request may go ahead, otherwise [status, message]. */
 function guard(req, p, url) {
   const host = hostOf(req);
@@ -1720,8 +1730,29 @@ async function route(req, res) {
   if (m === 'POST' && p === '/api/access/tunnel') {
     if (!isLocalReq(req)) return json(res, 403, { error: 'Only on the computer running Lookout.' });
     const c = cleanTunnelUrl((await body(req)).url); if (c.error) return json(res, 400, { error: c.error });
-    if (c.url !== S.settings.tunnelUrl) { S.settings.tunnelUrl = c.url; reach = { state: '', detail: '', at: 0, url: '' }; store.touch(); await store.save(); log(c.url ? `tunnel address set: ${c.url}` : 'tunnel address removed'); }
+    if (c.url !== S.settings.tunnelUrl) {
+      S.settings.tunnelUrl = c.url; reach = { state: '', detail: '', at: 0, url: '' };
+      const first = !!c.url && typeof S.settings.tunnelStart !== 'boolean' && !!tunnelProgramFor(c.url); if (first) S.settings.tunnelStart = true; // the first ngrok address: Lookout starts it from now on
+      store.touch(); await store.save(); log(c.url ? `tunnel address set: ${c.url}` : 'tunnel address removed');
+      if (first) log('tunnel: Start my tunnel when Lookout opens is on (an ngrok address was saved)');
+    }
+    tunnelRun.sync(); // started, stopped, or started again with the new address (its own check shares the one below)
     if (c.url) await checkTunnel();
+    return json(res, 200, tunnelAccess());
+  }
+  // Settings → Other devices, "Start my tunnel when Lookout opens" ({ on }) and its Start now / Stop ({ action }). The
+  // person's alone: this computer's own page only, never through a tunnel, and never a request carrying a key (an agent's).
+  if (m === 'POST' && p === '/api/access/tunnel/run') {
+    if (!isLocalReq(req) || bearer(req) || req.headers.authorization) return json(res, 403, { error: 'Only the person, on the computer running Lookout.' });
+    const b = await body(req);
+    if ('on' in b) {
+      if (typeof b.on !== 'boolean') return json(res, 400, { error: 'on is true or false.' });
+      if (b.on !== S.settings.tunnelStart) { S.settings.tunnelStart = b.on; store.touch(); await store.save(); log(`tunnel: Start my tunnel when Lookout opens switched ${b.on ? 'on' : 'off'}`); }
+      tunnelRun.sync();
+    }
+    if (b.action === 'start') { if (!tunnelRun.start()) return json(res, 400, { error: 'Lookout can start ngrok addresses only. Start any other tunnel program yourself, on this computer.' }); }
+    else if (b.action === 'stop') tunnelRun.stop();
+    else if (b.action !== undefined) return json(res, 400, { error: 'action is start or stop.' });
     return json(res, 200, tunnelAccess());
   }
   if (m === 'POST' && p === '/api/access/tunnel/check') {
@@ -2027,7 +2058,10 @@ async function route(req, res) {
 const CSP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'",
   "img-src 'self' data: blob: https://icons.duckduckgo.com", "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
 const server = http.createServer((req, res) => { res.setHeader('content-security-policy', CSP); res.setHeader('x-content-type-options', 'nosniff'); return route(req, res).catch(e => { log('api error', e.message); if (!res.headersSent) json(res, 500, { error: e.message }); }); });
-server.listen(PORT, HOST, () => log(`Lookout running at http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}${OFFLINE ? ' (test mode: offline, nothing polled)' : ''}`));
+server.listen(PORT, HOST, () => { log(`Lookout running at http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}${OFFLINE ? ' (test mode: offline, nothing polled)' : ''}`); tunnelRun.sync(); });
+// the person's ngrok never outlives Lookout (src/tunnelrun.mjs): stopped on every exit this process sees, and by its
+// go-between (src/tunnelguard.mjs) when this process is ended outright
+process.on('exit', () => tunnelRun.killNow());
 // Start answering on another address (this computer only <-> this network too) without restarting. Open
 // connections are dropped, and the window's own picks itself up again.
 function relisten(host) {
@@ -2035,4 +2069,4 @@ function relisten(host) {
   server.close(() => server.listen(PORT, HOST, () => log(host === '0.0.0.0' ? 'now answering other devices on this network too (each needs the link from Settings → Other devices)' : 'now answering on this computer only')));
   server.closeAllConnections?.();
 }
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { runner.stopAll(); await store.close().catch(() => { }); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { runner.stopAll(); tunnelRun.killNow(); await store.close().catch(() => { }); process.exit(0); });

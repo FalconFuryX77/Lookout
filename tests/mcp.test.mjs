@@ -207,6 +207,8 @@ try {
   const ext = (p, key = extKey) => raw('GET', p, null, { authorization: `Bearer ${key}` });
   const before0 = await ext(`/api/ext/prepared?url=${encodeURIComponent(appr.waiting[0].applyUrl)}`);
   await api(B, `/api/approvals/${appr.waiting[0].id}`, { action: 'approve' });
+  { const gA = (await A.call('get_apply_rules', { role_id: appr.waiting[0].jobId })).data;
+    check('an application the person approved may be filled and sent by the agent, even in Ask me first: get_apply_rules says so for that role only', gA.mayApplyNow === false && gA.forRole?.mayApplyNow === true && /approved this application in Approvals/.test(gA.forRole.why) && !!gA.forRole.approvedByPerson, JSON.stringify(gA.forRole).slice(0, 260)); }
   const pk = await ext(`/api/ext/prepared?url=${encodeURIComponent(appr.waiting[0].applyUrl + '/apply')}`);
   const pkNo = await ext(`/api/ext/prepared?url=${encodeURIComponent(appr.waiting[0].applyUrl)}`, 'wrong');
   const pkOther = await ext(`/api/ext/prepared?url=${encodeURIComponent('https://elsewhere.example/apply')}`);
@@ -227,10 +229,13 @@ try {
   // ---------------------------------------------------------------- applying: the person's rules
   const rules = async (role_id) => (await A.call('get_apply_rules', role_id ? { role_id } : {})).data;
   const g0 = await rules(ids.rich);
-  check('get_apply_rules: Ask me first by default; may not apply; says to prepare and stop; lists when it always stops', g0.mode === 'Ask me first' && g0.mayApplyNow === false && /prepare_application/.test(g0.why) && g0.alwaysStop.some(s => /bot check/.test(s)) && g0.forRole?.mayApplyNow === false && g0.limits.outcomeNeeded === 'fit' && !('minimumMatch' in g0.limits) && g0.limits.perDay === 5 && g0.limits.firstAlwaysToPerson === 10 && g0.limits.paused === false, JSON.stringify(g0).slice(0, 200));
+  check('get_apply_rules: Ask me first by default; may not apply; says to prepare and stop (the one role approved above may be sent); lists when it always stops', g0.mode === 'Ask me first' && g0.mayApplyNow === false && /prepare_application/.test(g0.why) && g0.alwaysStop.some(s => /bot check/.test(s)) && g0.forRole?.mayApplyNow === true && !!g0.forRole.approvedByPerson && g0.limits.outcomeNeeded === 'fit' && !('minimumMatch' in g0.limits) && g0.limits.perDay === 5 && g0.limits.firstAlwaysToPerson === 0 && g0.limits.paused === false, JSON.stringify(g0).slice(0, 200));
   await api(B, '/api/settings', { applyMode: 'auto' });
+  const g1a = await rules();
+  check('...Apply for me sends from the first application: no first ones are held back unless the person sets a number', g1a.mode === 'Apply for me' && g1a.mayApplyNow === true && g1a.limits.firstAlwaysToPerson === 0, g1a.why);
+  await api(B, '/api/settings', { applyFirstN: 10 });
   const g1 = await rules();
-  check('...Apply for me, but the first 10 always come to the person', g1.mode === 'Apply for me' && g1.mayApplyNow === false && /first 10/.test(g1.why), g1.why);
+  check('...with the person\'s own number, the first 10 always come to the person', g1.mode === 'Apply for me' && g1.mayApplyNow === false && /first 10/.test(g1.why), g1.why);
   await api(B, '/api/settings', { applyFirstN: 0, applyMinScore: 0 });
   const g2 = await rules(r1.id); const g2b = await rules(r2.id);
   check('...with the first-N rule met, it may apply, but only to a role that fits by the rules (a role set aside: never)', g2.mayApplyNow === true && g2.forRole.mayApplyNow === true && g2.forRole.outcome === 'fit' && g2b.forRole.mayApplyNow === false && /set this role aside/.test(g2b.forRole.why), `${g2.forRole?.why} | ${g2b.forRole?.why}`);
@@ -497,6 +502,10 @@ try {
     const sfRun = await roleRun('cv', saffron.id);
     check('a role run that fails says so in plain words: the program\'s own error', sfRun.v?.state === 'error' && /401 made-up authentication error/.test(sfRun.v.note), JSON.stringify(sfRun.v));
   } else note('role run error', 'skipped: no open Saffron Stack role for this profile');
+  { // asking while the agent is busy: the ask is kept and starts by itself
+    const q1 = await api(B, '/api/role-run', { id: ids.rich, kind: 'cv' }); const q2 = await api(B, '/api/role-run', { id: ids.rich, kind: 'prepare' });
+    let qv = q2.data; for (let n = 0; n < 240 && ['running', 'queued'].some(st => qv?.cv?.state === st || qv?.prepare?.state === st); n++) { await sleep(500); qv = (await api(B, `/api/role-run?id=${encodeURIComponent(ids.rich)}`)).data; }
+    check('a second ask while the agent is busy is not refused: it waits its turn, says so, and then runs by itself', q1.status === 200 && q1.data.cv.state === 'running' && q2.status === 200 && q2.data.prepare.state === 'queued' && !q2.data.prepare.why && !['queued', 'running'].includes(qv.prepare.state) && !!qv.prepare.startedAt && Date.parse(qv.prepare.startedAt) >= Date.parse(qv.cv.endedAt) - 1000, JSON.stringify({ a: q1.data?.cv?.state || q1.data, b: q2.data?.prepare?.state || q2.data, end: [qv.cv?.state, qv.prepare?.state, qv.prepare?.note] })); }
   await api(B, '/api/agent-runs/settings', { cv: false });
   const cvOffNow = await api(B, '/api/role-run', { id: ids.rich, kind: 'cv' });
   const own = (await api(B, '/api/agent-runs/settings', { minutes: 3, budgetUsd: 0.4 })).data.kinds;

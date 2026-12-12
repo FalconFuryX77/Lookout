@@ -2,6 +2,11 @@
 // runs here: the tests act as one, sending requests to the test scanner on 127.0.0.1 with the tunnel's Host and the
 // headers Cloudflare or ngrok add, exactly as a tunnel client on this computer would hand them over.
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { makeTunnelRunner, tunnelProgramFor, ngrokArgs, findNgrok, whyStopped, REASONS } from '../src/tunnelrun.mjs';
 import { recorder, startServer, openBrowser, api, testPort, removeDir } from './lib.mjs';
 import { makeData } from './fixture.mjs';
 import { cleanTunnelUrl, forwardedBy, clientAddress, makeLockout, checkReach, tunnelHostOf } from '../src/tunnel.mjs';
@@ -81,6 +86,93 @@ const { check, done } = recorder('Reaching Lookout from anywhere (a tunnel, acte
   const btn = sent[0]?.actions?.find(a => a.label === 'Open in Lookout');
   check('an alert’s Open in Lookout opens the role at the tunnel address, and carries no key', btn?.url === 'https://quiet-river.trycloudflare.com/#job:role%2F1' && !JSON.stringify(sent).includes('SECRET-DEVICE-KEY') && !/key=/.test(JSON.stringify(sent)), JSON.stringify(btn));
 }
+
+// ---------------------------------------------------------------- Lookout starting the person's ngrok (src/tunnelrun.mjs)
+// Never the real ngrok: a stand-in (tests/fake-ngrok.mjs) named by LOOKOUT_TUNNEL_PROGRAM, which the scanner in test
+// mode is the only program it will start. The stand-in writes its process id and arguments into FDIR, and acts as the
+// file FDIR/mode says (run, auth, inuse, crash).
+const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-ngrok.mjs');
+const FDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'lookout-fake-ngrok-'));
+process.env.FAKE_NGROK_DIR = FDIR; process.env.LOOKOUT_TUNNEL_PROGRAM = FAKE; // the scanner started below inherits both
+const setMode = m => fs.writeFileSync(path.join(FDIR, 'mode'), m);
+const fakes = () => { try { return fs.readdirSync(FDIR).filter(f => /^pid-\d+\.json$/.test(f)).map(f => JSON.parse(fs.readFileSync(path.join(FDIR, f), 'utf8'))).sort((a, b) => a.at - b.at); } catch { return []; } };
+const startsOf = () => { try { return fs.readFileSync(path.join(FDIR, 'starts'), 'utf8').split('\n').filter(Boolean); } catch { return []; } };
+const clearFakes = () => { for (const f of fs.readdirSync(FDIR)) if (/^pid-|^starts$/.test(f)) { try { fs.unlinkSync(path.join(FDIR, f)); } catch { } } };
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const liveFakes = () => fakes().filter(f => alive(f.pid));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Waits until fn() is truthy, for at most `ms`; returns the last value. */
+const until = async (fn, ms = 10000) => { const end = Date.now() + ms; let v; while (!(v = await fn()) && Date.now() < end) await sleep(100); return v; };
+const killFakes = () => { for (const f of fakes()) if (alive(f.pid)) { try { process.kill(f.pid); } catch { } } };
+const NG = 'https://quiet-river-lamp.ngrok-free.app', NG_HOST = 'quiet-river-lamp.ngrok-free.app', NG2 = 'https://misty-harbor-fern.ngrok-free.dev';
+try {
+  check('Lookout starts ngrok only for an https address on one of ngrok’s own domains, with nothing else in it',
+    ['https://a.ngrok-free.dev', 'https://a.ngrok-free.app', 'https://a.ngrok.app', 'https://a.ngrok.dev', 'https://a.ngrok.io', 'https://Quiet-River.NGROK-FREE.APP/'].every(u => tunnelProgramFor(u) === 'ngrok')
+    && ['https://quiet.trycloudflare.com', 'http://a.ngrok-free.app', 'https://evilngrok-free.app', 'https://ngrok-free.app', 'https://a.ngrok-free.app.evil.example', 'https://a.ngrok-free.app:8443', 'https://a.ngrok-free.app/x', 'https://u:p@a.ngrok-free.app', 'https://a.ngrok-free.app/?q=1', 'https://-a.ngrok.io', '', 'not an address'].every(u => tunnelProgramFor(u) === ''));
+  const a1 = ngrokArgs(4173, 'https://Quiet-River.ngrok-free.app');
+  check('ngrok’s command is fixed: http, the port, --url and the address, logs on standard output (an argument list, never a shell line)', JSON.stringify(a1) === JSON.stringify(['http', '4173', '--url', 'https://quiet-river.ngrok-free.app', '--log', 'stdout', '--log-format', 'logfmt']), a1.join(' '));
+  const isFile = f => f === FAKE;
+  check('in test mode only the stand-in is ever found; without it nothing is (the real ngrok is never looked for)',
+    findNgrok({ env: { LOOKOUT_OFFLINE: '1', LOOKOUT_TUNNEL_PROGRAM: FAKE } })?.how === 'node' && findNgrok({ env: { LOOKOUT_OFFLINE: '1' }, where: () => 'C:\\Tools\\ngrok.exe', exists: () => true }) === null
+    && findNgrok({ env: { LOOKOUT_OFFLINE: '1', LOOKOUT_TUNNEL_PROGRAM: path.join(FDIR, 'missing.mjs') } }) === null);
+  const wg = 'C:\\Users\\someone\\AppData\\Local\\Microsoft\\WinGet\\Links\\ngrok.exe';
+  check('on Windows: ngrok.exe from "where ngrok", else WinGet’s link when PATH does not know it yet, else nothing',
+    findNgrok({ env: {}, platform: 'win32', where: () => 'C:\\Tools\\ngrok.exe\r\n', exists: f => f === 'C:\\Tools\\ngrok.exe' })?.file === 'C:\\Tools\\ngrok.exe'
+    && findNgrok({ env: { LOCALAPPDATA: 'C:\\Users\\someone\\AppData\\Local' }, platform: 'win32', where: () => '', exists: f => f === wg, readdir: () => [] })?.file === wg
+    && findNgrok({ env: {}, platform: 'win32', where: () => '', exists: () => false, readdir: () => [] }) === null && !isFile(''));
+  const w = s => whyStopped(s);
+  check('ngrok’s errors that will not fix themselves are told apart, each with a plain reason: not signed in, address in use, not your address, too many sessions, too old, not installed',
+    w('ERROR:  authentication failed: Usage of ngrok requires a verified account and authtoken.\nERROR:  ERR_NGROK_4018').reason === REASONS.auth && w('err="The authtoken you specified does not look like a proper ngrok authtoken. ERR_NGROK_105"').final
+    && w('err="The endpoint \'https://x.ngrok-free.app\' is already online. ERR_NGROK_334"').reason === REASONS.inUse && w('ERR_NGROK_320').reason === REASONS.notYours
+    && w('ERR_NGROK_108').reason === REASONS.sessions && w('ERROR:  unknown flag: --url').reason === REASONS.tooOld
+    && w('lookout-guard: the program could not be started (ENOENT)').reason === REASONS.missing);
+  const crash = w('t=1 lvl=eror msg="session closed" err="read tcp: connection reset by peer abcdefghijklmnopqrstuvwxyz0123456789ABCD"');
+  check('...anything else is a stop worth trying again, with ngrok’s last error in its own words and nothing that looks like a key', !crash.final && /connection reset by peer/.test(crash.detail) && !/abcdefghijklmnop/.test(crash.detail), JSON.stringify(crash));
+
+  // the runner itself, with the stand-in under the real go-between, and short waits
+  let U = NG, ON = true, REACH = 'down'; const logs = [];
+  const mk = (over = {}) => makeTunnelRunner({ url: () => U, on: () => ON, port: 4173, reach: async () => REACH, find: () => findNgrok({ env: { LOOKOUT_OFFLINE: '1', LOOKOUT_TUNNEL_PROGRAM: FAKE } }), delays: [150, 300, 600], recheckMs: 60000, log: s => logs.push(s), ...over });
+
+  clearFakes(); REACH = 'reachable'; let R = mk(); R.sync();
+  const out = await until(() => R.state().state === 'outside', 10000);
+  check('when the address already leads here (the person runs ngrok themselves), Lookout starts no second one and says so', out && !startsOf().length && /outside Lookout/.test(logs.join('\n')), JSON.stringify(R.state()));
+  R.killNow(); REACH = 'down';
+
+  clearFakes(); setMode('run'); R = mk(); R.sync();
+  const ran = await until(() => R.state().state === 'running', 15000); const f1 = fakes()[0];
+  check('switched on with an ngrok address: Lookout starts ngrok with the fixed arguments, and says Running', ran && f1 && JSON.stringify(f1.args) === JSON.stringify(ngrokArgs(4173, NG)) && !!R.state().since, JSON.stringify({ st: R.state(), f1 }));
+  R.stop();
+  const gone1 = await until(() => f1 && !alive(f1.pid), 10000);
+  check('Stop: the program is gone, and it says stopped by you (no new try)', gone1 && R.state().state === 'stopped' && R.state().reason === REASONS.byYou && (await sleep(700), startsOf().length === 1), JSON.stringify(R.state()));
+  R.killNow();
+
+  clearFakes(); setMode('crash'); logs.length = 0; const seenStates = []; R = mk({ delays: [1000, 2000, 3000], onChange: () => seenStates.push(R?.state()) }); R.sync();
+  const again = await until(() => startsOf().length >= 3, 20000);
+  const tries = logs.filter(l => /trying again in/.test(l));
+  check('a crash is tried again, with a growing wait (1 second, then 2), and the state says when, with ngrok’s own last error',
+    again && /trying again in 1 second$/.test(tries[0] || '') && /trying again in 2 seconds$/.test(tries[1] || '') && seenStates.some(s => s?.state === 'stopped' && /connection reset by peer.*Lookout starts it again in 1 second\./.test(s.reason) && !!s.retryAt), `${startsOf().length} starts; ${tries.join(' | ')}`);
+  ON = false; R.sync(); const offState = R.state().state; await sleep(300); const nOff = startsOf().length;
+  check('...and switching off stops the tries and leaves nothing running', offState === 'off' && await until(() => !liveFakes().length, 10000) && (await sleep(3500), startsOf().length === nOff), `${offState}, ${nOff} then ${startsOf().length} starts`);
+  R.killNow(); ON = true;
+
+  clearFakes(); setMode('auth'); R = mk(); R.sync();
+  const authStop = await until(() => R.state().state === 'stopped' && R.state().reason === REASONS.auth, 15000);
+  await sleep(1200); // longer than every wait before a new try
+  check('not signed in: Lookout stops trying (one start only) and keeps the plain reason', authStop && startsOf().length === 1 && R.state().reason === REASONS.auth, `${startsOf().length} starts, ${JSON.stringify(R.state())}`);
+  R.killNow();
+
+  clearFakes(); setMode('run'); R = mk({ find: () => null }); R.sync();
+  const miss = await until(() => R.state().state === 'stopped', 10000);
+  R.killNow(); R = mk({ find: () => ({ how: 'exe', file: path.join(FDIR, 'no-such-ngrok.exe') }) }); R.sync();
+  const miss2 = await until(() => R.state().state === 'stopped', 10000);
+  check('ngrok not installed (not found, or a path that is not there): "ngrok is not installed on this computer", no tries', miss && miss2 && R.state().reason === REASONS.missing && /^ngrok is not installed on this computer/.test(REASONS.missing) && !startsOf().length, JSON.stringify(R.state()));
+  R.killNow();
+
+  U = 'https://quiet-river-lamp.trycloudflare.com'; R = mk(); R.sync(); await sleep(300);
+  check('an address that is not ngrok’s: nothing is started, and the state says Lookout can start ngrok addresses only', R.state().state === 'unsupported' && R.state().supported === false && /ngrok addresses only/.test(R.state().reason) && !startsOf().length, JSON.stringify(R.state()));
+  R.killNow();
+  check('no stand-in is left running after the runner’s own tests', await until(() => !liveFakes().length, 10000), liveFakes().map(f => f.pid).join());
+} catch (e) { check('the runner’s own tests ran without an error', false, e.stack); }
 
 // ---------------------------------------------------------------- the scanner, with requests acted out as a tunnel
 const { dir } = await makeData();
@@ -281,6 +373,80 @@ try {
   const asked = br.outside.filter(u => !u.startsWith('https://icons.duckduckgo.com/')); // company logos, allowed by the page's policy, refused by the test browser
   check('the window raised no errors and asked nothing else of the internet', !br.errors.length && !asked.length, br.errors.concat(asked).join(' | ').slice(0, 300));
 
+  // ---- Lookout starting the person's ngrok, in the scanner (the stand-in again; see above)
+  const accNow = (await api(B, '/api/access')).data;
+  check('with an address that is not ngrok’s, the switch is not turned on and the state says Lookout can start ngrok addresses only', accNow.run?.supported === false && accNow.run?.state === 'unsupported' && accNow.run?.on === false && !startsOf().length, JSON.stringify(accNow.run));
+  clearFakes(); setMode('run');
+  const saveNg = await api(B, '/api/access/tunnel', { url: NG });
+  check('saving an ngrok address for the first time switches "Start my tunnel when Lookout opens" on', saveNg.status === 200 && saveNg.data.run?.on === true && saveNg.data.run?.supported === true && (await api(B, '/api/meta')).data.settings.tunnelStart === true, JSON.stringify(saveNg.data.run));
+  const runNow = await until(async () => (await api(B, '/api/access')).data.run?.state === 'running', 15000);
+  const sf1 = fakes()[0];
+  check('...and Lookout starts ngrok for it at once: Running, with the scanner’s own port and the address', runNow && sf1 && JSON.stringify(sf1.args) === JSON.stringify(ngrokArgs(PORT, NG)) && alive(sf1.pid), JSON.stringify(sf1));
+  check('...and the log says so', /tunnel: starting ngrok for https:\/\/quiet-river-lamp\.ngrok-free\.app/.test(server.log()) && /tunnel: ngrok is running/.test(server.log()));
+
+  // who may change it: the person here only
+  const C2 = { cookie: `lk_key=${NEWKEY}` };
+  const ng = (ip = '203.0.113.60', extra = {}) => ({ host: NG_HOST, 'x-forwarded-for': ip, 'x-forwarded-proto': 'https', 'ngrok-trace-id': 'abc', ...C2, origin: NG, ...extra });
+  const offOut = await raw('POST', '/api/access/tunnel/run', { headers: ng(), body: { on: false } });
+  const stopOut = await raw('POST', '/api/access/tunnel/run', { headers: ng(), body: { action: 'stop' } });
+  const readOut = await raw('GET', '/api/access', { headers: ng() });
+  const viaAgentKey = await raw('POST', '/api/access/tunnel/run', { headers: { authorization: `Bearer ${agentKey}` }, body: { on: false } });
+  const agentTool = await raw('POST', '/api/agent/tool/change_setting', { headers: { authorization: `Bearer ${agentKey}` }, body: { setting: 'tunnelStart', value: false } });
+  const agentTool2 = await raw('POST', '/api/agent/tool/change_setting', { headers: { authorization: `Bearer ${agentKey}` }, body: { setting: 'startTunnel', value: false } });
+  check('the switch, Start now and Stop are refused through the tunnel (even with the device key) and with an agent’s key', offOut.status === 403 && stopOut.status === 403 && readOut.status === 403 && viaAgentKey.status === 403, [offOut.status, stopOut.status, readOut.status, viaAgentKey.status].join());
+  check('the agent’s settings tool refuses it: it is one of "Other devices, the tunnel address and the device key"', agentTool.status === 403 && /Other devices, the tunnel address and the device key can only be changed by the person/.test(agentTool.data.error) && agentTool2.status === 403, `${agentTool.status} ${JSON.stringify(agentTool.data).slice(0, 200)}`);
+  const stillOn = (await api(B, '/api/access')).data.run;
+  check('...and none of them changed anything: still on, still running', stillOn.on === true && stillOn.state === 'running' && alive(sf1.pid), JSON.stringify(stillOn));
+
+  // the switch, Stop and Start now, a new address
+  const sOff = await api(B, '/api/access/tunnel/run', { on: false });
+  const sf1Gone = await until(() => !alive(sf1.pid), 10000);
+  check('switching it off stops ngrok: the program is gone, the state is off, and the switch is saved off', sOff.status === 200 && sOff.data.run?.on === false && sOff.data.run?.state === 'off' && sf1Gone && (await api(B, '/api/meta')).data.settings.tunnelStart === false, JSON.stringify(sOff.data.run));
+  await api(B, '/api/access/tunnel/run', { on: true });
+  const backOn = await until(async () => (await api(B, '/api/access')).data.run?.state === 'running', 15000); const sf2 = liveFakes()[0];
+  check('switching it on starts it again', backOn && !!sf2 && sf2.pid !== sf1.pid);
+  const st1 = await api(B, '/api/access/tunnel/run', { action: 'stop' });
+  const sf2Gone = await until(() => sf2 && !alive(sf2.pid), 10000);
+  check('Stop: ngrok is gone, the switch stays on, and it says "You stopped it"', st1.data.run?.state === 'stopped' && st1.data.run?.reason === REASONS.byYou && st1.data.run?.on === true && sf2Gone, JSON.stringify(st1.data.run));
+  await api(B, '/api/access/tunnel/run', { action: 'start' });
+  const startedNow = await until(async () => (await api(B, '/api/access')).data.run?.state === 'running', 15000); const sf3 = liveFakes()[0];
+  check('Start now: running again', startedNow && !!sf3);
+  await api(B, '/api/access/tunnel', { url: NG2 });
+  const moved = await until(async () => (await api(B, '/api/access')).data.run?.state === 'running' && liveFakes().some(f => f.args.includes(NG2)), 15000);
+  check('a new address: the old ngrok is stopped and a new one starts with the new address', moved && sf3 && !alive(sf3.pid) && liveFakes().length === 1, JSON.stringify(liveFakes()));
+
+  // not signed in: stopped with the reason, no new tries
+  await api(B, '/api/access/tunnel/run', { action: 'stop' }); await until(() => !liveFakes().length, 10000);
+  setMode('auth'); clearFakes();
+  await api(B, '/api/access/tunnel/run', { action: 'start' });
+  const authRun = await until(async () => { const r = (await api(B, '/api/access')).data.run; return r?.state === 'stopped' && r.reason === REASONS.auth ? r : null; }, 15000);
+  check('ngrok not signed in: stopped, with "ngrok is not signed in" and what to run, and not started again', !!authRun && /^ngrok is not signed in\. Run "ngrok config add-authtoken" once/.test(authRun.reason) && startsOf().length === 1, `${startsOf().length} starts, ${JSON.stringify(authRun)}`);
+  check('...and the log keeps the plain reason', /tunnel: ngrok not running: ngrok is not signed in/.test(server.log()));
+  setMode('run'); clearFakes();
+  await api(B, '/api/access/tunnel/run', { action: 'start' });
+  await until(async () => (await api(B, '/api/access')).data.run?.state === 'running', 15000);
+
+  // what the person sees in Settings, Other devices
+  await br.js(`document.querySelector('#setTabs [data-group="app"]').click(); return 1;`);
+  const ui = await br.waitFor(`document.querySelector('#tunRunOn') && document.querySelector('#tunRunOn').offsetWidth > 0 && /Running/.test(document.querySelector('#tunRunState').textContent)`, 20000)
+    && await br.js(`return { on: document.querySelector('#tunRunOn').checked, label: document.querySelector('#tunRunRow b').textContent, hint: document.querySelector('#tunRunRow small').textContent, state: document.querySelector('#tunRunState').textContent, button: document.querySelector('#tunRunGo').textContent, only: document.querySelector('#tunRunOnly').hidden, under: document.querySelector('#tunForm').nextElementSibling.id };`);
+  check('Settings, Other devices: "Start my tunnel when Lookout opens" (the app’s switch, on) right under the address, with "Running" and a Stop button', ui && ui.on && ui.label === 'Start my tunnel when Lookout opens' && ui.under === 'tunRun' && /^Running/.test(ui.state) && ui.button === 'Stop' && ui.only, JSON.stringify(ui));
+  await br.js(`document.querySelector('#tunRunGo').click(); return 1;`);
+  const uiStopped = await br.waitFor(`/Stopped/.test(document.querySelector('#tunRunState').textContent) && document.querySelector('#tunRunGo').textContent === 'Start now'`, 15000);
+  check('...pressing Stop there stops it, and the button becomes Start now', uiStopped && await until(() => !liveFakes().length, 10000));
+  await br.js(`document.querySelector('#tunRunGo').click(); return 1;`);
+  check('...and Start now starts it again', await br.waitFor(`/Running/.test(document.querySelector('#tunRunState').textContent)`, 15000));
+
+  // removing the address stops it; the scanner stopping outright stops it too
+  const before = liveFakes()[0];
+  await api(B, '/api/access/tunnel', { url: '' });
+  check('removing the address stops ngrok', !!before && await until(() => !alive(before.pid), 10000) && (await api(B, '/api/access')).data.run?.state === 'off');
+  await api(B, '/api/access/tunnel', { url: NG });
+  await until(async () => (await api(B, '/api/access')).data.run?.state === 'running', 15000); const last = liveFakes()[0];
+  check('saving it again starts it again (the switch stayed on)', !!last && (await api(B, '/api/access')).data.run?.on === true);
+  await server.stop(); // ended outright, as Lookout's window ends it: no exit handler runs
+  check('when the scanner is ended, its ngrok is gone too (nothing left behind)', !!last && await until(() => !alive(last.pid), 15000), last && alive(last.pid) ? `still running: ${last.pid}` : '');
+
   // ---- the log
   const logText = server.log();
   const leaked = KEYS.filter(k => k && logText.includes(k));
@@ -289,5 +455,7 @@ try {
 } finally {
   for (const c of closers) { try { await c(); } catch { } }
   await server.stop(); await removeDir(dir);
+  await until(() => !liveFakes().length, 10000); killFakes(); // a stand-in still running here would be a failure above; never left behind
+  await removeDir(FDIR);
 }
 process.exitCode = done() ? 1 : 0;

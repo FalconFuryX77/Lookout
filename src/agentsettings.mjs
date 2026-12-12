@@ -6,7 +6,7 @@
 // raise the agent's own power or open this computer to others, so they stay with the person at the computer:
 //   1. Ask me first or Apply for me, and Apply for me's limits and pause;
 //   2. Let Lookout start your agent, and its run limits;
-//   3. Other devices, the tunnel address and the device key;
+//   3. Other devices, the tunnel address, Lookout starting the tunnel, and the device key;
 //   4. API keys (Gemini, GitHub, the ntfy token), the agent's own key, and the browser program Lookout runs;
 //   5. clearing a profile, deleting data, importing or restoring a backup (and importing or removing every source).
 // The switch "Let my agent use my contact details" stays the person's too, and so do the profile's name, email, phone
@@ -23,7 +23,7 @@ import { entriesFor, editEntry, ENTRY_FIELDS, EDU_LEVELS } from '../public/perso
 export const PERSON_ONLY = [
   { names: ['applyMode', 'applyDaily', 'applyFirstN', 'applyPaused', 'applying', 'apply_for_me'], said: 'Ask me first or Apply for me, and Apply for me\'s limits and pause' },
   { names: ['agentRuns', 'runAgent', 'run_agent', 'runLimits'], said: 'Let Lookout start your agent, and its run limits' },
-  { names: ['otherDevices', 'lan', 'tunnelUrl', 'tunnel', 'deviceKey', 'deviceLink'], said: 'Other devices, the tunnel address and the device key' },
+  { names: ['otherDevices', 'lan', 'tunnelUrl', 'tunnel', 'deviceKey', 'deviceLink', 'tunnelStart', 'startTunnel', 'tunnelAutoStart', 'tunnelRun'], said: 'Other devices, the tunnel address and the device key' },
   { names: ['geminiKey', 'apiKey', 'agentKey', 'githubToken', 'ntfyToken', 'extKey', 'browser', 'browserPath'], said: 'API keys, the agent\'s own key, and the browser program Lookout runs' },
   { names: ['clearProfile', 'deleteProfile', 'deleteData', 'clearData', 'importBackup', 'restoreBackup', 'backup', 'importSources', 'removeAllSources', 'clearAlerts', 'clearReputation'], said: 'clearing a profile, deleting data, importing or restoring a backup' },
   { names: ['agentContact', 'contactDetails'], said: 'whether your agent may use your contact details' },

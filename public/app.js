@@ -2806,8 +2806,32 @@ function renderTunnel() {
   $('#tunCount').textContent = `Wrong keys in the last hour: ${fmt(o?.wrongThisHour)}`;
   const w = access?.warning; $('#tunWarn').hidden = !w;
   if (w) { $('#tunWarnTitle').textContent = w.title; $('#tunWarnBody').textContent = w.body; }
+  renderTunnelRun();
   renderSetup(); // the warning is first in Still to set up while it lasts
 }
+// "Start my tunnel when Lookout opens": Lookout runs the person's ngrok itself (src/tunnelrun.mjs). Its switch, what it is
+// doing now, and Start now or Stop. For an address that is not ngrok's, only the line saying Lookout cannot start it.
+function renderTunnelRun() {
+  const t = access?.tunnel, r = access?.run; $('#tunRun').hidden = !t || !r;
+  if (!t || !r) return;
+  $('#tunRunRow').style.display = r.supported ? '' : 'none'; $('#tunRunOnly').hidden = r.supported; $('#tunRunLine').style.display = r.supported ? '' : 'none';
+  if (!r.supported) return;
+  $('#tunRunOn').checked = !!r.on;
+  const since = r.since ? agoLong(Date.parse(r.since)) : '';
+  $('#tunRunState').innerHTML = r.state === 'running' ? `<span class="tag good">Running</span> <span class="muted">Lookout started ngrok ${esc(since)}.</span>`
+    : r.state === 'starting' ? '<span class="tag">Starting</span> <span class="muted">Lookout is starting ngrok.</span>'
+    : r.state === 'outside' ? '<span class="tag">Running outside Lookout</span> <span class="muted">This address already works, so Lookout did not start a second ngrok.</span>'
+    : r.state === 'stopped' ? `<span class="tag warn">Stopped</span> <span class="muted">${esc(r.reason || '')}</span>`
+    : `<span class="muted">${r.on ? 'Not running.' : 'Off. Start ngrok yourself, or press Start now.'}</span>`;
+  const go = $('#tunRunGo'); const live = r.state === 'running' || r.state === 'starting';
+  go.hidden = r.state === 'outside'; go.textContent = live ? 'Stop' : 'Start now'; go.dataset.act = live ? 'stop' : 'start';
+}
+async function tunnelRunDo(b) {
+  try { const r = await api('/api/access/tunnel/run', { method: 'POST', body: JSON.stringify(b) }); Object.assign(access || (access = {}), r); renderTunnel(); }
+  catch (err) { $('#tunMsg').textContent = err.message; renderTunnel(); }
+}
+$('#tunRunOn').onchange = () => tunnelRunDo({ on: $('#tunRunOn').checked });
+$('#tunRunGo').onclick = () => tunnelRunDo({ action: $('#tunRunGo').dataset.act || 'start' });
 // Someone trying keys: told once on this computer (a toast) besides the line above. The new link is the person's call:
 // Lookout never makes one by itself, since that would sign their own phone out while they are away.
 let warnToasted = '';
@@ -2829,7 +2853,8 @@ $('#tunForm').onsubmit = async e => {
   catch (err) { $('#tunMsg').textContent = err.message; }
 };
 $('#tunRemove').onclick = async () => {
-  try { const r = await api('/api/access/tunnel', { method: 'POST', body: JSON.stringify({ url: '' }) }); Object.assign(access || (access = {}), r); $('#tunUrl').value = ''; renderTunnel(); $('#tunMsg').textContent = 'Removed. Stop the tunnel program on this computer too.'; }
+  const ours = ['running', 'starting'].includes(access?.run?.state); // Lookout's own ngrok stops with the address
+  try { const r = await api('/api/access/tunnel', { method: 'POST', body: JSON.stringify({ url: '' }) }); Object.assign(access || (access = {}), r); $('#tunUrl').value = ''; renderTunnel(); $('#tunMsg').textContent = ours ? 'Removed. Lookout stopped ngrok.' : 'Removed. Stop the tunnel program on this computer too.'; }
   catch (err) { $('#tunMsg').textContent = err.message; }
 };
 $('#tunCopy').onclick = () => { if (!access?.tunnel) return; navigator.clipboard?.writeText(access.tunnel.link); toast('Link copied. Treat it like a password', { ms: 3000 }); };
@@ -2955,7 +2980,7 @@ $('#agentOff').onclick = async () => {
 
 // Applying (per profile): Ask me first, or Apply for me with its limits
 // (Apply for me sends only for a role that fits by the rules: the match minimum is gone with the number, D1)
-const AP_NUM = { applyDaily: 5, applyFirstN: 10 };
+const AP_NUM = { applyDaily: 5, applyFirstN: 0 };
 function renderApplying() {
   const s = S.meta.settings; const f = $('#applyCard'); const mode = s.applyMode === 'auto' ? 'auto' : 'ask';
   segOn('#apMode', mode);
@@ -3074,8 +3099,8 @@ function wireWork(j, d) {
 
 // "Make my CV for this role" and "Prepare this application" (src/rolerun.mjs): Lookout starts the person's agent for
 // one role, with no conversation; the state shows the way a reputation look-up does (waiting, running, done, failed)
-const ROLE_RUN = { cv: { button: 'Make my CV for this role', doing: 'Making your CV', done: 'Your agent made the CV below', again: 'Make it again', anyway: 'Make my CV anyway', what: 'a tailored CV and its PDF, from your profile only' },
-  prepare: { button: 'Prepare this application', doing: 'Preparing this application', done: 'Your agent prepared this application. It waits in Approvals', again: 'Prepare it again', anyway: 'Prepare it anyway', what: 'an evaluation, a tailored CV and its PDF, a cover letter if the posting asks for one, and answers to questions the posting lists. It never opens or sends the form' } };
+const ROLE_RUN = { cv: { button: 'Make my CV for this role', doing: 'Making your CV', done: 'Your agent made the CV below', again: 'Make it again', anyway: 'Make my CV anyway', queued: 'Your CV is waiting its turn', what: 'a tailored CV and its PDF, from your profile only' },
+  prepare: { button: 'Prepare this application', doing: 'Preparing this application', done: 'Your agent prepared this application. It waits in Approvals', again: 'Prepare it again', anyway: 'Prepare it anyway', queued: 'This application is waiting its turn', what: 'an evaluation, a tailored CV and its PDF, a cover letter if the posting asks for one, and answers to questions the posting lists. It never opens or sends the form' } };
 const usd = n => `$${Number(n).toFixed(2)}`;
 async function loadRoleRuns(j, work) {
   const box = $('#runBox'); if (!box) return;
@@ -3085,6 +3110,7 @@ async function loadRoleRuns(j, work) {
   if (!d.on) { box.innerHTML = `<p class="fine work-none">Lookout can start your agent to make a CV for this role or prepare this application, with nothing to answer. <a class="link" href="#settings" data-to="runRow">Let Lookout start your agent</a> is off.</p>`; return; }
   const one = kind => {
     const x = d[kind]; const W = ROLE_RUN[kind]; const lim = `up to ${durShort(x.limits.minutes * 6e4)} and ${usd(x.limits.budgetUsd)}`;
+    if (x.state === 'queued') return `<div class="rep-wait"><span class="spin"></span><span><b>${W.queued}.</b> ${esc(d.program)} is on another task${x.ahead ? `, and ${fmt(x.ahead)} more ${x.ahead === 1 ? 'is' : 'are'} ahead of this one` : ''}. This starts by itself; you can carry on.</span><button type="button" class="btn sm" data-rr-cancel="${kind}">Cancel</button></div>`;
     if (x.state === 'running') return `<div class="rep-wait"><span class="spin"></span><span><b>${W.doing}.</b> Lookout started ${esc(d.program)} ${esc(agoLong(Date.parse(x.startedAt)))}, ${lim}.</span><button type="button" class="btn sm" data-rr-cancel="${kind}">Cancel</button></div>`;
     // held: Lookout's rules would hold the role back, or the agent stopped on a requirement. The reason shows first; the Anyway button is the person's override
     const stopped = x.state === 'ended'; const anyway = !!d.held || stopped;
@@ -3116,9 +3142,12 @@ async function renderApprovals() {
   $('#apprFull').innerHTML = d.waiting.map(card).join(''); $('#apprFull').hidden = !d.waiting.length; $('#apprEmpty').hidden = !!d.waiting.length;
   $('#apprEmptyText').textContent = d.agent ? 'When your agent prepares an application, with a tailored CV, a cover letter and the form\'s answers, it waits here until you approve it. With Apply for me on, only the ones outside your limits come here.' : 'Connect your own AI agent (Settings → AI) and it can prepare applications, with a tailored CV, a cover letter and the form\'s answers. Each waits here until you approve it.';
   // the record
-  const rec = d.record; const sent = x => x.submitted ? `Sent by ${x.submittedBy === 'agent' ? esc(x.agent || 'your agent') : 'you'}` : x.stoppedAt ? `Stopped: ${esc(x.stoppedAt)}` : 'Filled, not sent';
+  const rec = d.record;
+  // a record the agent stopped at for you, once you approved its package: it no longer reads as stopped
+  const okd = x => !x.submitted && x.lookoutId ? (d.decided || []).find(p => p.status === 'approved' && p.jobId === x.lookoutId) : null;
+  const sent = x => x.submitted ? `Sent by ${x.submittedBy === 'agent' ? esc(x.agent || 'your agent') : 'you'}` : okd(x) ? `Approved by you ${esc(agoLong(Date.parse(okd(x).approvedAt)))}: yours to fill and send` : x.stoppedAt ? `Stopped: ${esc(x.stoppedAt)}` : 'Filled, not sent';
   $('#apprRecordN').textContent = d.recordTotal ? `${fmt(d.recordTotal)} form${d.recordTotal === 1 ? '' : 's'}` : '';
-  $('#apprRecordList').innerHTML = rec.length ? rec.map(x => `<details class="rec"><summary><span><b>${esc(x.title || 'Application')}</b>${x.company ? ` · ${esc(x.company)}` : ''}<small>${esc(x.site)} · ${esc(agoLong(x.updatedAt))} · ${x.pages.length} page${x.pages.length === 1 ? '' : 's'}, ${fmt(x.pages.reduce((n, p) => n + p.fields.length, 0))} questions</small></span><span class="tag ${x.submitted ? 'good' : x.stoppedAt ? 'warn' : ''}">${sent(x)}</span></summary>
+  $('#apprRecordList').innerHTML = rec.length ? rec.map(x => `<details class="rec"><summary><span><b>${esc(x.title || 'Application')}</b>${x.company ? ` · ${esc(x.company)}` : ''}<small>${esc(x.site)} · ${esc(agoLong(x.updatedAt))} · ${x.pages.length} page${x.pages.length === 1 ? '' : 's'}, ${fmt(x.pages.reduce((n, p) => n + p.fields.length, 0))} questions</small></span><span class="tag ${x.submitted || okd(x) ? 'good' : x.stoppedAt ? 'warn' : ''}">${sent(x)}</span></summary>
       ${x.pages.map((p, i) => `<div class="sub-h" style="margin-top:12px">Page ${i + 1}</div><ul class="cv-lines">${p.fields.map(f => `<li><span>${esc(f.label || f.kind)}${f.required ? ' <span class="muted small">required</span>' : ''}<small>${f.recorded ? (f.value ? esc(f.value.length > 160 ? f.value.slice(0, 157) + '…' : f.value) : 'empty') : 'not recorded'}${f.by && f.by !== 'empty' && f.by !== 'unknown' ? ` · by ${f.by === 'agent' ? 'your agent' : 'you'}` : ''}</small></span></li>`).join('')}</ul>`).join('')}${x.note ? `<p class="fine">${esc(x.note)}</p>` : ''}</details>`).join('')
     + (d.recordTotal > rec.length ? `<p class="fine">Showing ${fmt(rec.length)} of ${fmt(d.recordTotal)}, newest first. <button type="button" class="link" id="recAll">Show ${d.recordTotal > 500 ? 'the latest 500' : `all ${fmt(d.recordTotal)}`}</button></p>` : '')
     : '<p class="muted" style="margin:0">Nothing yet. Each form your agent fills, sends or stops at is listed here.</p>';

@@ -806,7 +806,7 @@ try {
   await api(B, '/api/settings', { agentContact: false });
   const AP_READ = `const c = document.querySelector('#applyCard'); return { mode: c.querySelector('#apMode button.on')?.dataset.v, min: c.applyMinScore ? 'there' : 'gone', daily: c.applyDaily.value, first: c.applyFirstN.value, pause: c.querySelector('#apPause').checked, fitOnly: /Only roles that fit your profile/.test(c.textContent) };`;
   const ap0 = await js(AP_READ);
-  check('Applying starts at Ask me first, only roles that fit (no match minimum), 5 a day, the first 10, not paused, and states what Apply for me means', ap0.mode === 'ask' && ap0.min === 'gone' && ap0.fitOnly && ap0.daily === '5' && ap0.first === '10' && ap0.pause === false && await js(`return /cannot be recalled/.test(document.querySelector('#apWarn').textContent) && /terms do not allow automated applications/.test(document.querySelector('#apWarn').textContent) && /stops at a sign-in or a bot check/.test(document.querySelector('#apWarn').textContent);`), JSON.stringify(ap0));
+  check('Applying starts at Ask me first, only roles that fit (no match minimum), 5 a day, none held back first, not paused, and states what Apply for me means', ap0.mode === 'ask' && ap0.min === 'gone' && ap0.fitOnly && ap0.daily === '5' && ap0.first === '0' && ap0.pause === false && await js(`return /cannot be recalled/.test(document.querySelector('#apWarn').textContent) && /terms do not allow automated applications/.test(document.querySelector('#apWarn').textContent) && /stops at a sign-in or a bot check/.test(document.querySelector('#apWarn').textContent);`), JSON.stringify(ap0));
   await js(`window.confirm = () => true; const c = document.querySelector('#applyCard'); c.querySelector('#apMode [data-v=auto]').click(); await w(800);
     for (const [k, v] of [['applyDaily', '3'], ['applyFirstN', '2']]) { c[k].value = v; c[k].dispatchEvent(new Event('change', { bubbles: true })); await w(700); }
     c.querySelector('#apPause').click(); await w(800); return 1;`);
@@ -822,7 +822,7 @@ try {
   await js(`location.reload(); return 1;`); await sleep(1500); await js(`location.hash = '#settings'; return 1;`); await waitFor(`document.querySelector('#apMode button.on')`, 15000); await sleep(800);
   const apBack = await js(AP_READ);
   check('...and belongs to the open profile: another profile starts at the defaults, and switching back brings these back', JSON.stringify(apO) === JSON.stringify(ap0) && JSON.stringify(apBack) === JSON.stringify(want2), JSON.stringify([apO, apBack]));
-  await api(B, '/api/settings', { applyMode: 'ask', applyDaily: 5, applyFirstN: 10, applyPaused: false });
+  await api(B, '/api/settings', { applyMode: 'ask', applyDaily: 5, applyFirstN: 0, applyPaused: false });
   await js(`location.hash = '#jobs'; return 1;`); await sleep(800);
 
   // ---------------------------------------------------------------- a company's page and its reputation (design/mockup-8)
