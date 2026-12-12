@@ -17,6 +17,8 @@ const { check, note, done } = recorder('Agent connector (MCP over stdio, made-up
 // the stand-in agent program (never the real one), and the tuning scheduler looking every 1.5 seconds (it starts a run
 // only once a test switches Let Lookout start your agent on)
 process.env.LOOKOUT_AGENT_PROGRAM = path.join(APP, 'tests', 'fake-agent.mjs'); process.env.LOOKOUT_TUNING_TICK_MS = '1500';
+// a form Lookout opened for the browser extension "did not finish loading" after 8 seconds here, not 3 minutes (src/applysend.mjs)
+process.env.LOOKOUT_TEST_OPEN_LIMIT_MS = '8000';
 const FAKE_LOG = path.join(os.tmpdir(), `lookout-mcp-fake-agent-${process.pid}.log`); fs.rmSync(FAKE_LOG, { force: true }); process.env.LOOKOUT_FAKE_LOG = FAKE_LOG;
 const { dir, ids } = await makeData();
 const server = await startServer(dir, testPort());
@@ -474,6 +476,9 @@ try {
 
   // ---------------------------------------------------------------- "Make my CV for this role" and "Prepare this application" (src/rolerun.mjs)
   await api(B, '/api/tuning/step', { step: 'off' }); // no tuning run may take the one place meanwhile
+  // Ask me first for the runs below (Apply for me was left on above): with Apply for me on, a prepare the person asks for
+  // now goes straight to the browser extension with no approval (src/applysend.mjs), tested on its own further down
+  await api(B, '/api/settings', { applyMode: 'ask' });
   const rrOff = await api(B, '/api/role-run', { id: ids.rich, kind: 'cv' });
   const rrAgent = await raw('POST', '/api/role-run', { id: ids.rich, kind: 'cv' }, { authorization: `Bearer ${KEY}` });
   check('role runs: with Let Lookout start your agent off nothing starts, saying why; an agent can never start one', rrOff.status === 409 && /is off/.test(rrOff.data.error) && rrAgent.status === 403, `${rrOff.status} ${rrOff.data?.error} | ${rrAgent.status}`);
@@ -511,6 +516,97 @@ try {
   const own = (await api(B, '/api/agent-runs/settings', { minutes: 3, budgetUsd: 0.4 })).data.kinds;
   check('a kind switched off does not start, saying why; once the person sets their own limits they are the ceiling for every kind', cvOffNow.status === 409 && /may not start your agent to make a CV/.test(cvOffNow.data.error) && own.cv.minutes === 3 && own.prepare.budgetUsd === 0.4 && own.tuning.minutes === 3, `${cvOffNow.data?.error} | ${JSON.stringify(own)}`);
   await api(B, '/api/agent-runs/settings', { on: false, cv: true, minutes: 5, budgetUsd: 0.5 });
+
+  // ---------------------------------------------------------------- the browser extension as the hands (src/applysend.mjs)
+  {
+    const ek = (await api(B, '/api/access')).data.extKey;
+    const eget = (p, key = ek, h = {}) => raw('GET', p, null, { authorization: `Bearer ${key}`, ...h });
+    const epost = (p, body, key = ek, h = {}) => raw('POST', p, body, { authorization: `Bearer ${key}`, ...h });
+    const appr = async () => (await api(B, '/api/approvals')).data;
+    const pkg = async id => { const d = await appr(); return [...d.waiting, ...d.active, ...d.decided].find(x => x.jobId === id) || null; };
+    const opens = () => (server.log().match(/apply: test mode, not opening the form for/g) || []).length;
+    const fits = (await A.call('search_roles', { per: 100 })).data.roles.filter(r => r.outcome === 'fit' && !r.closed && r.id !== ids.rich && r.id !== r1.id && !/Saffron Stack|Lumen Harbor|Cinderbyte/.test(r.company));
+    const [X, Y, Z, V] = fits;
+    check('the extension block has four open roles that fit to work with', !!(X && Y && Z && V), fits.map(r => r.company).join(', '));
+    // security: these routes need the pairing key, are refused with the agent's key, and never answer through a tunnel
+    const s0 = await eget('/api/ext/sending', ''); const s1 = await eget('/api/ext/sending', KEY); const s2 = await eget('/api/ext/sending', ek, { 'x-forwarded-for': '203.0.113.9' });
+    const s3 = await epost('/api/ext/apply-state', { id: 'x', state: 'sent' }, KEY); const s4 = await epost('/api/ext/apply-state', { id: 'x', state: 'sent' }, ek, { 'x-forwarded-for': '203.0.113.9' });
+    const s5 = await eget('/api/ext/file?id=x&kind=cv', KEY);
+    check('/api/ext/sending, /apply-state and /file: refused without the pairing key, with the agent\'s key, and through a tunnel even with the key', s0.status === 401 && s1.status === 401 && s2.status === 403 && s3.status === 401 && s4.status === 403 && s5.status === 401, [s0, s1, s2, s3, s4, s5].map(x => x.status).join(' '));
+    const hAuto = await eget('/api/ext/hello?auto=1');
+    check('the extension says it may act by itself, and Lookout keeps that for Settings', hAuto.data.paired && (await api(B, '/api/access')).data.ext?.auto === true && (await appr()).extension?.paired === true);
+
+    // Ask me first: the package waits; Approve hands it to the browser in "fill only", and Lookout opens the form once
+    await api(B, '/api/settings', { applyMode: 'ask', applyDaily: 5, applyFirstN: 0, applyPaused: false });
+    await A.call('save_cv', { role_id: X.id, sections: [{ heading: 'Experience', lines: [{ text: 'Built a Python service that loads 2 million rows a day into PostgreSQL', from: 'experience:0' }] }] });
+    await A.call('save_answers', { role_id: X.id, answers: [{ question: 'Why do you want to work here?', answer: 'Your team builds the tools I used.', source: 'experience:0' }] });
+    const pX = await A.call('prepare_application', { role_id: X.id, reason: 'Ask me first is on.' });
+    const wX = await pkg(X.id); const listX0 = (await eget('/api/ext/sending')).data.apps;
+    check('Ask me first: a prepared package waits for the person, and the extension is given nothing for it', pX.data?.state === 'waiting' && wX?.status === 'waiting' && !listX0.some(a => a.id === wX.id), JSON.stringify(pX.data).slice(0, 160));
+    const o0 = opens();
+    const apX = await api(B, `/api/approvals/${wX.id}`, { action: 'approve' });
+    const listX = (await eget('/api/ext/sending')).data.apps; const lx = listX.find(a => a.id === wX.id);
+    check('...Approve moves it to sending in "fill only" (the person presses Submit), and Lookout opens its form in the browser once', apX.data.status === 'sending' && apX.data.sendMode === 'fill' && lx?.mode === 'fill only' && lx.host && lx.url === wX.applyUrl && opens() === o0 + 1, JSON.stringify({ lx, opens: opens() - o0 }));
+    const prX = (await eget(`/api/ext/prepared?url=${encodeURIComponent(wX.applyUrl)}&id=${wX.id}`)).data.prepared;
+    check('...the extension\'s package says not to press Submit, carries the answers, and names the CV file to attach (no cover-letter PDF)', prX?.id === wX.id && prX.submit === false && prX.mode === 'fill only' && prX.answers.length === 1 && /^\/api\/ext\/file\?id=/.test(prX.files?.cv?.url || '') && /-CV\.pdf$/.test(prX.files.cv.name) && prX.files.coverLetter === null, JSON.stringify(prX).slice(0, 300));
+    if (brs.length) { const f = await new Promise(resolve => { const rq = http.request({ host: '127.0.0.1', port: PORT, path: prX.files.cv.url, headers: { host: `127.0.0.1:${PORT}`, authorization: `Bearer ${ek}` } }, r => { const c = []; r.on('data', x => c.push(x)); r.on('end', () => resolve({ status: r.statusCode, type: r.headers['content-type'], body: Buffer.concat(c) })); }); rq.end(); });
+      check('...and the CV comes as a PDF, to the paired extension only', f.status === 200 && f.type === 'application/pdf' && f.body.slice(0, 5).toString() === '%PDF-', `${f.status} ${f.type}`); }
+    else note('the CV file for the extension', 'skipped: no Chromium browser here to make the PDF');
+    const rFill = await epost('/api/ext/apply-state', { id: wX.id, state: 'filled', record: { url: wX.applyUrl, system: 'Greenhouse', pages: [{ url: wX.applyUrl + '?token=secret', fields: [{ label: 'First name', kind: 'firstName', required: true, filled: true, value: 'Robin', recorded: true }, { label: 'Password', kind: 'password', required: true, filled: false, value: 'hunter2', recorded: true }, { label: 'Gender', kind: 'gender', required: false, filled: false, value: 'Woman', recorded: true }] }] } });
+    const recX = (await appr()).record.find(r => r.lookoutId === X.id);
+    check('...the extension reports "filled" with the page\'s record: kept by "the Lookout extension, for you", never a password or a personal answer, the address without its token', rFill.status === 200 && (await pkg(X.id)).status === 'filled' && recX?.agent === 'the Lookout extension, for you' && recX.pages[0].fields[0].value === 'Robin' && recX.pages[0].fields[0].by === 'extension' && recX.pages[0].fields[1].value === null && recX.pages[0].fields[2].value === null && !JSON.stringify(recX).includes('hunter2') && !recX.pages[0].url.includes('token'), JSON.stringify(recX?.pages?.[0]).slice(0, 300));
+    const sentBefore = (await A.call('get_apply_rules', {})).data.sentTodayByAgent;
+    await epost('/api/ext/apply-state', { id: wX.id, state: 'sent', by: 'person' });
+    const recX2 = (await appr()).record.find(r => r.lookoutId === X.id);
+    check('...the person pressed Submit and the extension saw the confirmation: sent by the person, the role moved to Applied, and not counted in Apply for me\'s day', (await pkg(X.id)).status === 'sent' && recX2.submitted && recX2.submittedBy === 'person' && (await api(B, '/api/meta')).data.tracking[X.id]?.status === 'applied' && (await A.call('get_apply_rules', {})).data.sentTodayByAgent === sentBefore);
+
+    // Apply for me: the person presses the role's button; the package goes straight to the browser, no approval
+    await api(B, '/api/settings', { applyMode: 'auto', applyDaily: 100, applyFirstN: 0, applyPaused: false });
+    await api(B, '/api/agent-runs/settings', { on: true, perDay: 100 });
+    const o1 = opens();
+    const yRun = await roleRun('prepare', Y.id);
+    const pY = await pkg(Y.id);
+    check('Apply for me: a prepare the person asks for in the role goes straight to sending, with no approval, and Lookout opens its form once', yRun.v?.state === 'saved' && pY?.status === 'sending' && pY.sendMode === 'send' && !pY.approvedAt && pY.askedBy === 'person' && opens() === o1 + 1, JSON.stringify({ v: yRun.v?.state, s: pY?.status, m: pY?.sendMode, o: opens() - o1 }));
+    // the agent's own initiative, for a role that fits: Apply for me sends it too; it waits its turn (one form at a time)
+    await A.call('save_answers', { role_id: Z.id, answers: [{ question: 'Why us?', answer: 'The tools.', source: 'experience:0' }] });
+    const pZ = await A.call('prepare_application', { role_id: Z.id, reason: 'Apply for me allows this role: Lookout\'s browser extension sends it.' });
+    const zNow = await pkg(Z.id);
+    check('...a package the agent prepared on its own for a role that fits is sent too, but waits its turn: one form open at a time', pZ.data?.state === 'sending' && zNow.sendMode === 'send' && !zNow.openedAt && (await pkg(Y.id)).openedAt && opens() === o1 + 1, JSON.stringify({ z: zNow?.status, opened: zNow?.openedAt }));
+    const rY = await epost('/api/ext/apply-state', { id: pY.id, state: 'sent', reason: 'Thank you for applying', record: { url: pY.applyUrl, pages: [{ url: pY.applyUrl, fields: [{ label: 'Email', kind: 'email', required: true, filled: true, value: 'robin.madeup@example.com', recorded: true }] }] } });
+    const recY = (await appr()).record.find(r => r.lookoutId === Y.id);
+    const rulesY = (await A.call('get_apply_rules', {})).data;
+    check('...sent by the extension: in the record as sent by "the Lookout extension, for you", the role at Applied, and counted in today\'s limit like one the agent sent', rY.status === 200 && (await pkg(Y.id)).status === 'sent' && recY?.submitted && recY.submittedBy === 'extension' && recY.agent === 'the Lookout extension, for you' && (await api(B, '/api/meta')).data.tracking[Y.id]?.status === 'applied' && rulesY.sentTodayByAgent === sentBefore + 1 && /browser extension/.test(rulesY.howSent), JSON.stringify({ by: recY?.submittedBy, n: rulesY.sentTodayByAgent }));
+    await sleep(500);
+    check('...and the next form opens once the one before is sent', !!(await pkg(Z.id)).openedAt && opens() === o1 + 2, String(opens() - o1));
+    // the extension stops for the person: needs you with the reason and the questions; Try again; Discard stops it
+    await epost('/api/ext/apply-state', { id: zNow.id, state: 'needs', kind: 'questions', reason: '1 required question on this form needs you: Notice period', questions: ['Notice period'] });
+    const zN = await pkg(Z.id); const apN = await appr();
+    check('needs you: the package shows the reason and the questions, and counts in Approvals with what waits', zN.status === 'needs' && zN.hold?.kind === 'questions' && zN.hold.questions.join() === 'Notice period' && /Notice period/.test(zN.hold.reason) && apN.active.some(x => x.id === zN.id), JSON.stringify(zN?.hold));
+    const zR = await api(B, `/api/approvals/${zN.id}`, { action: 'retry' });
+    check('...Try again puts it back to sending, and Lookout opens the form again', zR.data.status === 'sending' && !zR.data.hold && opens() === o1 + 3, `${zR.data.status} ${opens() - o1}`);
+    await api(B, `/api/approvals/${zN.id}`, { action: 'discard' });
+    const zD = await epost('/api/ext/apply-state', { id: zN.id, state: 'sending' });
+    check('...Discard stops it: the extension is no longer given it, and its next report is told to stop', zD.status === 409 && zD.data.stop === true && !(await eget('/api/ext/sending')).data.apps.some(a => a.id === zN.id), JSON.stringify(zD.data));
+    // the day's limit and the pause
+    await A.call('save_answers', { role_id: V.id, answers: [{ question: 'Why us?', answer: 'The tools.', source: 'experience:0' }] });
+    await api(B, '/api/settings', { applyDaily: sentBefore + 1 });
+    const pV = await A.call('prepare_application', { role_id: V.id, reason: 'Today\'s limit is reached.' });
+    check('the day\'s limit: with it reached, a package waits in Approvals instead of being sent', pV.data?.state === 'waiting' && (await pkg(V.id)).status === 'waiting', JSON.stringify(pV.data?.state));
+    await api(B, '/api/settings', { applyDaily: 100 });
+    const vA = await api(B, `/api/approvals/${(await pkg(V.id)).id}`, { action: 'approve' });
+    check('...in Apply for me the person\'s Approve sends it ("Approve and send")', vA.data.status === 'sending' && vA.data.sendMode === 'send' && (await appr()).sendsNow === true);
+    await api(B, '/api/settings', { applyPaused: true });
+    const vP = await pkg(V.id);
+    check('...Pause stops it at once: back to waiting with the reason, and no longer given to the extension', vP.status === 'waiting' && vP.reason === 'Apply for me is paused.' && !(await eget('/api/ext/sending')).data.apps.some(a => a.id === vP.id), JSON.stringify({ s: vP.status, r: vP.reason }));
+    // a form the extension never reported on: after the time limit, "needs you" and the next may open
+    await api(B, '/api/settings', { applyPaused: false, applyMode: 'ask' });
+    const vA2 = await api(B, `/api/approvals/${vP.id}`, { action: 'approve' });
+    let vL = null; for (let i = 0; i < 40; i++) { await sleep(500); vL = await pkg(V.id); if (vL.status === 'needs') break; }
+    check('a form the extension does not report on within the time limit: "needs you", the form did not finish loading', vA2.data.status === 'sending' && vL.status === 'needs' && vL.hold?.kind === 'load' && /did not finish loading/.test(vL.hold.reason), JSON.stringify(vL?.hold));
+    await api(B, `/api/approvals/${vL.id}`, { action: 'discard' });
+    await api(B, '/api/agent-runs/settings', { on: false, perDay: 10 });
+    await api(B, '/api/settings', { applyMode: 'ask', applyDaily: 5 });
+  }
   await api(B, '/api/tuning/step', { step: 'auto' });
 
   // ---------------------------------------------------------------- roles a person plainly cannot take (src/fit.mjs)

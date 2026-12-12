@@ -1014,6 +1014,7 @@ dialog::backdrop{animation:fade .16s}
 .status-line{display:flex;align-items:center;gap:8px;margin:12px 0 0;color:var(--text2);font-size:14px}
 .status-line .dot{width:8px;height:8px;border-radius:50%;background:var(--text3);flex:none}
 .status-line .dot.on{background:var(--live)}
+.status-line[hidden]{display:none}
 .chip-edit{display:grid;gap:10px;width:100%}
 .seg button .need{font-weight:400;color:var(--text3)} .seg button.on .need{color:color-mix(in srgb,var(--primary-ink) 82%,var(--primary-bg))}
 

@@ -2,6 +2,7 @@
 // Lookout button can pick up skills there. This uses the browser's own page rules (declarativeContent):
 // the browser matches the address itself and never tells the extension which pages you visit.
 import { PROFILE_SITES } from './profiles.js';
+import { makeAutoApply } from './autoapply.js';
 
 async function dotted(size) {
   const blob = await (await fetch(chrome.runtime.getURL(`icons/${size}.png`))).blob();
@@ -25,3 +26,47 @@ async function install() {
 }
 chrome.runtime.onInstalled.addListener(install);
 chrome.runtime.onStartup.addListener(install);
+
+// ---- "Let Lookout fill and send forms by itself" (the optional permission for https pages, asked from a click in the
+// panel or the settings page). Without it nothing below runs, and the extension works only when you click it. The work
+// itself is in autoapply.js; this file only hands it the browser's APIs.
+const ANY_PAGE = { origins: ['https://*/*'] };
+const runsArea = chrome.storage.session || chrome.storage.local; // this browser session only, where the browser allows
+const settings = () => chrome.storage.local.get({ port: 4173, key: '' });
+async function lookout(path, { method = 'GET', body } = {}) {
+  const s = await settings(); if (!s.key) throw Object.assign(new Error('not paired'), { status: 0 });
+  let r; try { r = await fetch(`http://127.0.0.1:${s.port}${path}`, { method, headers: { authorization: `Bearer ${s.key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) }); }
+  catch (e) { throw Object.assign(new Error('Lookout is not running'), { status: 0 }); }
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || `Lookout answered ${r.status}`), { status: r.status }); return d;
+}
+async function lookoutBytes(path) {
+  const s = await settings();
+  const r = await fetch(`http://127.0.0.1:${s.port}${path}`, { headers: { authorization: `Bearer ${s.key}` }, signal: AbortSignal.timeout(90000) });
+  if (!r.ok) return null;
+  const bytes = new Uint8Array(await r.arrayBuffer()); let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+const core = makeAutoApply({
+  lookout, lookoutBytes,
+  exec: (tabId, func, args, frameIds) => chrome.scripting.executeScript({ target: frameIds ? { tabId, frameIds } : { tabId, allFrames: true }, func, args }),
+  tabUrl: async tabId => (await chrome.tabs.get(tabId)).url || '',
+  runs: { get: async () => (await runsArea.get({ lookoutRuns: {} })).lookoutRuns, set: runs => runsArea.set({ lookoutRuns: runs }) },
+  local: { get: d => chrome.storage.local.get(d), set: o => chrome.storage.local.set(o) },
+});
+const allowed = () => chrome.permissions.contains(ANY_PAGE).catch(() => false);
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (info.status !== 'complete' || !/^https:\/\//.test(tab?.url || '')) return;
+  if (await allowed()) core.onPage(tabId);
+});
+chrome.tabs.onRemoved.addListener(tabId => { core.forget(tabId); });
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m?.lookout === 'recheck' && sender.tab?.id !== undefined) { allowed().then(ok => { if (ok) core.onPage(sender.tab.id); }); return false; }
+  if (m?.lookout === 'carryOn') { core.carryOn(m.tabId).then(() => reply({ ok: true }), () => reply({ ok: false })); return true; }
+  if (m?.lookout === 'stop') { core.stop(m.tabId).then(ok => reply({ ok }), () => reply({ ok: false })); return true; }
+  return false;
+});
+// Lookout shows whether the extension may act by itself (Settings, Applying and the role window)
+const tell = on => lookout(`/api/ext/hello?auto=${on ? 1 : 0}`).catch(() => { });
+chrome.permissions.onAdded.addListener(() => allowed().then(tell));
+chrome.permissions.onRemoved.addListener(() => allowed().then(tell));

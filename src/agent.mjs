@@ -42,6 +42,11 @@ const KNOWN_CLIENTS = [[/^claude[- ]?code|^claude-cli/i, 'Claude Code'], [/curso
 export const clientName = raw => { const s = String(raw || '').trim().slice(0, 60); if (!s) return 'your agent'; for (const [re, n] of KNOWN_CLIENTS) if (re.test(s)) return n; return s; };
 const SENSITIVE_LABEL = /pass ?word|passcode|one[- ]?time|\botp\b|verification code|security code|social security|\bssn\b|national (id|insurance)|passport|aadhaar|\bpan\b|card number|\bcvv\b|\bcvc\b|\biban\b|routing|account number|sort code|date of birth|birth ?date|\bgender\b|ethnic|\brace\b|disabilit|veteran|religio|sexual orientation|pronoun/i;
 const KIND_KEYS = new Set(KINDS.map(k => k.key));
+// a package Lookout's browser extension holds (src/applysend.mjs): queued for the browser, stopped for the person, or filled
+const SENDING = ['sending', 'needs', 'filled'];
+/** A host's site: its last two labels (three under a country's co., com., ac. ...); an address as it is. */
+const siteOf = h => { const x = String(h || '').toLowerCase().replace(/^www\./, ''); if (/^[\d.]+$|^\[/.test(x)) return x; const p = x.split('.'); if (p.length <= 2) return x; return (/^(co|com|ac|gov|org|net|edu)$/.test(p[p.length - 2]) && p[p.length - 1].length === 2 ? p.slice(-3) : p.slice(-2)).join('.'); };
+const HOW_SENT = 'Lookout\'s own browser extension fills and sends prepared applications in the person\'s browser: in Apply for me it sends one Lookout lets through (a role that fits, within the limits, or one the person asked for), and in Ask me first it fills one the person approved and the person presses Submit. If you have no browser, prepare the application with prepare_application and stop: Lookout does the rest.';
 
 export class AgentError extends Error { constructor(message, status = 400) { super(message); this.status = status; } }
 const fail = (m, s) => { throw new AgentError(m, s); };
@@ -134,15 +139,19 @@ export function agentApi(d) {
   const today = () => new Date().toISOString().slice(0, 10);
   function applyRules(op, roleId) {
     const o = ownOf(op);
-    const approved = S.approvals.filter(a => a.pid === op.id && (a.status === 'approved' || a.status === 'sent')).length;
-    const sentToday = S.applications.filter(a => a.pid === op.id && a.submitted && a.submittedBy === 'agent' && String(a.submittedAt || '').slice(0, 10) === today()).length;
+    // approved by the person (also those the browser extension is now filling or sending, src/applysend.mjs), or sent
+    const approved = S.approvals.filter(a => a.pid === op.id && (a.status === 'approved' || a.status === 'sent' || (a.approvedAt && SENDING.includes(a.status)))).length;
+    // sent without the person pressing Submit: by the agent, or by Lookout's browser extension in Apply for me
+    const sentToday = S.applications.filter(a => a.pid === op.id && a.submitted && (a.submittedBy === 'agent' || a.submittedBy === 'extension') && String(a.submittedAt || '').slice(0, 10) === today()).length;
     let effective = 'ask', why;
     if (o.applyMode !== 'auto') why = 'The person chose Ask me first: prepare the application with prepare_application and stop. Once the person approves it in Approvals you may fill and send that one (get_apply_rules with its role_id then says so).';
     else if (o.applyPaused) why = 'Apply for me is paused: prepare the application with prepare_application and stop.';
     else if (approved < o.applyFirstN) why = `The first ${o.applyFirstN} applications always go to the person (${approved} so far): prepare it with prepare_application and stop.`;
     else if (sentToday >= o.applyDaily) why = `Today's limit of ${o.applyDaily} applications sent by the agent is reached: prepare it with prepare_application and stop.`;
-    else { effective = 'auto'; why = `Apply for me is on: you may fill and send applications for roles that fit the person by Lookout's rules, at most ${o.applyDaily - sentToday} more today.`; }
+    else { effective = 'auto'; why = `Apply for me is on: you may fill and send applications for roles that fit the person by Lookout's rules, at most ${o.applyDaily - sentToday} more today. Lookout's browser extension sends a prepared application itself: without a browser of your own, prepare it with prepare_application and stop.`; }
     const out = { mode: o.applyMode === 'auto' ? 'Apply for me' : 'Ask me first', mayApplyNow: effective === 'auto', why,
+      // Lookout's own browser extension does the sending now (src/applysend.mjs): an agent without a browser prepares and stops
+      howSent: HOW_SENT,
       limits: { outcomeNeeded: 'fit', perDay: o.applyDaily, firstAlwaysToPerson: o.applyFirstN, paused: !!o.applyPaused },
       sentTodayByAgent: sentToday, approvedByPersonSoFar: approved,
       alwaysStop: ['a sign-in or account creation', 'a CAPTCHA or any other bot check', 'a question the profile and saved answers cannot answer', 'anything asking for a password, a one-time code, payment, or a government ID', 'an agreement or consent you would be accepting for the person'],
@@ -154,11 +163,12 @@ export function agentApi(d) {
       // or not a real opening is never sent (RULES.md 4.9)
       const forbid = !!r.apply && !r.apply.may; const allow = !!r.apply?.may && r.o !== 'closed';
       // the person approved this role's package in Approvals: that is their yes for this one application, in any mode
-      const yes = S.approvals.find(a => a.pid === op.id && a.jobId === j.id && a.status === 'approved');
+      const yes = S.approvals.find(a => a.pid === op.id && a.jobId === j.id && (a.status === 'approved' || (a.approvedAt && SENDING.includes(a.status))));
       const ok = !!yes || (effective === 'auto' && !j.closedAt && !forbid && (r.o === 'fit' || allow));
+      const inBrowser = S.approvals.find(a => a.pid === op.id && a.jobId === j.id && SENDING.includes(a.status));
       out.forRole = { id: j.id, outcome: OUTCOME_KEY[r.o], mayApplyNow: ok,
-        approvedByPerson: yes ? yes.approvedAt : undefined,
-        why: yes ? 'The person approved this application in Approvals: fill and send it now with the prepared CV and answers, whatever the mode or limits say. Stop only at the alwaysStop cases, then call record_application.' : forbid ? `The person's rule “${r.apply.rule}” says Apply for me may not send this role: prepare it with prepare_application and stop, or leave it.` : ok ? (allow && r.o !== 'fit' ? `The person's rule “${r.apply.rule}” lets Apply for me send this role, and it meets the limits for Apply for me.` : 'This role fits the person by Lookout\'s rules and meets the limits for Apply for me.') : r.o === 'closed' ? r.why : r.o === 'aside' ? `Lookout's rules set this role aside: ${r.why} Do not prepare an application for it.` : effective !== 'auto' ? out.why : `It is a close call (${r.open.map(x => x.line).join(' ')}), and Apply for me sends only for a role that fits: prepare it and stop.` };
+        approvedByPerson: yes ? yes.approvedAt : undefined, extension: inBrowser ? inBrowser.status : undefined,
+        why: yes && inBrowser ? 'The person approved this application in Approvals, and Lookout\'s browser extension is working on it in their browser now. Leave it to the extension unless the person asks you to send it yourself; then stop only at the alwaysStop cases, and call record_application.' : yes ? 'The person approved this application in Approvals: fill and send it now with the prepared CV and answers, whatever the mode or limits say. Stop only at the alwaysStop cases, then call record_application.' : forbid ? `The person's rule “${r.apply.rule}” says Apply for me may not send this role: prepare it with prepare_application and stop, or leave it.` : ok ? (allow && r.o !== 'fit' ? `The person's rule “${r.apply.rule}” lets Apply for me send this role, and it meets the limits for Apply for me.` : 'This role fits the person by Lookout\'s rules and meets the limits for Apply for me.') : r.o === 'closed' ? r.why : r.o === 'aside' ? `Lookout's rules set this role aside: ${r.why} Do not prepare an application for it.` : effective !== 'auto' ? out.why : `It is a close call (${r.open.map(x => x.line).join(' ')}), and Apply for me sends only for a role that fits: prepare it and stop.` };
     }
     return out;
   }
@@ -242,7 +252,7 @@ export function agentApi(d) {
   T.get_contact_details = (a, op) => {
     if (!S.settings.agentContact) fail('Not allowed: the person has switched off "Let my agent use my contact details to fill forms" (Lookout, Settings, AI, Connect your agent). While it is off, Lookout keeps their name, email address, phone number and links from agents, because a form filled with them goes out in their name. Leave those fields for the person, or ask them to switch it on again.', 403);
     const p = op.profile || {};
-    const answers = S.approvals.filter(x => x.pid === op.id && (x.status === 'approved' || x.status === 'sent')).flatMap(x => (workOf(op, x.jobId)?.answers?.items || []).filter(i => i.answer).map(i => ({ question: i.question, answer: i.answer, approvedFor: `${x.title} at ${x.company}` })));
+    const answers = S.approvals.filter(x => x.pid === op.id && (x.status === 'approved' || x.status === 'sent' || (x.approvedAt && SENDING.includes(x.status)))).flatMap(x => (workOf(op, x.jobId)?.answers?.items || []).filter(i => i.answer).map(i => ({ question: i.question, answer: i.answer, approvedFor: `${x.title} at ${x.company}` })));
     return { name: p.name || 'not stated', email: p.email || 'not stated', phone: p.phone || 'not stated',
       links: { github: p.github || null, linkedin: p.linkedin || null, portfolio: p.portfolio || null, other: p.otherLinks || [] }, city: p.city || 'not stated', country: p.country || 'not stated',
       // what the person chose to show at the top of their CV (Settings, Profile, "On my CV, show"); the rest above is for forms
@@ -312,12 +322,19 @@ export function agentApi(d) {
     const w = workOf(op, j.id) || {};
     const made = [w.cv && 'Tailored CV', w.coverLetter && 'Cover letter', w.answers?.items?.length && `${w.answers.items.length} answer${w.answers.items.length === 1 ? '' : 's'}`, w.evaluation && 'Evaluation'].filter(Boolean);
     const needs = [w.cv && cvCounts(w.cv).flagged ? `${cvCounts(w.cv).flagged} CV line${cvCounts(w.cv).flagged === 1 ? '' : 's'} to check` : '', w.answers?.items?.filter(x => x.needsYou).length ? (n => `${n} answer${n === 1 ? ' needs' : 's need'} you`)(w.answers.items.filter(x => x.needsYou).length) : ''].filter(Boolean);
-    let ap = S.approvals.find(x => x.pid === op.id && x.jobId === j.id && x.status === 'waiting');
+    // the package for this role still waiting, or one the browser extension stopped at for the person: prepared again, it starts over
+    let ap = S.approvals.find(x => x.pid === op.id && x.jobId === j.id && x.status === 'waiting') || S.approvals.find(x => x.pid === op.id && x.jobId === j.id && x.status === 'needs');
     const rec = { title: j.title, company: j.company, place: place(j), applyUrl: str(a.application_url, 600) && httpUrl(a.application_url) ? str(a.application_url, 600) : j.applyUrl || j.url, reason, made, needs, ...byLine(who) };
-    if (ap) Object.assign(ap, rec); else { ap = { id: crypto.randomBytes(6).toString('base64url'), pid: op.id, jobId: j.id, status: 'waiting', createdAt: rec.at, ...rec }; S.approvals.unshift(ap); }
-    if (S.approvals.length > 500) S.approvals = S.approvals.filter((x, i) => i < 500 || x.status === 'waiting');
+    if (ap) { Object.assign(ap, rec); if (ap.status === 'needs') { ap.status = 'waiting'; for (const k of ['hold', 'openedAt', 'approvedAt', 'sendMode', 'lastReportAt']) delete ap[k]; } }
+    else { ap = { id: crypto.randomBytes(6).toString('base64url'), pid: op.id, jobId: j.id, status: 'waiting', createdAt: rec.at, ...rec }; S.approvals.unshift(ap); }
+    if (S.approvals.length > 500) S.approvals = S.approvals.filter((x, i) => i < 500 || x.status === 'waiting' || SENDING.includes(x.status));
+    // the person pressed Apply for me / Prepare this application in the role window: Lookout started this run for them
+    // (src/rolerun.mjs). Apply for me then sends it through the browser with no approval (src/applysend.mjs).
+    const personAsked = S.roleRuns?.[`${op.id}|${j.id}|prepare`]?.status === 'running';
+    const state = d.onPrepared ? d.onPrepared(op, ap, { personAsked }) : ap.status;
     touch(); d.broadcast('approvals', { count: S.approvals.filter(x => x.pid === op.id && x.status === 'waiting').length });
-    return { inApprovals: true, id: ap.id, role: j.id, prepared: made, needs, note: 'It waits in Lookout\'s Approvals for the person, with your reason. Stop here for this role.' };
+    return { inApprovals: true, id: ap.id, role: j.id, prepared: made, needs, state,
+      note: state === 'sending' ? 'Lookout\'s browser extension now fills and sends it in the person\'s browser. Stop here for this role.' : 'It waits in Lookout\'s Approvals for the person, with your reason. Stop here for this role.' };
   };
   T.get_apply_rules = (a, op) => applyRules(op, a.role_id || null);
   T.record_application = (a, op, who) => {
@@ -499,15 +516,23 @@ export function agentApi(d) {
     if (p === '/api/approvals' && m === 'GET') {
       const mine = S.approvals.filter(x => x.pid === op().id);
       const recs = S.applications.filter(x => x.pid === op().id);
-      return d.json(res, 200, { waiting: mine.filter(x => x.status === 'waiting').map(publicApproval), decided: mine.filter(x => x.status !== 'waiting').slice(0, 200).map(publicApproval), decidedTotal: mine.filter(x => x.status !== 'waiting').length,
-        record: recs.slice(0, Math.min(500, Number(url.searchParams.get('n')) || 100)), recordTotal: recs.length, rules: applyRules(op()), agent: connected() }), true;
+      // active: what Lookout's browser extension holds (sending, needs you, filled; src/applysend.mjs); decided: approved
+      // before 2026-12-13, sent and discarded
+      const done = mine.filter(x => x.status !== 'waiting' && !SENDING.includes(x.status));
+      const o = ownOf(op()); const ext = d.extState ? d.extState() : null;
+      return d.json(res, 200, { waiting: mine.filter(x => x.status === 'waiting').map(publicApproval), active: mine.filter(x => SENDING.includes(x.status)).map(publicApproval),
+        decided: done.slice(0, 200).map(publicApproval), decidedTotal: done.length,
+        record: recs.slice(0, Math.min(500, Number(url.searchParams.get('n')) || 100)), recordTotal: recs.length, rules: applyRules(op()), agent: connected(),
+        sendsNow: o.applyMode === 'auto' && !o.applyPaused, extension: ext }), true;
     }
     const am = p.match(/^\/api\/approvals\/([\w-]+)$/);
     if (am && m === 'POST') {
       const b = await d.body(req); const x = S.approvals.find(y => y.id === am[1] && y.pid === op().id); if (!x) return d.json(res, 404, { error: 'That package is no longer there.' }), true;
-      if (b.action === 'approve') { x.status = 'approved'; x.approvedAt = new Date().toISOString(); }
-      else if (b.action === 'discard') { x.status = 'discarded'; x.discardedAt = new Date().toISOString(); }
-      else if (b.action === 'undo') { x.status = 'waiting'; delete x.approvedAt; delete x.discardedAt; }
+      // Approve: Lookout's browser extension fills it (and in Apply for me sends it); Try again: back in that queue
+      if (b.action === 'approve') { if (x.status !== 'waiting') return d.json(res, 409, { error: 'This application is not waiting for you any more.' }), true; if (d.send) d.send().approve(op(), x); else { x.status = 'approved'; x.approvedAt = new Date().toISOString(); } }
+      else if (b.action === 'retry') { if (!SENDING.includes(x.status)) return d.json(res, 409, { error: 'Only an application Lookout is filling or that needs you can be tried again.' }), true; d.send?.().retry(op(), x); }
+      else if (b.action === 'discard') { if (x.status === 'sent') return d.json(res, 409, { error: 'This application was sent already.' }), true; x.status = 'discarded'; x.discardedAt = new Date().toISOString(); delete x.openedAt; d.send?.().pump(); }
+      else if (b.action === 'undo') { x.status = 'waiting'; for (const k of ['approvedAt', 'discardedAt', 'hold', 'openedAt', 'sendMode', 'lastReportAt']) delete x[k]; }
       else return d.json(res, 400, { error: 'Unknown action.' }), true;
       touch(); await d.save(); return d.json(res, 200, publicApproval(x)), true;
     }
@@ -546,15 +571,32 @@ export function agentApi(d) {
     return false;
   }
   /** The extension: the approved package for the page it is on (same site, and the role's address if it can tell). */
-  function packageFor(pageUrl, op) {
+  function packageFor(pageUrl, op, id = '') {
     let host = ''; try { host = new URL(pageUrl).hostname.replace(/^www\./, ''); } catch { return null; }
     const key = jobKey(pageUrl);
-    const cands = S.approvals.filter(x => x.pid === op.id && x.status === 'approved').map(x => { let h = ''; try { h = new URL(x.applyUrl).hostname.replace(/^www\./, ''); } catch { } return { x, h, k: jobKey(x.applyUrl) }; }).filter(c => c.h === host);
-    const best = cands.find(c => c.k && key && (key.startsWith(c.k) || c.k.startsWith(key))) || (cands.length === 1 ? cands[0] : null);
+    // approved by the person, or held by Lookout's browser extension (sending, needs you, filled: src/applysend.mjs)
+    const cands = S.approvals.filter(x => x.pid === op.id && (x.status === 'approved' || SENDING.includes(x.status))).map(x => { let h = ''; try { h = new URL(x.applyUrl).hostname.replace(/^www\./, ''); } catch { } return { x, h, k: jobKey(x.applyUrl) }; });
+    // the extension working on one application names it (?id=): its page may have moved to another host of the same site
+    // (boards. to job-boards., a posting to its form)
+    const asked = id ? cands.find(c => c.x.id === id && SENDING.includes(c.x.status) && siteOf(c.h) === siteOf(host)) : null;
+    const same = cands.filter(c => c.h === host);
+    const best = asked || same.find(c => c.k && key && (key.startsWith(c.k) || c.k.startsWith(key))) || (same.length === 1 ? same[0] : null);
     if (!best) return null;
-    const w = workOf(op, best.x.jobId) || {};
-    return { id: best.x.id, jobId: best.x.jobId, title: best.x.title, company: best.x.company, by: best.x.agent, at: best.x.at,
-      answers: (w.answers?.items || []).filter(i => i.answer && !i.needsYou).map(i => ({ question: i.question, answer: i.answer })), coverLetter: w.coverLetter?.text || '' };
+    const w = workOf(op, best.x.jobId) || {}; const x = best.x;
+    const pname = String(op.profile?.name || '').replace(/[^\p{L}\p{N} .-]+/gu, '').trim().replace(/\s+/g, '-').slice(0, 60);
+    return { id: x.id, jobId: x.jobId, title: x.title, company: x.company, by: x.agent, at: x.at,
+      answers: (w.answers?.items || []).filter(i => i.answer && !i.needsYou).map(i => ({ question: i.question, answer: i.answer })), coverLetter: w.coverLetter?.text || '',
+      // what the extension needs to act by itself: whether it may press Submit, and the files it can attach (served to the
+      // paired extension only, from this computer: /api/ext/file). Lookout makes no cover letter PDF: a cover-letter file
+      // box is left for the person.
+      state: x.status, submit: x.status === 'sending' && x.sendMode === 'send', mode: x.sendMode === 'send' ? 'send' : 'fill only',
+      files: { cv: w.cv ? { url: `/api/ext/file?id=${encodeURIComponent(x.id)}&kind=cv`, name: `${pname || 'CV'}${pname ? '-CV' : ''}.pdf` } : null, coverLetter: null } };
+  }
+  /** The CV PDF the extension attaches to a form: the person's own copy (their name and contact details at the top, as they
+   *  chose in Settings, Profile, On my CV, show), made from the saved CV as it is now, like Download PDF in the role. */
+  async function cvPdfFor(op, jobId) {
+    const j = d.store.byId.get(String(jobId)); const w = workOf(op, jobId); if (!j || !w?.cv) return null;
+    return (await makePdf(op, j, w.cv, cvContact(op.profile || {}), 'person')).pdf;
   }
   function connectCommand() {
     // the Node running Lookout now (the download's own runtime\node.exe), so it works with no Node installed
@@ -592,5 +634,5 @@ export function agentApi(d) {
     for (const k of Object.keys(S.agentWork)) { const id = k.slice(k.indexOf('|') + 1); if (!ids.has(id) && !tracked(id) && !S.approvals.some(x => x.jobId === id && x.status === 'waiting') && !(S.agentWork[k]?.cv && d.store?.closed?.has?.(id))) { delete S.agentWork[k]; n++; } }
     if (n) touch(); return n;
   }
-  return { route, connected, noteSeen, packageFor, applyRules, prune, cleanupCv, tools: Object.keys(T), APPLY_DEFAULTS };
+  return { route, connected, noteSeen, packageFor, cvPdfFor, applyRules, prune, cleanupCv, tools: Object.keys(T), APPLY_DEFAULTS };
 }

@@ -8,6 +8,7 @@ import { fit } from './lib/filters.mjs';
 import { profileSiteOf } from './profiles.js';
 import { formPanel } from './fill-panel.js';
 import { withProfile } from './records.js';
+import { allowRow, isAllowed } from './allow.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,7 +34,20 @@ if (!tab || !/^https?:/.test(tab.url || '')) { status('', ''); say('Open a job p
 const site = profileSiteOf(tab.url);
 if (site) { await profilePage(site); throw new Error('profile page'); }
 // an application form on the page: "Fill this form" goes first; the job comparison follows
-$('#main').innerHTML = '<div id="formBox"></div><div id="jobBox"><p class="muted pad">Reading this page…</p></div>';
+$('#main').innerHTML = '<div id="runBox"></div><div id="formBox"></div><div id="jobBox"><p class="muted pad">Reading this page…</p></div>';
+// an application Lookout is filling or sending on this tab by itself (autoapply.js): its state comes first
+await showRun();
+async function showRun() {
+  const area = chrome.storage.session || chrome.storage.local;
+  const run = ((await area.get({ lookoutRuns: {} })).lookoutRuns || {})[tab.id];
+  const box = $('#runBox'); if (!run) { box.innerHTML = ''; return; }
+  const what = `${esc(run.title || 'This application')}${run.company ? ` at ${esc(run.company)}` : ''}`;
+  const head = run.state === 'needs' ? `<b>Lookout needs you here.</b> ${esc(run.reason || '')}` : run.state === 'filled' ? '<b>Filled by Lookout.</b> Check it and press Submit.' : `<b>Lookout is ${run.mode === 'send' ? 'filling and sending' : 'filling'} this application.</b>`;
+  box.innerHTML = `<div class="note run-box">${head}<div class="lab">${what} · ${run.mode === 'send' ? 'Apply for me: Lookout presses Submit' : 'Ask me first: you press Submit'}</div>${run.questions?.length && run.kind === 'questions' ? `<ul>${run.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}<div class="acts"><button id="runOn">Carry on</button><button id="runStop">Stop</button></div><p class="msg" id="runMsg"></p></div>`;
+  const ask = async (m, said) => { $('#runMsg').textContent = said; try { await chrome.runtime.sendMessage({ lookout: m, tabId: tab.id }); } catch { } await showRun(); };
+  $('#runOn').onclick = () => ask('carryOn', 'Looking at the page again…');
+  $('#runStop').onclick = () => ask('stop', 'Stopped.');
+}
 let page = null, formState = 'none';
 // One primary action at a time: on a form, filling it; on a sign-in or check page or a bare form step, the job
 // comparison (which would only read the form's text) is left out.
@@ -52,9 +66,13 @@ $('#how').textContent = page.how === 'structured' ? 'Read from the page’s job 
 
 // 2. ask Lookout
 let hello = null;
-try { hello = await call('/api/ext/hello'); } catch { /* not running */ }
+const canAsk = !!chrome.permissions; // (a stand-in browser API in the tests may have none)
+const auto = canAsk ? await isAllowed() : false;
+try { hello = await call(`/api/ext/hello${canAsk ? `?auto=${auto ? 1 : 0}` : ''}`); } catch { /* not running */ }
 if (hello?.paired) {
   status(`Connected · ${hello.profile.label}`, 'on');
+  // "Let Lookout fill and send forms by itself", at the foot of the panel
+  if (canAsk) { $('#main').insertAdjacentHTML('beforeend', '<div id="allowBox"></div>'); allowRow($('#allowBox')).catch(() => { }); }
   // for when Lookout is closed: only what the skills comparison needs (never the contact details hello also carries)
   { const p = hello.profile; chrome.storage.local.set({ profile: { label: p.label, name: p.name, skills: p.skills, strength: p.strength, yearsExp: p.yearsExp }, profileAt: Date.now() }); }
   // My details fills itself from the Lookout profile: every box still empty, never one you typed. Nothing to press.

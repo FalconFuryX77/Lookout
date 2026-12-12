@@ -8,6 +8,7 @@ Prepare an application and, only if the person's rules allow it, fill and send t
 
 - In **Ask me first** mode, or whenever `mayApplyNow` is false: prepare the package, put it in Approvals with `prepare_application`, and **stop**. Do not open the form to send it.
 - In **Apply for me** mode, and only when `get_apply_rules` with this `role_id` says `forRole.mayApplyNow: true`: fill the employer's form with your own browser tools, using what you prepared.
+- **Lookout's own browser extension sends prepared applications** (`get_apply_rules`' `howSent`): if you have no browser, `prepare_application` and stop. In Apply for me, Lookout hands a package for a role that fits straight to its extension, which fills and sends the form in the person's browser; in Ask me first it fills a package the person approved, and the person presses Submit. When `forRole.extension` is set, the extension is already working on that application: leave it unless the person asks you to send it yourself.
 - **Stop and hand the application to the person** (call `prepare_application` with the reason, then stop) whenever the form shows:
   - a sign-in, or asks you to create an account;
   - a CAPTCHA or any other bot check;
@@ -19,7 +20,7 @@ Prepare an application and, only if the person's rules allow it, fill and send t
 
 ## When Lookout started you for this
 
-The person can press **Prepare this application** in a role; Lookout then starts their agent with this task in its brief and only the tools up to `prepare_application`. In such a run there is no browser and no one to ask: follow the steps below up to step 4, always end with `prepare_application`, and never try to open or send the form, whatever `get_apply_rules` says.
+The person can press **Prepare this application** in a role; Lookout then starts their agent with this task in its brief and only the tools up to `prepare_application`. In such a run there is no browser and no one to ask: follow the steps below up to step 4, always end with `prepare_application`, and never try to open or send the form, whatever `get_apply_rules` says. (With Apply for me on, that button reads **Apply for me**, and Lookout's browser extension sends what you prepared.)
 
 ## Before you prepare anything
 

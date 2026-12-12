@@ -314,6 +314,52 @@ wdList('phoneNumber--phoneType', ['Landline', 'Mobile']);
 document.querySelector('[data-automation-id=pageFooterNextButton]').addEventListener('click', function () { window.__clicks.next++; });
 </script>`);
 
+// ---- acting by itself (extension/autoapply.js): a Greenhouse-like one-page form with a résumé box and a required
+// question; pressing its Submit shows a confirmation (or, with error, an error message and the form again). The page
+// counts presses of its Submit button and notes the file it was sent with.
+const autoForm = (opts = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Job Application for Software Engineer at Acme</title><style>body{font:14px/1.4 system-ui,sans-serif;margin:24px;max-width:640px} label{display:block;margin:10px 0 2px} input,textarea{font:inherit;min-width:260px}</style></head><body>
+<h1>Software Engineer</h1><div id="app"><form id="application-form" class="application--form"><div class="application--questions">
+<div class="field-wrapper"><label for="first_name">First Name<span>*</span></label><input id="first_name" aria-required="true" autocomplete="given-name"></div>
+<div class="field-wrapper"><label for="last_name">Last Name<span>*</span></label><input id="last_name" aria-required="true" autocomplete="family-name"></div>
+<div class="field-wrapper"><label for="email">Email<span>*</span></label><input id="email" aria-required="true" autocomplete="email"></div>
+<div class="field-wrapper"><div role="group" aria-labelledby="upload-label-resume" aria-required="true" class="file-upload"><div id="upload-label-resume" class="label upload-label">Resume/CV<span class="required">*</span></div><button type="button">Attach</button><input id="resume" type="file" style="position:absolute;clip:rect(1px,1px,1px,1px);width:1px;height:1px"></div></div>
+<div class="field-wrapper"><label for="question_1">Why do you want to work at Acme?<span>*</span></label><textarea id="question_1" aria-required="true" rows="3"></textarea></div>
+</div><button type="submit" id="submit_app">Submit application</button></form></div>
+<script>
+window.__pressed = 0; window.__sentFile = '';
+document.getElementById('submit_app').addEventListener('click', function () { window.__pressed++; });
+document.getElementById('application-form').addEventListener('submit', function (e) { e.preventDefault();
+  var f = document.getElementById('resume').files; window.__sentFile = f.length ? f[0].name + ':' + f[0].size : '';
+  ${opts.error ? "var p = document.createElement('p'); p.className = 'error'; p.setAttribute('role', 'alert'); p.textContent = 'Phone number: enter a valid phone number'; this.prepend(p); return;" : ''}
+  document.getElementById('app').innerHTML = '<div id="application_confirmation"><h2>Thank you for applying.</h2><p>Your application has been received.</p></div>'; });
+</script></body></html>`;
+FIX['auto-gh'] = autoForm();
+FIX['auto-err'] = autoForm({ error: true });
+FIX['auto-login'] = page('Sign in', '<h1>Sign in to continue your application</h1><form><label for="u">Email</label><input id="u" type="email"><label for="pw">Password</label><input id="pw" type="password"><button type="submit">Sign in</button></form>');
+FIX['auto-check'] = page('Just a moment...', '<h1>Verify you are human</h1><p>Checking your browser before you apply.</p><div class="cf-turnstile" style="width:300px;height:65px"><button type="button" onclick="window.__checkClicks++">I am human</button></div>', '<script>window.__checkClicks = 0;</script>');
+FIX['auto-post'] = page('Software Engineer at Acme', '<h1>Software Engineer</h1><p>You will build services in Python and SQL.</p><p><a href="/f/auto-gh">Apply for this job</a></p><p><a href="/f/other">Other jobs at Acme</a></p>');
+// a stand-in for the Lookout on this computer: what the extension asks and reports is kept here
+const LK = { apps: [], prepared: null, calls: [], reports: [] };
+const PDF = Buffer.from('%PDF-1.4\n% a made-up CV for a test\n%%EOF\n');
+const AUTO_HARNESS = `<!doctype html><html><head><meta charset="utf-8"><title>Auto harness</title></head><body style="margin:0"><iframe id="site" style="width:1100px;height:880px;border:0"></iframe>
+<script type="module">
+import { makeAutoApply } from '/ext/autoapply.js';
+const frame = document.getElementById('site'); const site = () => frame.contentWindow;
+const copy = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x));
+window.__store = { details: ${JSON.stringify(ME)} }; window.__runs = {}; window.__loads = 0;
+const lookout = async (p, o = {}) => { const r = await fetch('/lk' + p, { method: o.method || 'GET', headers: o.body ? { 'content-type': 'application/json' } : {}, body: o.body ? JSON.stringify(o.body) : undefined }); const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || String(r.status)), { status: r.status }); return d; };
+const lookoutBytes = async p => { const r = await fetch('/lk' + p); if (!r.ok) return null; const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (const c of b) s += String.fromCharCode(c); return btoa(s); };
+// chrome.scripting.executeScript, for the one frame of this stand-in tab: the function runs in the site's own window
+const exec = async (tabId, func, args) => { const w = site(); const fn = new w.Function('return (' + func.toString() + ')')(); const r = await fn.apply(null, args || []); return [{ frameId: 0, result: copy(r) }]; };
+window.__core = makeAutoApply({ lookout, lookoutBytes, exec, tabUrl: async () => site().location.href,
+  runs: { get: async () => copy(window.__runs), set: async r => { window.__runs = copy(r); } },
+  local: { get: async d => { const o = {}; for (const k in d) o[k] = k in window.__store ? copy(window.__store[k]) : d[k]; return o; }, set: async o => { for (const k in o) window.__store[k] = copy(o[k]); } },
+  limits: { outcomeMs: 8000, listMs: 0 } });
+// a tab that finished loading: what chrome.tabs.onUpdated (status complete) does in background.js
+frame.addEventListener('load', () => { window.__loads++; window.__core.onPage(1); });
+frame.src = new URLSearchParams(location.search).get('fx');
+</script></body></html>`;
+
 // ------------------------------------------------------------------ a tiny server for the pages and the extension's files
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.json': 'application/json' };
 // a stand-in for the browser's extension API, for the panel and options page in a normal page: storage lives in
@@ -348,6 +394,16 @@ const server = http.createServer((req, res) => {
     return send(200, MIME['.html'], `<!doctype html><html><head><meta charset="utf-8"><title>Panel harness</title></head><body style="margin:0;display:flex;background:#d9d9d6;font:13px system-ui">
 <iframe id="panel" style="width:380px;height:900px;border:0;border-right:1px solid #bbb;background:#fff;flex:none"></iframe><iframe id="site" src="${fx.startsWith('/') ? fx : '/f/' + fx}" style="flex:1;height:900px;border:0;background:#fff"></iframe>
 <script>window.__store = ${u.searchParams.get('store') || '{}'}; window.__opened = []; var once = false; document.getElementById('site').addEventListener('load', function () { if (once) return; once = true; document.getElementById('panel').src = '/ext/popup.html'; });</script></body></html>`);
+  }
+  if (u.pathname === '/autoharness') return send(200, MIME['.html'], AUTO_HARNESS);
+  if (u.pathname.startsWith('/lk/')) { // the stand-in Lookout
+    const p = u.pathname.slice(3); LK.calls.push(p + u.search);
+    if (p === '/api/ext/sending') return send(200, MIME['.json'], JSON.stringify({ apps: LK.apps }));
+    if (p === '/api/ext/prepared') return send(200, MIME['.json'], JSON.stringify({ prepared: LK.prepared }));
+    if (p === '/api/ext/hello') return send(200, MIME['.json'], JSON.stringify({ app: 'lookout', paired: true, profile: { label: 'Me', name: 'Asha Verma', skills: [], email: ME.email } }));
+    if (p === '/api/ext/file') return send(200, 'application/pdf', PDF);
+    if (p === '/api/ext/apply-state') { let s = ''; req.on('data', c => { s += c; }); req.on('end', () => { let b = {}; try { b = JSON.parse(s); } catch { } LK.reports.push(b); send(200, MIME['.json'], JSON.stringify({ ok: true })); }); return; }
+    return send(404, MIME['.json'], '{"error":"no such route"}');
   }
   if (u.pathname.startsWith('/f/')) {
     const name = u.pathname.startsWith('/f/multi/') ? (u.pathname.endsWith('step-2') ? 'step2' : 'step1') : u.pathname.slice(3);
@@ -613,6 +669,68 @@ try {
   await br.js(`window.__store.key = 'pairing-key'; document.querySelector('#removeAll').click(); return 1;`); await sleep(300);
   const st3 = await br.js('return window.__store;');
   check('options: Remove everything deletes My details and every record; pairing stays', !st3.details && !st3.applications && !st3.declined && st3.key === 'pairing-key' && (await br.js(`return document.querySelector('#appList').textContent;`)).includes('None yet'), Object.keys(st3).join(','));
+
+  // ------------------------------------------------------------------ acting by itself (extension/autoapply.js)
+  // The core background.js runs when a tab finishes loading, driven here in a page: the "tab" is a frame, the browser's
+  // executeScript runs the reader in it, and a stand-in Lookout (LK) answers and keeps every report.
+  await br.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  const APP1 = (fx, mode = 'send', extra = {}) => ({ id: 'ap1', title: 'Software Engineer', company: 'Acme', url: `${ORIGIN}/f/${fx}`, host: '127.0.0.1', mode, state: 'sending', openedAt: new Date().toISOString(), ...extra });
+  const PREP = (answers = [{ question: 'Why do you want to work at Acme?', answer: 'Your tools are the ones I used in my internship.' }], mode = 'send') => ({ id: 'ap1', jobId: 'job1', title: 'Software Engineer', company: 'Acme', by: 'Claude Code', answers, coverLetter: '', state: 'sending', submit: mode === 'send', mode, files: { cv: { url: '/api/ext/file?id=ap1&kind=cv', name: 'Asha-Verma-CV.pdf' }, coverLetter: null } });
+  const final = s => ['sent', 'filled', 'needs'].includes(s);
+  const autoRun = async (fx, apps, prepared, until = r => final(r.state), ms = 40000) => {
+    Object.assign(LK, { apps, prepared, calls: [], reports: [] });
+    await br.goto(`${ORIGIN}/autoharness?fx=${encodeURIComponent('/f/' + fx)}`);
+    const t0 = Date.now(); while (Date.now() - t0 < ms && !LK.reports.some(until)) await sleep(250);
+    return LK.reports.find(until) || null;
+  };
+  const inTab = expr => br.js(`const d = document.querySelector('#site').contentDocument; const win = document.querySelector('#site').contentWindow; ${expr}`);
+  const states = () => LK.reports.map(r => r.state + (r.kind ? `:${r.kind}` : '')).join(' > ');
+
+  // (a) Apply for me: fills, attaches the CV, presses Submit once, sees the confirmation, reports sent with the record
+  const a1 = await autoRun('auto-gh', [APP1('auto-gh')], PREP());
+  const a1rec = LK.reports.filter(r => r.record).pop()?.record;
+  const a1f = a1rec?.pages?.[0]?.fields || [];
+  check('acting by itself, Apply for me: the form is filled, the CV attached, Submit pressed once, the confirmation seen, and Lookout told "sent"', a1?.state === 'sent' && a1.by === 'extension' && LK.reports[0].state === 'sending' && (await inTab('return win.__pressed;')) === 1 && /^Asha-Verma-CV\.pdf:\d+$/.test(await inTab('return win.__sentFile;')), `${states()} | pressed ${await inTab('return win.__pressed;')} | file ${await inTab('return win.__sentFile;')}`);
+  check('...the record sent to Lookout has what the page asked and what was entered: names, email, the prepared answer, the résumé file', a1f.some(f => f.kind === 'firstName' && f.value === 'Asha' && f.filled) && a1f.some(f => /Why do you want/.test(f.label) && /Your tools/.test(f.value) && f.filled) && a1f.some(f => f.kind === 'resume' && /Asha-Verma-CV\.pdf/.test(f.value)) && a1f.every(f => 'recorded' in f && 'required' in f), JSON.stringify(a1f).slice(0, 400));
+  check('...the page\'s address went to Lookout only after its site matched an application, and the record is kept in this browser too', LK.calls.some(c => c.startsWith('/api/ext/prepared?url=' + encodeURIComponent(`${ORIGIN}/f/auto-gh`))) && LK.calls.findIndex(c => c.startsWith('/api/ext/sending')) < LK.calls.findIndex(c => c.startsWith('/api/ext/prepared')) && (await br.js('return window.__store.applications?.length;')) === 1, LK.calls.slice(0, 4).join(' | '));
+  check('...a line at the top of the page says what happened, in the page\'s flow (not over its fields)', /Sent by Lookout/.test(await inTab(`return d.querySelector('#lookout-banner')?.textContent || '';`)) && (await inTab(`return getComputedStyle(d.querySelector('#lookout-banner')).position;`)) !== 'fixed' && (await inTab(`return d.body.firstElementChild.id;`)) === 'lookout-banner');
+  note('screenshot: sent by the extension', await shot('auto-sent'));
+
+  // (b) Ask me first: filled, never pressed
+  const b1 = await autoRun('auto-gh', [APP1('auto-gh', 'fill only')], PREP(undefined, 'fill only'));
+  check('acting by itself, Ask me first: everything filled and the CV attached, Submit not pressed, Lookout told "filled", and the page says to check it and press Submit', b1?.state === 'filled' && (await inTab('return win.__pressed;')) === 0 && (await inTab(`return d.querySelector('#resume').files.length;`)) === 1 && (await inTab(`return d.querySelector('#question_1').value;`)).startsWith('Your tools') && /Filled by Lookout\. Check it and press Submit\./.test(await inTab(`return d.querySelector('#lookout-banner')?.textContent || '';`)), `${states()} | pressed ${await inTab('return win.__pressed;')}`);
+  note('screenshot: filled, for the person to send', await shot('auto-filled'));
+
+  // (c) a required question with no prepared answer
+  const c1 = await autoRun('auto-gh', [APP1('auto-gh')], PREP([]));
+  check('acting by itself: a required question with no answer stops it with "needs you", naming the question; Submit not pressed', c1?.state === 'needs' && c1.kind === 'questions' && c1.questions?.includes('Why do you want to work at Acme?') && /1 required question on this form needs you: Why do you want to work at Acme\?/.test(c1.reason) && (await inTab('return win.__pressed;')) === 0, `${states()} | ${c1?.reason}`);
+
+  // (d) a sign-in first: it waits, then carries on by itself once the person is through
+  const d1 = await autoRun('auto-login', [APP1('auto-gh')], PREP(), r => r.state === 'needs');
+  const d1pw = await inTab(`return d.querySelector('#pw').value;`); const d1bar = await inTab(`return d.querySelector('#lookout-banner')?.textContent || '';`);
+  check('acting by itself: on a sign-in page it says "sign in on this page, then Lookout carries on by itself", here and on the page, and types nothing', d1?.kind === 'signin' && d1.reason === 'Sign in on this page, then Lookout carries on by itself.' && /Sign in on this page/.test(d1bar) && d1pw === '' && (await inTab(`return d.querySelector('#u').value;`)) === '', `${states()} | ${d1bar}`);
+  await br.js(`document.querySelector('#site').src = '/f/auto-gh'; return 1;`); // the person signed in, and the site took them to the form
+  const t1 = Date.now(); while (Date.now() - t1 < 40000 && !LK.reports.some(r => r.state === 'sent')) await sleep(250);
+  check('...and after the sign-in it carries on by itself: filled, sent', LK.reports.some(r => r.state === 'sent') && LK.reports.findIndex(r => r.state === 'needs') < LK.reports.findIndex(r => r.state === 'sent') && (await inTab('return win.__pressed;')) === 1, states());
+
+  // (e) a check (CAPTCHA-style): never touched
+  const e1 = await autoRun('auto-check', [APP1('auto-gh')], PREP());
+  await sleep(1500);
+  check('acting by itself: a "verify you are human" page: "complete the check on this page", the check never pressed, nothing filled or sent', e1?.kind === 'check' && e1.reason === 'Complete the check on this page, then Lookout carries on by itself.' && (await inTab('return win.__checkClicks;')) === 0 && !LK.reports.some(r => r.state === 'sent' || r.state === 'sending'), states());
+
+  // (f) the form answers with an error after Submit
+  const f1 = await autoRun('auto-err', [APP1('auto-err')], PREP());
+  check('acting by itself: an error after Submit stops it with "needs you" and the form\'s own words; Submit pressed once only', f1?.state === 'needs' && f1.kind === 'error' && /Phone number: enter a valid phone number/.test(f1.reason) && (await inTab('return win.__pressed;')) === 1, `${states()} | ${f1?.reason}`);
+
+  // (g) a site that is not one of Lookout's applications: nothing is read, nothing about the page leaves the browser
+  Object.assign(LK, { apps: [{ ...APP1('x'), url: 'https://jobs.example/apply/1', host: 'jobs.example' }], prepared: PREP(), calls: [], reports: [] });
+  await br.goto(`${ORIGIN}/autoharness?fx=${encodeURIComponent('/f/auto-gh')}`); await br.waitFor('window.__loads >= 1', 10000); await sleep(2500);
+  check('acting by itself: on a site that is not in Lookout\'s list nothing is read and nothing is sent to Lookout but the question "which applications?"', LK.calls.length >= 1 && LK.calls.every(c => c.startsWith('/api/ext/sending')) && !LK.reports.length && (await inTab('return win.__lookoutForm === undefined && !d.querySelector("#lookout-banner") && d.querySelector("#first_name").value === "";')), LK.calls.join(' | '));
+
+  // (h) a posting with one Apply link: pressed once, then the form is filled and sent
+  const h1 = await autoRun('auto-post', [APP1('auto-post')], PREP());
+  check('acting by itself: on the posting it presses its one "Apply for this job" link, then fills and sends the form', h1?.state === 'sent' && (await inTab('return win.location.pathname;')) === '/f/auto-gh' && (await inTab('return win.__pressed;')) === 1, `${states()} | ${await inTab('return win.location.pathname;')}`);
+  check('no page threw an error while the extension acted by itself', !br.errors.length, br.errors.slice(0, 3).join(' / '));
 } catch (e) {
   check('the test run itself', false, e.stack?.split('\n').slice(0, 4).join(' | '));
 } finally {

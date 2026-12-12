@@ -1,6 +1,6 @@
 # Lookout's agent connector
 
-A person's own AI coding agent (Claude Code, Cursor, Gemini CLI, Codex and the like) can work inside Lookout through the **Model Context Protocol** (MCP). The agent finds roles (each with the outcome Lookout's rules gave it), writes evaluations, tailored CVs, cover letters and a form's answers, puts applications in **Approvals**, and, only if the person chose **Apply for me**, fills and sends application forms with its own browser tools.
+A person's own AI coding agent (Claude Code, Cursor, Gemini CLI, Codex and the like) can work inside Lookout through the **Model Context Protocol** (MCP). The agent finds roles (each with the outcome Lookout's rules gave it), writes evaluations, tailored CVs, cover letters and a form's answers, puts applications in **Approvals**, and, only if the person chose **Apply for me**, fills and sends application forms with its own browser tools. Lookout's own browser extension also fills and sends prepared applications in the person's browser (extension 1.6.0), so an agent without a browser prepares and stops.
 
 `mcp/server.mjs` is a stdio MCP server with no dependencies. It holds no data: each tool is one request to the Lookout running on this computer (`http://127.0.0.1:<port>/api/agent/tool/<name>`) with the agent key as a Bearer token. If Lookout is not running, every tool says so in one sentence.
 

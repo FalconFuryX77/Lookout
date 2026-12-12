@@ -5,7 +5,9 @@
 // limits apply (runs a day, one at a time), and each kind has its own time and spending limit (KIND_LIMITS).
 //
 // A prepare run has no browser, no web and no contact details: whatever Ask me first / Apply for me says, it prepares
-// the package and puts it in Approvals (prepare_application); it never opens or sends a form.
+// the package and puts it in Approvals (prepare_application); it never opens or sends a form. With Apply for me, a
+// package the person asked for here goes straight to Lookout's browser extension, which fills and sends the form
+// (src/applysend.mjs); with Ask me first it waits for the person's Approve.
 import { RUN_KIND_NAME } from './runagent.mjs';
 
 export const ROLE_RUN_KINDS = ['cv', 'prepare'];
@@ -31,7 +33,7 @@ export function rolePrompt(kind, roleId, title = '', company = '', override = fa
     '4. Make the CV: get_cv_brief, then get_cv_template if a template is set, then save_cv with a note, then render_cv_pdf (as Lookout\'s tailor-cv playbook says). Correct and save again if save_cv refuses or flags lines.',
     '5. If the posting asks for a cover letter, call save_cover_letter, written only from the profile and the posting.',
     '6. If the posting itself lists questions the application asks, call save_answers for them, each with where the answer came from; leave an answer empty with source "needs you" when the profile cannot answer it. You cannot see the form, so do not guess its questions.',
-    '7. Call prepare_application with one plain sentence as the reason: forRole.why from get_apply_rules when mayApplyNow is false; when it is true, "Apply for me allows this role, but Lookout started your agent to prepare only, without a browser: send it yourself, or ask your agent to."', '',
+    '7. Call prepare_application with one plain sentence as the reason: forRole.why from get_apply_rules when mayApplyNow is false; when it is true, "Apply for me allows this role: Lookout\'s browser extension sends it." Lookout decides what happens next: with Apply for me its browser extension fills and sends the form, otherwise the package waits in Approvals.', '',
     'Use only these tools. Do nothing else. When prepare_application has answered, reply with one short line and stop.'].join('\n');
   throw new Error('Unknown kind of run.');
 }
@@ -90,7 +92,8 @@ export function roleRunService(d) {
       const after = t => !!t && Date.parse(t) >= Date.parse(done.startedAt) - 1000;
       let saved = false;
       if (kind === 'cv' && w?.cv && after(w.cv.at)) { saved = true; w.cv.run = { id: done.id, program: done.program }; }
-      if (kind === 'prepare') { const ap = S.approvals?.find(x => x.pid === op.id && x.jobId === j.id && x.status === 'waiting'); if (ap && after(ap.at)) { saved = true; ap.run = { id: done.id, program: done.program }; } if (w?.cv && after(w.cv.at)) w.cv.run = { id: done.id, program: done.program }; }
+      // the package it put in Approvals: waiting for the person, or (Apply for me) already handed to the browser extension
+      if (kind === 'prepare') { const ap = S.approvals?.find(x => x.pid === op.id && x.jobId === j.id && x.status !== 'discarded' && after(x.at)); if (ap && after(ap.at)) { saved = true; ap.run = { id: done.id, program: done.program }; } if (w?.cv && after(w.cv.at)) w.cv.run = { id: done.id, program: done.program }; }
       if (saved) done.status = 'saved';
       if (rec && rec.runId === done.id) { rec.status = done.status; rec.endedAt = done.endedAt; rec.costUsd = done.costUsd; rec.note = saved ? '' : saidOf(done); }
       d.store.touch(); d.broadcast('work', { id: j.id });
@@ -109,6 +112,10 @@ export function roleRunService(d) {
   function view(op, roleId) {
     const s = d.runner.settings(); const out = { on: !!s.on, program: d.runner.programName() };
     const j = d.store.byId.get(String(roleId || '')); out.held = j ? heldWhy(op, j) : '';
+    // what happens after a prepare run (src/applysend.mjs): with Apply for me the browser extension sends it, which needs
+    // the extension paired and allowed to act by itself; this role's package, if Lookout holds one
+    const own = op.own || {}; const ap = (S.approvals || []).find(x => x.pid === op.id && x.jobId === String(roleId || '') && ['waiting', 'sending', 'needs', 'filled', 'sent'].includes(x.status));
+    out.apply = { mode: own.applyMode === 'auto' ? 'auto' : 'ask', paused: !!own.applyPaused, ext: d.extState ? d.extState() : null, package: ap ? { id: ap.id, state: ap.status, reason: ap.hold?.reason || '', sentAt: ap.sentAt || null } : null };
     for (const kind of ROLE_RUN_KINDS) {
       const rec = S.roleRuns[key(op, roleId, kind)];
       // busy on another task is no reason to refuse: the ask waits its turn

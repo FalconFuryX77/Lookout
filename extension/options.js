@@ -1,6 +1,9 @@
 import { KINDS, GROUPS } from './vocab.js';
 import { cleanDetails, fromProfile, withProfile } from './records.js';
 import { askedHtml, wireAsked, esc } from './fill-panel.js';
+import { allowRow, isAllowed } from './allow.js';
+// "Let Lookout fill and send forms by itself" (a stand-in browser API in the tests may have no permissions)
+if (chrome.permissions) allowRow(document.querySelector('#allowBox')).catch(() => { }); else document.querySelector('#allowBox').hidden = true;
 
 const $ = s => document.querySelector(s);
 const f = document.querySelector('#form'); const msg = t => { document.querySelector('#msg').textContent = t; };
@@ -12,7 +15,8 @@ f.onsubmit = async e => {
   await chrome.storage.local.set({ key, port });
   msg('Testing…');
   try {
-    const r = await fetch(`http://127.0.0.1:${port}/api/ext/hello`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8000) });
+    const auto = chrome.permissions ? await isAllowed() : null;
+    const r = await fetch(`http://127.0.0.1:${port}/api/ext/hello${auto === null ? '' : `?auto=${auto ? 1 : 0}`}`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8000) });
     const d = await r.json();
     if (d.app !== 'lookout') return msg('Something else is answering on that port.');
     if (!d.paired) return msg('Lookout is running, but that key doesn’t match. Copy it again from Lookout → Settings → Browser extension.');

@@ -1,6 +1,6 @@
 # Lookout extension
 
-The panel compares a job page with your Lookout profile, saves roles to Lookout, learns skills from profile pages, and (from 1.4.0) fills application forms from **My details**. What it stores and sends is in [PRIVACY.md](PRIVACY.md).
+The panel compares a job page with your Lookout profile, saves roles to Lookout, learns skills from profile pages, and (from 1.4.0) fills application forms from **My details**. From 1.6.0, once you allow it, it also fills and (in Apply for me) sends the applications you ask Lookout for, by itself. What it stores and sends is in [PRIVACY.md](PRIVACY.md).
 
 ## Files
 
@@ -13,7 +13,10 @@ The panel compares a job page with your Lookout profile, saves roles to Lookout,
 | `records.js` | Plain functions: which details may be saved, the record of each application, the remember offer. |
 | `options.html`, `options.js` | Pairing, My details, the applications you filled, Remove everything. |
 | `reader.js` | Reads job and profile pages. |
-| `background.js`, `profiles.js` | The dot on profile pages' icon. |
+| `background.js`, `profiles.js` | The dot on profile pages' icon; and the thin wrapper that hands the browser's APIs to `autoapply.js` (tab loads, the popup's Carry on and Stop). |
+| `autoapply.js` | Acting by itself: `makeAutoApply(env)`, the core that decides and acts on a page for an application Lookout holds. Written against a small `env`, so the tests drive it in a page. |
+| `hands.js` | `formHands(cmd, arg)`, injected like `autofill.js`: attach the CV, press the one Submit (or Next, or a posting's Apply), read what the page said after, the line at the top of the page. Self-contained. |
+| `allow.js` | The switch "Let Lookout fill and send forms by itself" (the optional `https://*/*` permission), in the panel and the settings page. |
 | `lib/` | Copied from `public/` by `sync-shared.mjs`. |
 
 ## Fill this form
@@ -34,7 +37,7 @@ The answer is then put in the way frameworks notice: the native value setter, th
 
 ### What it will never do
 
-These rules are in `autofill.js` and hold for any filler, including a future agent:
+These rules are in `autofill.js` and hold for any filler, including a future agent (pressing Submit, Next or a posting's Apply is `hands.js`'s alone, and only when the extension acts by itself in Apply for me: see below):
 
 - Click Submit, Apply, Send, Next, Continue, Save, Sign in, Agree or Accept (`mayClick`), press Enter, or submit a form.
 - Solve, hide or work around a CAPTCHA, bot check, sign-in or code prompt. Their frames and widgets are skipped. On a page where they are in the way, `fill` refuses and touches nothing.
@@ -73,6 +76,18 @@ To teach the matcher a new kind or language, edit `vocab.js`: add patterns under
 - Only answers that are ready are handed over (an answer marked as needing the person is not), and the panel says how many answers came from the approved application, written by which agent, to check before sending.
 
 Without an approved package, nothing changes: the rule-based filler for everyone.
+
+## Acting by itself (1.6.0)
+
+With **Let Lookout fill and send forms by itself** switched on (the optional permission `https://*/*`, asked from the click; nothing else is added: no `tabs`, `alarms`, `webNavigation` or `notifications`), the extension is the hands for applications Lookout holds (`src/applysend.mjs` on the Lookout side). What it does and never does is in [PRIVACY.md](PRIVACY.md), "Acting by itself". How:
+
+1. `background.js` listens for tabs that finish loading (`chrome.tabs.onUpdated`, status complete, `https` only) and calls `autoapply.js`'s `onPage(tabId)`.
+2. `onPage` asks Lookout `GET /api/ext/sending?auto=1` (cached 15 seconds; a fresh answer right before Submit). It matches the tab with an application by site (`siteOf`), then by the job's address (`jobKey`), then by the ids in the application's address, then (only for the form Lookout opened in the last 10 minutes on the very same host, which no other tab holds) as the form that just opened. No match: nothing is read. A match: `GET /api/ext/prepared?url=&id=` for the package (answers, mode, the CV's address).
+3. It runs `formAgent('scan')` in every frame, and acts as the top of `autoapply.js` says: gates (`signin`, `code`, `check`) make it report and wait (`formHands('watch')` makes the page ask it to look again every 4 seconds, for 30 minutes at most); a form is filled with `formAgent('fill', { values, assign: preparedAssign(...) })`, a `resume` file box gets the CV (`formHands('attach')`: a `File` in a `DataTransfer`, set on the input, with `input` and `change`; checked with `files.length`), the page is read again, and a required question still empty (`empty` in the reader's output, which says whether a field holds anything without giving its value) stops it.
+4. Submit (`formHands('submit')`): the system's own control (Greenhouse `#submit_app` / `#application-form button[type=submit]`, Lever `#btn-submit` / `[data-qa=btn-submit]`, Ashby `.ashby-application-form-submit-button`, Workday `pageFooterNextButton`, treated as Next unless it says Submit), else the one visible button in the one form with fields whose words are Submit, Apply, Send application and the like (or Next, Continue). Exactly one candidate, or nothing is pressed. Once a page per application.
+5. The answer (`formHands('outcome')`, for up to 30 seconds): **sent** when words that were not on the page before say so (thank you for applying, application received or submitted, successfully applied...), or the address moved to a confirmation address (`/thanks`, `/confirmation`, `/submitted`...) and the form is gone; **needs you** with the form's error messages (new error texts, `aria-invalid` fields, boxes the browser's own validation refuses); the **next page** of the form (its fields changed): filled the same way, up to 8 pages; nothing recognisable: "Lookout pressed Submit but could not tell whether it went through. Check the page."
+
+What this is tested against: stand-in pages in `tests/autofill.test.mjs` (a Greenhouse-like form, a sign-in page, a check page, an error after Submit, a posting with an Apply link). The per-system Submit selectors other than that stand-in's, and the confirmation pages of real careers sites, are written from their public markup and not tested against real sites. Lookout makes no cover-letter PDF, so a cover-letter file box is left for the person (a required one stops it).
 
 ## Tests
 

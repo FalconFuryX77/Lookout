@@ -19,9 +19,14 @@
   </form>
 
   <hr class="sep">
+  <h2 class="sec" id="auto">Acting by itself</h2>
+  <p class="muted" style="margin:0">When you ask Lookout to apply (Apply for me, or Approve in Approvals), Lookout opens the form in this browser and the extension fills it. In Apply for me it presses Submit too; in Ask me first you do. It acts only on a form Lookout opened for an application you asked for, and stops for you at a sign-in, a check, or a question it cannot answer.</p>
+  <div id="allowBox"></div>
+
+  <hr class="sep">
   <h2 class="sec" id="details">My details</h2>
-  <p class="muted" style="margin:0">What application forms keep asking. <b>Fill this form</b> in the panel puts these into the form you are looking at; you check it and send it yourself.</p>
-  <div class="note" style="margin-top:10px;font-size:.92em"><b>Where this is kept.</b> On this computer only, in this browser’s own storage for extensions. Lookout does not encrypt it: anyone who can use your account on this computer could read it, as with your browser’s saved addresses. It is never sent anywhere; it goes only into a form when you click Fill this form. <b>Remove everything</b> below deletes it.<br><br>Lookout never keeps passwords, one-time codes, card or bank numbers, or ID numbers, and never answers questions about your date of birth, gender, ethnicity, disability, veteran status or citizenship.</div>
+  <p class="muted" style="margin:0">What application forms keep asking. <b>Fill this form</b> in the panel puts these into the form you are looking at; you check it and send it yourself. The extension also uses them on forms it fills by itself (above).</p>
+  <div class="note" style="margin-top:10px;font-size:.92em"><b>Where this is kept.</b> On this computer only, in this browser’s own storage for extensions. Lookout does not encrypt it: anyone who can use your account on this computer could read it, as with your browser’s saved addresses. It is never sent anywhere; it goes only into a form when you click Fill this form, or when the extension fills a form for an application you asked Lookout for. <b>Remove everything</b> below deletes it.<br><br>Lookout never keeps passwords, one-time codes, card or bank numbers, or ID numbers, and never answers questions about your date of birth, gender, ethnicity, disability, veteran status or citizenship.</div>
   <p class="msg" id="prefillNote" hidden></p>
   <form id="detailsForm" autocomplete="off"></form>
   <div class="acts"><button class="primary" id="saveDetails">Save my details</button></div>

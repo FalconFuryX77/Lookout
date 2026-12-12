@@ -39,6 +39,7 @@ import { githubTarget as githubTargetOf } from './src/github.mjs';
 import { weighSkills } from './src/evidence.mjs';
 import { findBrowsers, pickBrowser, openBrowser } from './src/browser.mjs';
 import { agentApi, APPLY_DEFAULTS } from './src/agent.mjs';
+import { applySender, systemOpener } from './src/applysend.mjs';
 import { guardFetch } from './src/netguard.mjs';
 import { TextReader, getPostingJson, textRoute, due as textDue } from './src/fulltext.mjs';
 import { INVESTORS, EXPERIMENTAL_INVESTORS, INVESTOR_EVERY, INVESTOR_GAP, investorAllowed, readInvestor, newCompanies } from './src/investors.mjs';
@@ -1456,9 +1457,17 @@ const cvTemplate = cvTemplateService({ DATA_DIR, profileId: () => S.activeProfil
 // The agent connector (src/agent.mjs, mcp/server.mjs): a person's own AI agent working in Lookout.
 const agent = agentApi({ recordTrack: agentSet.recordTrack, S, store, engine, ai, view, fundingInfo, fit, effectiveTime, normCompany, srcLabel, linkRank, queueContacts, broadcast, json, body, log, cvTemplate, cvSource,
   save: () => store.save(), openProfile, allProfiles, ctxFor: () => ctxFor(), matchesView: (j, f, ctx) => matches(view(j), f, ctx), forYouItems: op => forYouList(op), outcomeOut,
-  PORT, ROOT, DATA_DIR, APP_VERSION, browser: { openBrowser, pickBrowser }, tools: { ...rep.tools, ...agentSet.tools, ...tuning.tools } });
+  PORT, ROOT, DATA_DIR, APP_VERSION, browser: { openBrowser, pickBrowser }, tools: { ...rep.tools, ...agentSet.tools, ...tuning.tools },
+  onPrepared: (op, ap, o) => applySend.prepared(op, ap, o), send: () => applySend, extState: () => extState() });
+// The browser extension as the person's hands (src/applysend.mjs, extension/autoapply.js): a prepared application goes to
+// the person's own browser, where the extension fills it and, in Apply for me, sends it. Lookout opens one form at a
+// time in the default browser; in test mode it only writes that it would have (the log line the tests read).
+const applySend = applySender({ S, store, log, broadcast, openProfile, applyRules: (op, id) => agent.applyRules(op, id), offline: OFFLINE,
+  open: OFFLINE ? () => true : systemOpener, openLimitMs: OFFLINE ? Number(process.env.LOOKOUT_TEST_OPEN_LIMIT_MS) || 0 : 0 });
+/** Whether the extension is paired (it has used its key) and may act by itself (it reports its permission, /api/ext/*?auto=). */
+const extState = () => ({ paired: !!S.settings.extSeen, seen: S.settings.extSeen || null, auto: S.settings.extAuto?.on === true, autoAt: S.settings.extAuto?.at || null });
 // "Make my CV for this role" and "Prepare this application" (src/rolerun.mjs): runs of the person's agent for one role
-const roleRuns = roleRunService({ S, store, engine, runner, openProfile, broadcast, json, body, log, isLoopbackAddr, ownPage: ownOrigin });
+const roleRuns = roleRunService({ S, store, engine, runner, openProfile, broadcast, json, body, log, isLoopbackAddr, ownPage: ownOrigin, extState: () => extState() });
 // Rendered CV PDFs of finished roles, for profiles that chose to delete them: shortly after start-up, then once a day
 { const cleanCv = () => agent.cleanupCv().catch(e => log('cv files:', e.message)); setTimeout(cleanCv, 15e3).unref?.(); setInterval(cleanCv, 864e5).unref?.(); }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
@@ -1637,6 +1646,7 @@ async function route(req, res) {
     for (const [k, lo, hi, what] of [['applyDaily', 0, 100, 'At most is a whole number from 0 to 100 a day.'], ['applyFirstN', 0, 1000, 'The first applications that come to you is a whole number from 0 to 1000.']])
       if (k in b) { const n = Number(b[k]); if (b[k] === '' || !Number.isInteger(n) || n < lo || n > hi) return json(res, 400, { error: what }); s[k] = n; }
     if ('applyPaused' in b) s.applyPaused = b.applyPaused === true;
+    if ('applyMode' in b || 'applyPaused' in b) applySend.pump(); // paused or Ask me first: nothing more is sent (src/applysend.mjs)
     if ('agentContact' in b) s.agentContact = b.agentContact === true;
     if ('geminiKey' in b && b.geminiKey !== '••••') { const k = str(b.geminiKey, 200); if (k && !/^[\x21-\x7e]{10,200}$/.test(k)) /* printable, no spaces or line breaks: it goes into a header */ return json(res, 400, { error: 'That does not look like a Gemini API key.' }); s.geminiKey = k; }
     if ('geminiKey' in b) delete s.geminiSearchRefused; // a new key, or the same one saved again (billing may have been added): it may search now
@@ -1723,7 +1733,7 @@ async function route(req, res) {
     if (!isLocalReq(req)) return json(res, 403, { error: 'Only on the computer running Lookout.' });
     const lan = HOST !== '127.0.0.1' && HOST !== 'localhost';
     if (S.settings.tunnelUrl && !reach.running && Date.now() - reach.at > 60e3) checkTunnel(); // looked at again when Settings opens, at most once a minute
-    return json(res, 200, { extKey: S.settings.extKey, extSeen: S.settings.extSeen || null, extFolder: path.join(ROOT, 'extension'), lan, lanFixed: HOST_FIXED, deviceLinks: lan ? lanAddresses().map(a => `http://${a}:${PORT}/?key=${S.settings.deviceKey}`) : [], deviceNets: lan ? lanList().map(x => ({ name: x.name, routed: x.routed })) : [], ...tunnelAccess() });
+    return json(res, 200, { extKey: S.settings.extKey, extSeen: S.settings.extSeen || null, ext: extState(), extFolder: path.join(ROOT, 'extension'), lan, lanFixed: HOST_FIXED, deviceLinks: lan ? lanAddresses().map(a => `http://${a}:${PORT}/?key=${S.settings.deviceKey}`) : [], deviceNets: lan ? lanList().map(x => ({ name: x.name, routed: x.routed })) : [], ...tunnelAccess() });
   }
   // Settings → Other devices, the address for reaching Lookout from anywhere: { url } saves it (cleaned), '' removes it.
   // Saving checks at once whether it leads here. Only this computer may set it, check it, or unlock outside access.
@@ -1795,6 +1805,20 @@ async function route(req, res) {
   if (p.startsWith('/api/ext/')) {
     const paired = sameKey(bearer(req), S.settings.extKey);
     if (paired) { S.settings.extSeen = new Date().toISOString(); store.touch(); }
+    // the extension says whether it may act by itself (its optional permission for https pages): ?auto=1 or ?auto=0
+    if (paired && ['0', '1'].includes(url.searchParams.get('auto'))) { const on = url.searchParams.get('auto') === '1'; if (S.settings.extAuto?.on !== on) broadcast('approvals', {}); S.settings.extAuto = { on, at: new Date().toISOString() }; }
+    // The extension as the person's hands (src/applysend.mjs): the applications it may act on, its reports, and the CV to
+    // attach. This computer only: never through a tunnel or from another device, even with the key.
+    if (['/api/ext/sending', '/api/ext/apply-state', '/api/ext/file'].includes(p) && !isLocalReq(req)) return json(res, 403, { error: 'Only on the computer running Lookout.' });
+    if (m === 'GET' && p === '/api/ext/sending') return json(res, 200, { apps: applySend.list(openProfile()), profile: S.profiles.find(x => x.id === S.activeProfile)?.label || 'Me' });
+    if (m === 'POST' && p === '/api/ext/apply-state') { let b; try { b = await body(req); } catch { return json(res, 400, { error: 'The report was not JSON.' }); } const [code, out] = applySend.report(openProfile(), b); if (code === 200) await store.save(); return json(res, code, out); }
+    if (m === 'GET' && p === '/api/ext/file') {
+      const ap = S.approvals.find(x => x.id === String(url.searchParams.get('id') || '') && x.pid === S.activeProfile && ['sending', 'needs', 'filled', 'approved'].includes(x.status));
+      if (!ap || url.searchParams.get('kind') !== 'cv') return json(res, 404, { error: 'No such file.' });
+      try { const pdf = await agent.cvPdfFor(openProfile(), ap.jobId); if (!pdf) return json(res, 404, { error: 'No CV was made for this role.' });
+        res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': pdf.length, 'cache-control': 'no-store' }); res.end(pdf); return; }
+      catch (e) { return json(res, e.status || 500, { error: e.message }); }
+    }
     const prof = S.settings.profile || {}; const label = S.profiles.find(x => x.id === S.activeProfile)?.label || 'Me';
     const you = { label, name: prof.name || '', skills: prof.skills || [], strength: prof.strength || {}, yearsExp: prof.yearsExp ?? null };
     // only when paired: the profile's details that the extension's My details can start from (nothing is saved there
@@ -1806,7 +1830,7 @@ async function route(req, res) {
     if (m === 'GET' && p === '/api/ext/hello') return json(res, 200, { app: 'lookout', paired, ...(paired ? { profile: { ...you, ...details() }, port: PORT, appearance: S.settings.appearance || null } : {}) });
     // An application the person approved in Approvals, for the page the extension is on: its prepared answers can then
     // fill the form's free-text questions, under every rule in extension/README.md.
-    if (m === 'GET' && p === '/api/ext/prepared') return json(res, 200, { prepared: agent.packageFor(String(url.searchParams.get('url') || ''), openProfile()) });
+    if (m === 'GET' && p === '/api/ext/prepared') return json(res, 200, { prepared: agent.packageFor(String(url.searchParams.get('url') || ''), openProfile(), String(url.searchParams.get('id') || '').slice(0, 40)) });
     // the page the extension read, shaped like any other posting
     const posting = b => {
       const pg = b?.page || {}; const s = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);

@@ -2989,12 +2989,14 @@ function renderApplying() {
   const open = (S.meta.profiles || []).find(x => x.active);
   $('#apWho').textContent = `${mode === 'auto' ? (s.applyPaused ? 'Apply for me, paused' : 'Apply for me') : 'Ask me first'}${(S.meta.profiles || []).length > 1 ? ` · for ${open?.label || 'this profile'}` : ''}`;
   hydrateIcons(f);
+  // whether the browser extension can do the filling and sending (this computer only: elsewhere the line stays hidden)
+  api('/api/access').then(a => { const l = $('#apExt'); if (!a?.ext) return; l.hidden = false; l.querySelector('.dot').classList.toggle('on', a.ext.paired && a.ext.auto); l.lastElementChild.innerHTML = extLine(a.ext); }).catch(() => { });
 }
 async function apSave(patch, msg = 'Saved') { try { await api('/api/settings', { method: 'POST', body: JSON.stringify(patch) }); await loadMeta(); renderApplying(); $('#apMsg').textContent = msg; } catch (e) { $('#apMsg').textContent = e.message; renderApplying(); } }
 $('#apMode').onclick = e => {
   const b = e.target.closest('button[data-v]'); if (!b || b.classList.contains('on')) return;
-  if (b.dataset.v === 'auto' && !confirm('Turn on Apply for me?\n\nYour own agent will fill in and send applications in your name, within the limits in this card. A sent application cannot be recalled. Some employers\' terms do not allow automated applications. Lookout\'s connector always stops at a sign-in or a bot check and hands that application to you.')) return;
-  apSave({ applyMode: b.dataset.v }, b.dataset.v === 'auto' ? 'Apply for me is on, within the limits below.' : 'Ask me first: everything waits in Approvals for you.');
+  if (b.dataset.v === 'auto' && !confirm('Turn on Apply for me?\n\nLookout\'s browser extension will fill in and send applications in your name, in your own browser, within the limits in this card. A sent application cannot be recalled. Some employers\' terms do not allow automated applications. It always stops at a sign-in or a bot check and hands that application to you.')) return;
+  apSave({ applyMode: b.dataset.v }, b.dataset.v === 'auto' ? 'Apply for me is on, within the limits below.' : 'Ask me first: everything waits in Approvals for you, and you press Submit.');
 };
 for (const k of Object.keys(AP_NUM)) $('#applyCard')[k]?.addEventListener('change', e => { if (e.target.value.trim() === '') return; apSave({ [k]: Number(e.target.value) }); });
 $('#apPause').onchange = e => apSave({ applyPaused: e.target.checked }, e.target.checked ? 'Paused: nothing is sent; ready applications wait in Approvals.' : 'Apply for me goes on.');
@@ -3101,6 +3103,10 @@ function wireWork(j, d) {
 // one role, with no conversation; the state shows the way a reputation look-up does (waiting, running, done, failed)
 const ROLE_RUN = { cv: { button: 'Make my CV for this role', doing: 'Making your CV', done: 'Your agent made the CV below', again: 'Make it again', anyway: 'Make my CV anyway', queued: 'Your CV is waiting its turn', what: 'a tailored CV and its PDF, from your profile only' },
   prepare: { button: 'Prepare this application', doing: 'Preparing this application', done: 'Your agent prepared this application. It waits in Approvals', again: 'Prepare it again', anyway: 'Prepare it anyway', queued: 'This application is waiting its turn', what: 'an evaluation, a tailored CV and its PDF, a cover letter if the posting asks for one, and answers to questions the posting lists. It never opens or sends the form' } };
+// with Apply for me on (not paused), the second button prepares and then sends through the browser (src/applysend.mjs)
+const PREP_AUTO = { button: 'Apply for me', doing: 'Preparing this application', again: 'Apply for me again', anyway: 'Apply for me anyway', queued: 'This application is waiting its turn',
+  what: 'an evaluation, a tailored CV and its PDF, a cover letter if the posting asks for one, and answers to questions the posting lists. Then Lookout opens the form in your browser, and its extension fills it, attaches the CV and presses Submit. It stops for you at a sign-in, a check or a question it cannot answer' };
+const pkgSaid = p => !p ? '' : p.state === 'sent' ? `Sent${p.sentAt ? ` ${agoLong(Date.parse(p.sentAt))}` : ''}` : p.state === 'sending' ? 'Lookout is filling and sending it in your browser' : p.state === 'needs' ? `It needs you: ${p.reason || 'see Approvals'}` : p.state === 'filled' ? 'Filled in your browser: check it and press Submit' : 'It waits in Approvals';
 const usd = n => `$${Number(n).toFixed(2)}`;
 async function loadRoleRuns(j, work) {
   const box = $('#runBox'); if (!box) return;
@@ -3108,17 +3114,21 @@ async function loadRoleRuns(j, work) {
   if (S.detailJob?.id !== j.id || $('#runBox') !== box) return;
   if (!work?.agent && !d.on) { box.innerHTML = ''; return; } // nothing connected: the box below says how to connect
   if (!d.on) { box.innerHTML = `<p class="fine work-none">Lookout can start your agent to make a CV for this role or prepare this application, with nothing to answer. <a class="link" href="#settings" data-to="runRow">Let Lookout start your agent</a> is off.</p>`; return; }
+  const autoOn = d.apply?.mode === 'auto' && !d.apply.paused;
   const one = kind => {
-    const x = d[kind]; const W = ROLE_RUN[kind]; const lim = `up to ${durShort(x.limits.minutes * 6e4)} and ${usd(x.limits.budgetUsd)}`;
+    const x = d[kind]; const W = kind === 'prepare' && autoOn ? PREP_AUTO : ROLE_RUN[kind]; const lim = `up to ${durShort(x.limits.minutes * 6e4)} and ${usd(x.limits.budgetUsd)}`;
+    // what sending needs: the extension paired and allowed to act by itself, said plainly with the place to fix it
+    const needs = kind === 'prepare' && autoOn && d.apply.ext && !(d.apply.ext.paired && d.apply.ext.auto) ? `<p class="rep-note">${extLine(d.apply.ext)}</p><p class="fine">Until then, Lookout opens the form and you fill it in.</p>` : '';
+    const pkg = kind === 'prepare' && d.apply?.package && x.state === 'saved' ? d.apply.package : null;
     if (x.state === 'queued') return `<div class="rep-wait"><span class="spin"></span><span><b>${W.queued}.</b> ${esc(d.program)} is on another task${x.ahead ? `, and ${fmt(x.ahead)} more ${x.ahead === 1 ? 'is' : 'are'} ahead of this one` : ''}. This starts by itself; you can carry on.</span><button type="button" class="btn sm" data-rr-cancel="${kind}">Cancel</button></div>`;
     if (x.state === 'running') return `<div class="rep-wait"><span class="spin"></span><span><b>${W.doing}.</b> Lookout started ${esc(d.program)} ${esc(agoLong(Date.parse(x.startedAt)))}, ${lim}.</span><button type="button" class="btn sm" data-rr-cancel="${kind}">Cancel</button></div>`;
     // held: Lookout's rules would hold the role back, or the agent stopped on a requirement. The reason shows first; the Anyway button is the person's override
     const stopped = x.state === 'ended'; const anyway = !!d.held || stopped;
     const btn = (label, primary) => `<button type="button" class="btn${primary ? ' primary' : ''} sm" data-rr="${kind}"${anyway ? ' data-rr-over="1"' : ''}${x.why ? ' disabled' : ''}>${anyway ? W.anyway : label}</button>`;
-    const said = x.state === 'saved' ? `<p class="fine"><b>${W.done}${kind === 'prepare' ? ` (<a class="link" href="#approvals">open Approvals</a>)` : ''}.</b> ${esc(repDay(x.endedAt))} at ${esc(repTime(x.endedAt))}${x.costUsd !== null ? `, ${usd(x.costUsd)} as reported by ${esc(d.program)}` : ''}.</p>`
+    const said = x.state === 'saved' ? `<p class="fine"><b>${kind === 'prepare' && pkg ? `Your agent prepared this application. ${esc(pkgSaid(pkg))}` : ROLE_RUN[kind].done}${kind === 'prepare' ? ` (<a class="link" href="#approvals">open Approvals</a>)` : ''}.</b> ${esc(repDay(x.endedAt))} at ${esc(repTime(x.endedAt))}${x.costUsd !== null ? `, ${usd(x.costUsd)} as reported by ${esc(d.program)}` : ''}.</p>`
       : ['timeout', 'error', 'ended', 'cancelled'].includes(x.state) ? `<p class="rep-note">${x.state === 'cancelled' ? '' : 'It did not finish. '}${esc(x.note || '')}</p>` : '';
     const off = !x.allowed ? ` <a class="link" href="#settings" data-to="runRow">Switch it on</a>.` : '';
-    return `${said}<div class="rep-ask">${btn(x.state === 'saved' ? W.again : W.button, x.state !== 'saved')}<div class="rep-ask-txt">${d.held ? `<p class="rep-note">${esc(d.held)} The choice is yours: your agent will do it if you ask.</p>` : stopped ? `<p class="fine">The choice is yours: ask again and your agent will do it without stopping.</p>` : ''}<p class="fine">${esc(d.program)} makes ${W.what}, ${lim}.</p>${x.why ? `<p class="fine">${esc(x.why)}${off}</p>` : ''}</div></div>`;
+    return `${said}<div class="rep-ask">${btn(x.state === 'saved' ? W.again : W.button, x.state !== 'saved')}<div class="rep-ask-txt">${d.held ? `<p class="rep-note">${esc(d.held)} The choice is yours: your agent will do it if you ask.</p>` : stopped ? `<p class="fine">The choice is yours: ask again and your agent will do it without stopping.</p>` : ''}<p class="fine">${esc(d.program)} makes ${W.what}, ${lim}.</p>${needs}${x.why ? `<p class="fine">${esc(x.why)}${off}</p>` : ''}</div></div>`;
   };
   box.innerHTML = `<details class="fold" data-part="runs"${S.runsOpen === false ? '' : ' open'}><summary>Your agent, started by Lookout<span class="sum">${esc(['cv', 'prepare'].map(k => d[k].state === 'running' ? `${ROLE_RUN[k].doing}…` : '').filter(Boolean).join(' ') || 'Nothing to answer: it does the task and stops')}</span></summary><div style="margin-top:12px">${one('cv')}${one('prepare')}</div></details>`;
   hydrateIcons(box);
@@ -3129,26 +3139,49 @@ async function loadRoleRuns(j, work) {
 }
 
 // Approvals: what the agent prepared and holds for the person, and the record of every form it filled
-const countApprovals = () => api('/api/approvals?n=1').then(d => { const n = d.waiting.length; $('#nApprovals').textContent = n ? fmt(n) : ''; if ($('#apprCount')) $('#apprCount').textContent = n ? fmt(n) : ''; }).catch(() => { });
+// the nav count: what waits for the person's yes, and what the browser extension stopped at for them
+const apprNeedN = d => d.waiting.length + (d.active || []).filter(x => x.status === 'needs').length;
+const countApprovals = () => api('/api/approvals?n=1').then(d => { const n = apprNeedN(d); $('#nApprovals').textContent = n ? fmt(n) : ''; if ($('#apprCount')) $('#apprCount').textContent = n ? fmt(n) : ''; }).catch(() => { });
+/** Whether Lookout's browser extension can do its part (src/applysend.mjs): one plain sentence, and a link to fix it. */
+function extLine(ext) {
+  if (!ext) return '';
+  if (!ext.paired) return 'The browser extension is not paired with Lookout yet, so nothing is filled or sent for you. <button type="button" class="link" data-to="extCard">Pair it</button>';
+  if (!ext.auto) return 'The browser extension is paired but not allowed to act by itself: in its panel or settings, switch on “Let Lookout fill and send forms by itself”. <button type="button" class="link" data-to="extCard">Browser extension</button>';
+  return 'The browser extension is paired and may act by itself.';
+}
+const APPR_STATE = { sending: ['Sending', ''], needs: ['Needs you', 'warn'], filled: ['Filled', 'good'] };
 async function renderApprovals() {
   let d; try { d = await api(`/api/approvals?n=${AG.recordAll ? 500 : 50}`); } catch (e) { $('#apprFull').innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
-  AG.appr = d;
-  $('#apprCount').textContent = d.waiting.length ? fmt(d.waiting.length) : ''; $('#nApprovals').textContent = d.waiting.length ? fmt(d.waiting.length) : '';
-  $('#apprRule').innerHTML = `Applying is set to <b>${d.rules.mode}</b>${d.rules.limits.paused && d.rules.mode === 'Apply for me' ? ', paused' : ''}. ${d.agent ? `Your agent: ${esc(d.agent.name)}.` : 'No agent is connected.'} <button type="button" class="link" data-to="applyCard">Applying settings</button>`;
-  const card = x => `<div class="card appr-card" data-appr="${esc(x.id)}"><div class="appr-row">${logo(x.company, x.domain)}<div style="min-width:0"><h3 class="r-title"><a href="#" data-review="${esc(x.jobId)}">${esc(x.title)}</a></h3><div class="r-sub"><span class="r-co">${esc(x.company)}</span>${x.place && x.place !== 'not stated' ? `<span class="r-loc">${esc(x.place)}</span>` : ''}</div>
+  AG.appr = d; const active = d.active || []; const need = apprNeedN(d);
+  $('#apprCount').textContent = need ? fmt(need) : ''; $('#nApprovals').textContent = need ? fmt(need) : '';
+  $('#apprRule').innerHTML = `Applying is set to <b>${d.rules.mode}</b>${d.rules.limits.paused && d.rules.mode === 'Apply for me' ? ', paused' : ''}. ${d.agent ? `Your agent: ${esc(d.agent.name)}.` : 'No agent is connected.'} <button type="button" class="link" data-to="applyCard">Applying settings</button>${d.extension ? `<br>${extLine(d.extension)}` : ''}`;
+  const head = x => `${logo(x.company, x.domain)}<div style="min-width:0"><h3 class="r-title"><a href="#" data-review="${esc(x.jobId)}">${esc(x.title)}</a></h3><div class="r-sub"><span class="r-co">${esc(x.company)}</span>${x.place && x.place !== 'not stated' ? `<span class="r-loc">${esc(x.place)}</span>` : ''}</div>`;
+  // waiting for the person: Approve hands it to the browser extension, which sends it (Apply for me) or fills it for them to send
+  const card = x => `<div class="card appr-card" data-appr="${esc(x.id)}"><div class="appr-row">${head(x)}
       <div class="made">${x.made.map(m => `<span class="tag">${esc(m)}</span>`).join('')}<span class="tag ai">Written by your agent, check it</span>${x.needs.map(m => `<span class="tag warn">${esc(m)}</span>`).join('')}${x.closed ? '<span class="tag closed">Closed</span>' : ''}</div>
       <p class="why">Here because: ${esc(x.reason)} Prepared by ${esc(x.agent)} ${esc(agoLong(Date.parse(x.at)))}.</p></div>
-    <div class="appr-acts"><a class="btn primary" href="${href(x.applyUrl)}" target="_blank" rel="noreferrer" data-approve="${esc(x.id)}">Approve and open the form</a><button type="button" class="btn" data-review="${esc(x.jobId)}">Review</button><button type="button" class="btn ghost danger" data-discard="${esc(x.id)}">Discard</button></div></div></div>`;
-  $('#apprFull').innerHTML = d.waiting.map(card).join(''); $('#apprFull').hidden = !d.waiting.length; $('#apprEmpty').hidden = !!d.waiting.length;
-  $('#apprEmptyText').textContent = d.agent ? 'When your agent prepares an application, with a tailored CV, a cover letter and the form\'s answers, it waits here until you approve it. With Apply for me on, only the ones outside your limits come here.' : 'Connect your own AI agent (Settings → AI) and it can prepare applications, with a tailored CV, a cover letter and the form\'s answers. Each waits here until you approve it.';
+    <div class="appr-acts"><button type="button" class="btn primary" data-approve="${esc(x.id)}">${d.sendsNow ? 'Approve and send' : 'Approve and fill'}</button><button type="button" class="btn" data-review="${esc(x.jobId)}">Review</button><button type="button" class="btn ghost danger" data-discard="${esc(x.id)}">Discard</button></div></div></div>`;
+  // in the browser's hands: sending, needs you (with the reason and the questions), filled (the person presses Submit)
+  // (a reason that lists the questions is cut at its colon: the questions follow as a list)
+  const said = x => x.status === 'needs' ? `${esc(x.hold?.questions?.length && x.hold.kind === 'questions' ? String(x.hold.reason || '').replace(/:\s[\s\S]*$/, ':') : x.hold?.reason || 'Lookout stopped on this form for you.')}`
+    : x.status === 'filled' ? 'Filled by Lookout in your browser. Check it and press Submit yourself.'
+    : x.openedAt ? `Lookout opened the form in your browser ${esc(agoLong(Date.parse(x.openedAt)))}; the extension is filling it${x.sendMode === 'send' ? ' and sends it' : ' for you to send'}.` : 'Waiting its turn: Lookout opens one form at a time.';
+  const activeCard = x => `<div class="card appr-card" data-appr="${esc(x.id)}" data-state="${esc(x.status)}"><div class="appr-row">${head(x)}
+      <div class="made"><span class="tag ${APPR_STATE[x.status][1]}">${APPR_STATE[x.status][0]}</span><span class="tag">${x.sendMode === 'send' ? 'Apply for me: Lookout presses Submit' : 'You press Submit'}</span>${x.closed ? '<span class="tag closed">Closed</span>' : ''}</div>
+      <p class="why">${said(x)}</p>${x.status === 'needs' && x.hold?.questions?.length ? `<ul class="reasons">${x.hold.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}</div>
+    <div class="appr-acts">${x.status === 'needs' ? `<button type="button" class="btn primary" data-retry="${esc(x.id)}">Try again</button>` : ''}${x.status !== 'sending' ? `<a class="btn" href="${href(x.applyUrl)}" target="_blank" rel="noreferrer">Open the form</a>` : ''}<button type="button" class="btn" data-review="${esc(x.jobId)}">Review</button><button type="button" class="btn ghost danger" data-discard="${esc(x.id)}">Discard</button></div></div></div>`;
+  const groups = [['Needs you', active.filter(x => x.status === 'needs')], ['Waiting for you', d.waiting], ['Filled: press Submit yourself', active.filter(x => x.status === 'filled')], ['Sending', active.filter(x => x.status === 'sending')]].filter(([, l]) => l.length);
+  $('#apprFull').innerHTML = groups.map(([t, l]) => `<div class="sub-h appr-h">${esc(t)} <span class="muted">${fmt(l.length)}</span></div>${l.map(x => x.status === 'waiting' ? card(x) : activeCard(x)).join('')}`).join('');
+  const any = d.waiting.length + active.length; $('#apprFull').hidden = !any; $('#apprEmpty').hidden = !!any;
+  $('#apprEmptyText').textContent = d.agent ? 'When your agent prepares an application, with a tailored CV, a cover letter and the form\'s answers, it waits here until you approve it. With Apply for me on, the browser extension sends it, and it shows here while it is sent or when it needs you.' : 'Connect your own AI agent (Settings → AI) and it can prepare applications, with a tailored CV, a cover letter and the form\'s answers. Each waits here until you approve it.';
   // the record
   const rec = d.record;
   // a record the agent stopped at for you, once you approved its package: it no longer reads as stopped
   const okd = x => !x.submitted && x.lookoutId ? (d.decided || []).find(p => p.status === 'approved' && p.jobId === x.lookoutId) : null;
-  const sent = x => x.submitted ? `Sent by ${x.submittedBy === 'agent' ? esc(x.agent || 'your agent') : 'you'}` : okd(x) ? `Approved by you ${esc(agoLong(Date.parse(okd(x).approvedAt)))}: yours to fill and send` : x.stoppedAt ? `Stopped: ${esc(x.stoppedAt)}` : 'Filled, not sent';
+  const sent = x => x.submitted ? `Sent by ${x.submittedBy === 'agent' || x.submittedBy === 'extension' ? esc(x.agent || 'your agent') : 'you'}` : x.by === 'extension' && !x.stoppedAt ? `Filled by ${esc(x.agent)}` : okd(x) ? `Approved by you ${esc(agoLong(Date.parse(okd(x).approvedAt)))}: yours to fill and send` : x.stoppedAt ? `Stopped: ${esc(x.stoppedAt)}` : 'Filled, not sent';
   $('#apprRecordN').textContent = d.recordTotal ? `${fmt(d.recordTotal)} form${d.recordTotal === 1 ? '' : 's'}` : '';
   $('#apprRecordList').innerHTML = rec.length ? rec.map(x => `<details class="rec"><summary><span><b>${esc(x.title || 'Application')}</b>${x.company ? ` · ${esc(x.company)}` : ''}<small>${esc(x.site)} · ${esc(agoLong(x.updatedAt))} · ${x.pages.length} page${x.pages.length === 1 ? '' : 's'}, ${fmt(x.pages.reduce((n, p) => n + p.fields.length, 0))} questions</small></span><span class="tag ${x.submitted || okd(x) ? 'good' : x.stoppedAt ? 'warn' : ''}">${sent(x)}</span></summary>
-      ${x.pages.map((p, i) => `<div class="sub-h" style="margin-top:12px">Page ${i + 1}</div><ul class="cv-lines">${p.fields.map(f => `<li><span>${esc(f.label || f.kind)}${f.required ? ' <span class="muted small">required</span>' : ''}<small>${f.recorded ? (f.value ? esc(f.value.length > 160 ? f.value.slice(0, 157) + '…' : f.value) : 'empty') : 'not recorded'}${f.by && f.by !== 'empty' && f.by !== 'unknown' ? ` · by ${f.by === 'agent' ? 'your agent' : 'you'}` : ''}</small></span></li>`).join('')}</ul>`).join('')}${x.note ? `<p class="fine">${esc(x.note)}</p>` : ''}</details>`).join('')
+      ${x.pages.map((p, i) => `<div class="sub-h" style="margin-top:12px">Page ${i + 1}</div><ul class="cv-lines">${p.fields.map(f => `<li><span>${esc(f.label || f.kind)}${f.required ? ' <span class="muted small">required</span>' : ''}<small>${f.recorded ? (f.value ? esc(f.value.length > 160 ? f.value.slice(0, 157) + '…' : f.value) : 'empty') : 'not recorded'}${f.by && f.by !== 'empty' && f.by !== 'unknown' ? ` · by ${f.by === 'agent' ? 'your agent' : f.by === 'extension' ? 'Lookout' : 'you'}` : ''}</small></span></li>`).join('')}</ul>`).join('')}${x.note ? `<p class="fine">${esc(x.note)}</p>` : ''}</details>`).join('')
     + (d.recordTotal > rec.length ? `<p class="fine">Showing ${fmt(rec.length)} of ${fmt(d.recordTotal)}, newest first. <button type="button" class="link" id="recAll">Show ${d.recordTotal > 500 ? 'the latest 500' : `all ${fmt(d.recordTotal)}`}</button></p>` : '')
     : '<p class="muted" style="margin:0">Nothing yet. Each form your agent fills, sends or stops at is listed here.</p>';
   // approved, sent and discarded packages
@@ -3159,7 +3192,9 @@ async function renderApprovals() {
   }
   hydrateIcons($('#v-approvals'));
   const act = (id, action) => api('/api/approvals/' + encodeURIComponent(id), { method: 'POST', body: JSON.stringify({ action }) });
-  $$('[data-approve]').forEach(a => a.addEventListener('click', () => { act(a.dataset.approve, 'approve').then(() => { toast('Approved. The form is open in your browser: with the extension, Fill this form can use the prepared answers.'); renderApprovals(); }).catch(e => toast(e.message)); }));
+  // Approve: Lookout opens the form in your browser (one at a time) and the extension fills it, and in Apply for me sends it
+  $$('[data-approve]').forEach(b => b.addEventListener('click', () => { b.disabled = true; act(b.dataset.approve, 'approve').then(x => { toast(x.sendMode === 'send' ? 'Approved. Lookout opens the form in your browser, and the extension fills and sends it.' : 'Approved. Lookout opens the form in your browser and the extension fills it. You check it and press Submit.'); renderApprovals(); }).catch(e => { b.disabled = false; toast(e.message); }); }));
+  $$('[data-retry]').forEach(b => b.onclick = async () => { b.disabled = true; try { await act(b.dataset.retry, 'retry'); toast('Lookout opens the form again in your browser.'); renderApprovals(); } catch (e) { b.disabled = false; toast(e.message); } });
   $$('[data-discard]').forEach(b => b.onclick = async () => { try { await act(b.dataset.discard, 'discard'); renderApprovals(); toast('Discarded', { undo: async () => { await act(b.dataset.discard, 'undo'); renderApprovals(); } }); } catch (e) { toast(e.message); } });
   $$('[data-undo]').forEach(b => b.onclick = async () => { try { await act(b.dataset.undo, 'undo'); renderApprovals(); } catch (e) { toast(e.message); } });
   $$('#v-approvals [data-review]').forEach(b => b.onclick = e => { e.preventDefault(); AG.openWork = b.dataset.review; AG.scrollWork = true; openRoleFrom(b.dataset.review, 60); });

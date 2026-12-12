@@ -160,3 +160,10 @@ input[type=checkbox]:checked::after{background:var(--primary-ink);transform:tran
 body.page{border-color:var(--line2);background:var(--panel)}
 body.page .top{background:var(--bg)}
 /* ════════ end polish pass ════════ */
+/* acting by itself (autoapply.js): the one switch, and an application in progress on this tab */
+.allow-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:14px 0 0;cursor:pointer}
+.allow-row span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.allow-row small{color:var(--text3);font-size:.86em;line-height:1.4}
+.run-box{margin:0 0 12px}
+.run-box .lab{margin-top:6px}
+.run-box ul{margin:6px 0 0;padding-left:18px;font-size:.92em}

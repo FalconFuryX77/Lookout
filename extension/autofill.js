@@ -540,7 +540,10 @@ export async function formAgent(cmd, arg = {}) {
   const out = (f, status) => {
     const unrecorded = f.cls === 'never' || f.cls === 'left' || f.type === 'password';
     const v = unrecorded ? null : current(f);
-    return { key: f.key, sig: sig(f), label: f.label, kind: f.kind, cls: f.cls, how: f.how, score: f.score, type: f.type, required: !!f.required, status: status || '',
+    // empty: whether anything is in the field, without its value (so a required question left open is seen, even one
+    // whose value is never read out, such as a personal question)
+    let empty = true; try { empty = !String(current(f) ?? '').trim(); } catch { }
+    return { key: f.key, sig: sig(f), label: f.label, kind: f.kind, cls: f.cls, how: f.how, score: f.score, type: f.type, required: !!f.required, status: status || '', empty,
       value: v === null ? null : String(v).slice(0, 4000), recorded: !unrecorded, filledByLookout: S.ever.has(f.el), changedByYou: S.ever.has(f.el) && !(S.filled.has(f.el) && S.filled.get(f.el) === current(f)),
       options: f.type === 'select' || f.type === 'radio' || f.type === 'buttons' || f.type === 'checkbox' ? f.options.filter(o => !isPlaceholder(o.text)).slice(0, 60).map(o => o.text.slice(0, 120)) : [] };
   };
