@@ -7,6 +7,7 @@ import { extractSkills, skillInfo } from './lib/skills.mjs';
 import { fit } from './lib/filters.mjs';
 import { profileSiteOf } from './profiles.js';
 import { formPanel } from './fill-panel.js';
+import { withProfile } from './records.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -56,6 +57,9 @@ if (hello?.paired) {
   status(`Connected · ${hello.profile.label}`, 'on');
   // for when Lookout is closed: only what the skills comparison needs (never the contact details hello also carries)
   { const p = hello.profile; chrome.storage.local.set({ profile: { label: p.label, name: p.name, skills: p.skills, strength: p.strength, yearsExp: p.yearsExp }, profileAt: Date.now() }); }
+  // My details fills itself from the Lookout profile: every box still empty, never one you typed. Nothing to press.
+  { const cur = (await chrome.storage.local.get({ details: {} })).details; const w = withProfile(cur, hello.profile);
+    if (w.added.length) { await chrome.storage.local.set({ details: w.values, detailsAt: Date.now() }); await (await formCtl).reload?.(); } }
   if (hello.appearance) chrome.storage.local.set({ look: hello.appearance }); // the app's look (look.js applies it)
   try { render(await call('/api/ext/compare', { page }), true); }
   catch (e) { say(esc(e.message)); }

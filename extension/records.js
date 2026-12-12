@@ -31,7 +31,7 @@ export function cleanDetails(values) {
 /** Details from the Lookout profile (what /api/ext/hello returns once paired: name, skills, years of experience, email,
  *  phone, links, degree, graduation year, and the headline, education and experience lines), for the boxes of My
  *  details that are still empty. Education and experience are free lines with no fixed shape, so they are not split
- *  into school or employer. Nothing is saved until you press Save. */
+ *  into school or employer. */
 export function fromProfile(profile) {
   if (!profile) return {};
   const out = {}; const name = String(profile.name || '').trim();
@@ -41,6 +41,16 @@ export function fromProfile(profile) {
   for (const k of ['email', 'phone', 'linkedin', 'github', 'portfolio', 'degree', 'gradYear']) if (profile[k]) out[k] = String(profile[k]);
   if (Array.isArray(profile.otherLinks) && profile.otherLinks[0]) out.otherLink = String(profile.otherLinks[0]);
   return out;
+}
+
+/** My details with the Lookout profile's values put into every box that is still empty: what you typed always stays.
+ *  Pairing with Lookout is enough; there is nothing to press. Returns the details to keep and the keys that were added. */
+export function withProfile(details, profile) {
+  const cur = details || {}; const from = fromProfile(profile);
+  const added = Object.keys(from).filter(k => cur[k] === undefined || cur[k] === '');
+  if (!added.length) return { values: cur, added };
+  const { values } = cleanDetails({ ...cur, ...Object.fromEntries(added.map(k => [k, from[k]])) });
+  return { values, added: added.filter(k => values[k] !== undefined) };
 }
 
 // ------------------------------------------------------------------ the record of what a form asked

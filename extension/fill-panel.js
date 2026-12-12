@@ -102,7 +102,7 @@ const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
  * `agent`: an approved application's prepared answers, or a function that fetches them when Fill this form is clicked.
  */
 export async function formPanel({ tab, box, agent = null, onState = () => {} }) {
-  const ctl = { state: 'none', job: {}, app: null, setJob };
+  const ctl = { state: 'none', job: {}, app: null, setJob, reload: async () => { saved = await store.get(); render(); } };
   let pages = [], last = null; // what the reader found, and the result of the last fill
   try { pages = await run(tab.id, 'scan'); }
   catch { ctl.state = 'unreadable'; box.innerHTML = ''; onState(ctl.state); return ctl; } // the job part of the panel says so already

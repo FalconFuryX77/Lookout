@@ -1,5 +1,5 @@
 import { KINDS, GROUPS } from './vocab.js';
-import { cleanDetails, fromProfile } from './records.js';
+import { cleanDetails, fromProfile, withProfile } from './records.js';
 import { askedHtml, wireAsked, esc } from './fill-panel.js';
 
 const $ = s => document.querySelector(s);
@@ -40,10 +40,14 @@ let store = await chrome.storage.local.get({ details: {}, applications: [], prof
 for (const [k, v] of Object.entries(store.details)) if (form.elements[k]) form.elements[k].value = v;
 prefill(store.profile);
 
-function prefill(profile) {
+async function prefill(profile) {
   const from = fromProfile(profile); const used = [];
   for (const [k, v] of Object.entries(from)) { const el = form.elements[k]; if (el && !el.value && !store.details[k]) { el.value = v; used.push(FIELDS.find(x => x.key === k)?.label || k); } }
-  if (used.length) { const n = $('#prefillNote'); n.hidden = false; n.textContent = `Filled from your Lookout profile: ${used.join(', ')}. Check them, then press Save my details.`; }
+  if (used.length) {
+    const w = withProfile(store.details, profile);
+    if (w.added.length) { await chrome.storage.local.set({ details: w.values, detailsAt: Date.now() }); store.details = w.values; }
+    const n = $('#prefillNote'); n.hidden = false; n.textContent = `Taken from your Lookout profile and saved: ${used.join(', ')}. Change anything below and press Save my details.`;
+  }
 }
 
 $('#saveDetails').onclick = async () => {

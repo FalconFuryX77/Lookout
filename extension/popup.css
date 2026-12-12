@@ -44,7 +44,8 @@
 *{box-sizing:border-box}
 html,body{margin:0}
 body{width:380px;min-height:120px;background:var(--bg);color:var(--text);font:var(--fs)/1.5 var(--sans);-webkit-font-smoothing:antialiased}
-body.page{width:auto;max-width:520px;margin:24px auto;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+body.page{width:auto;max-width:520px;margin:24px auto;border:1px solid var(--line);border-radius:14px}
+body.page .top{border-radius:13px 13px 0 0}
 a{color:inherit}
 .top{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
 .top b{font-weight:650;letter-spacing:-.01em}
