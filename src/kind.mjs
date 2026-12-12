@@ -120,7 +120,7 @@ const BARE = [
   ['IT & Support', /\b(it|information technology|technology|tech|systems|helpdesk|service desk|support|servicenow|m365|microsoft 365|intune|jira|atlassian|okta)\b/, 'desk'],
   ['Software Engineering', /\b(software|sw|web|digital|technology|tech|integration|game|games|gaming|api|apis|sdk|computer)\b/, 'eng'],
   ['Data Analytics', /\b(analytics|business intelligence|insights)\b/, 'boss'],
-  ['Software Engineering', /\b(software|sw|engineering|technology|it|cloud|data engineering|data platform|devops|security|machine learning|ai)\b/, 'boss'],
+  ['Software Engineering', /\b(software|sw|engineering|technology|it|cloud|data engineering|data platform|devops|security|machine learning|artificial intelligence|ml|ai|genai|generative ai|llms?)\b/, 'boss'],
 ];
 // Rule E: business words; with a desk or boss job noun they make the role business work
 const NOT_LEAN = /\b(adoption|deployment strateg\w+|operations|strategy|strategic|planning|planner|policy|regulatory|transformation|enablement|partnerships?|commercial|revenue|business(?! (?:analyst|systems|intelligence|applications?))|sales|customer|people|workforce|supply|procurement|events?|marketing|growth|finance|financial|risk|compliance|audit|governance|legal|program|portfolio|change management|(?<!model |ai |ml |llm )training|(?<!machine |deep |reinforcement |robot |federated )learning|communications|content|community|brand|delivery|account|client|merchant|payments operations|fraud|kyc|kyb|aml|investigat\w+|claims|underwriting|pricing|real estate|facilities|hospitality|retail|store)\b/;

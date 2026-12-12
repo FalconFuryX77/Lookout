@@ -511,7 +511,7 @@ try {
   const smId = smSaved.data?.id || smSaved.data?.job?.id;
   const fyAll = await A.call('for_you', { per: 100 });
   const smRole = await A.call('get_role', { role_id: smId });
-  check('a posting for 2028 and 2029 graduates is set aside for a 2027 graduate: it is not in the agent\'s for_you, and get_role says why and not to prepare it', smId && !fyAll.data.roles.some(r => r.id === smId) && /graduating in 2028 or 2029\. Your profile says 2027/.test(smRole.data?.setAsideByRules || '') && /Do not prepare/.test(smRole.data.setAsideByRules), `${smId} | ${smRole.data?.setAsideByRules || smRole.text.slice(0, 160)}`);
+  check('a posting for 2028 and 2029 graduates is set aside for a 2027 graduate: it is not in the agent\'s for_you, and get_role says why, and that the person may still ask for it', smId && !fyAll.data.roles.some(r => r.id === smId) && /graduating in 2028 or 2029\. Your profile says 2027/.test(smRole.data?.setAsideByRules || '') && /not a stop/.test(smRole.data.setAsideByRules), `${smId} | ${smRole.data?.setAsideByRules || smRole.text.slice(0, 160)}`);
   check('...and the board\'s name became the company\'s own: Northwind', smRole.data?.company?.name === 'Northwind' || smRole.data?.company === 'Northwind' || /"company": "Northwind"/.test(smRole.text), smRole.text.slice(0, 120));
   check('for_you says per role its outcome and why; a close call names its open fact', fyAll.data.roles.every(r => r.outcome === 'fit' || (r.outcome === 'close call' && r.why?.every(w => typeof w === 'string' && w))), JSON.stringify(fyAll.data.roles.find(r => r.outcome === 'close call') || {}).slice(0, 200));
   // a fit came back with no reasons at all (2026-12-11): every role now says why in words, how its years

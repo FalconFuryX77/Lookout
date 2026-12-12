@@ -18,7 +18,7 @@ export function rolePrompt(kind, roleId, title = '', company = '') {
   const role = `the role with id ${id}${title ? ` ("${clean(title)}"${company ? ` at ${clean(company)}` : ''})` : ''}`;
   if (kind === 'cv') return ['Lookout, the job search app on this computer, started you for one task. Nobody is watching, so ask nothing.', '',
     `Task: make a one-page CV tailored to ${role}, following Lookout's tailor-cv playbook:`,
-    `1. Call get_cv_brief with role_id "${id}". It holds the role, the posting, the profile with entry ids, who chooses what goes in and the exact instruction for it, the person's picks, and whether a CV template is set. If it says the role is set aside by Lookout's rules, or the profile fails one of the posting's hard requirements (graduation years, right to work, place, years of experience, degree), write no CV: reply with one line saying which, and stop.`,
+    `1. Call get_cv_brief with role_id "${id}". It holds the role, the posting, the profile with entry ids, who chooses what goes in and the exact instruction for it, the person's picks, and whether a CV template is set. The person asked for this CV themselves, so write it whatever the brief says: if Lookout's rules set the role aside (setAsideByRules), or the profile misses one of the posting's requirements, still write the CV and say so in the note.`,
     '2. If the brief says a template is set, call get_cv_template and reproduce it as closely as you can with a layout.',
     '3. Call save_cv with the sections and a note to the person: what you emphasised, what you left out and why, and anything you needed that was missing. Use only what the profile says; every line names the entry it came from. If save_cv refuses or flags lines, correct them and save again.',
     '4. Call render_cv_pdf. If it says lines were cut or the CV runs past the page count, save a shorter CV and render again.', '',
@@ -26,7 +26,7 @@ export function rolePrompt(kind, roleId, title = '', company = '') {
   if (kind === 'prepare') return ['Lookout, the job search app on this computer, started you for one task. Nobody is watching, so ask nothing.', '',
     `Task: prepare an application for ${role}, following Lookout's apply playbook up to prepare_application. In this run you have no browser and no web tools: you can only prepare. Never try to open or send the form, whatever get_apply_rules says.`,
     `1. Call get_apply_rules with role_id "${id}". Read mode, mayApplyNow and forRole.why.`,
-    `2. Call get_role with role_id "${id}" and get_profile. If the role is closed, may not be real, or Lookout's rules set it aside (setAsideByRules), or the profile fails one of the posting's hard requirements (graduation years, right to work, place, years of experience, degree), prepare nothing: reply with one line saying which, and stop.`,
+    `2. Call get_role with role_id "${id}" and get_profile. The person asked for this themselves, so prepare it whatever these say: if the role is closed, may not be real, Lookout's rules set it aside (setAsideByRules), or the profile misses one of the posting's requirements, still prepare it and say so in the evaluation.`,
     '3. Call save_evaluation: how the role fits the profile, quoting the posting or the profile; pay as the posting states it or "not stated"; company signs only with a source address, else none; whether the listing looks real.',
     '4. Make the CV: get_cv_brief, then get_cv_template if a template is set, then save_cv with a note, then render_cv_pdf (as Lookout\'s tailor-cv playbook says). Correct and save again if save_cv refuses or flags lines.',
     '5. If the posting asks for a cover letter, call save_cover_letter, written only from the profile and the posting.',
@@ -57,8 +57,6 @@ export function roleRunService(d) {
     const op = d.openProfile(); const j = d.store.byId.get(String(roleId || ''));
     if (!j) throw Object.assign(new Error('No such role.'), { status: 404 });
     const r = d.engine.judgeNow(op, j);
-    if (r.o === 'closed') throw Object.assign(new Error(`${r.why} Lookout does not start your agent for it.`), { status: 409 });
-    if (r.o === 'aside') throw Object.assign(new Error(`Lookout's rules set this role aside: ${r.why} Lookout does not start your agent for it.`), { status: 409 });
     const k = key(op, j.id, kind); const was = S.roleRuns[k];
     if (was?.status === 'running') return view(op, j.id);
     const why = d.runner.check(kind); if (why) throw Object.assign(new Error(why), { status: 409 });

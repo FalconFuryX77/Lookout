@@ -310,6 +310,7 @@ try {
   const cl = (title, o = {}) => K.classify({ title, ...o });
   const sure = (n, where = 'required') => n.map(name => ({ name, where, sure: true }));
   const expect = (label, cases) => { const bad = cases.filter(([t, cs, kind, o]) => { const r = cl(t, o); return r.cs !== cs || (kind && r.kind !== kind); }).map(([t, cs, kind, o]) => { const r = cl(t, o); return `${t}: ${r.kind} ${r.cs} (want ${kind || ''} ${cs})`; }); check(label, !bad.length, bad.join(' ; ')); };
+  expect('a director, head or VP of artificial intelligence is AI / ML work, and a business word still wins', [['Director of Artificial Intelligence', true, 'AI / ML'], ['Head of Generative AI', true, 'AI / ML'], ['VP of ML', true, 'AI / ML'], ['Director of AI Sales', false, 'Sales']]);
   // R-4.2-01 the list of kinds: one list, every kind computing or not
   check('kinds (R-4.2-01): one list in the server and the app, the field is called "Computing" (D5)', FIELDS === CLIENT_FIELDS && FIELDS.Computing.includes('Tech Consulting') && !('Software & IT' in FIELDS));
   check('kinds (R-4.2-01): Chip Design, Robotics & Autonomy, Solutions & Pre-sales and Technical Program / Product are computing kinds; Robotics left Core Engineering', ['Chip Design', 'Robotics & Autonomy', 'Solutions & Pre-sales', 'Technical Program / Product'].every(k => FIELDS.Computing.includes(k)) && !FIELDS['Core Engineering'].includes('Robotics'));
