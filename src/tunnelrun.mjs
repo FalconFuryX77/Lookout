@@ -28,7 +28,10 @@ export function tunnelProgramFor(url) {
 export const ngrokArgs = (port, url) => ['http', String(Number(port)), '--url', `https://${new URL(url).hostname.toLowerCase()}`, '--log', 'stdout', '--log-format', 'logfmt'];
 
 /** Where ngrok is on this computer: { how: 'exe', file } or { how: 'node', file, node }, or null. */
-export function findNgrok({ env = process.env, platform = process.platform, exists = fs.existsSync, read, where, readdir = d => fs.readdirSync(d) } = {}) {
+// A program installed from the Microsoft Store is an "app execution alias" (in WindowsApps): Windows runs it, but
+// existsSync says no, so the link itself is looked at too.
+const there = p => { if (fs.existsSync(p)) return true; try { fs.lstatSync(p); return true; } catch { return false; } };
+export function findNgrok({ env = process.env, platform = process.platform, exists = there, read, where, readdir = d => fs.readdirSync(d) } = {}) {
   // test mode never looks for the real program: only a stand-in named by LOOKOUT_TUNNEL_PROGRAM
   if (env.LOOKOUT_OFFLINE === '1') {
     const t = env.LOOKOUT_TUNNEL_PROGRAM; if (!t || !exists(t)) return null;
