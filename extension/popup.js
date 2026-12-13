@@ -34,7 +34,7 @@ if (!tab || !/^https?:/.test(tab.url || '')) { status('', ''); say('Open a job p
 const site = profileSiteOf(tab.url);
 if (site) { await profilePage(site); throw new Error('profile page'); }
 // an application form on the page: "Fill this form" goes first; the job comparison follows
-$('#main').innerHTML = '<div id="runBox"></div><div id="formBox"></div><div id="jobBox"><p class="muted pad">Reading this page…</p></div>';
+$('#main').innerHTML = '<div id="runBox"></div><div id="formBox"></div><div id="agentBox"></div><div id="jobBox"><p class="muted pad">Reading this page…</p></div>';
 // an application Lookout is filling or sending on this tab by itself (autoapply.js): its state comes first
 await showRun();
 async function showRun() {
@@ -55,7 +55,32 @@ const settle = () => {
   const form = formState === 'form' || formState === 'filled';
   if ((form || formState === 'gate') && page && !page.looksLikeJob) $('#jobBox').hidden = true;
   if (form) $('#save')?.classList.remove('primary');
+  agentRow();
 };
+// "Have my agent fill this" (src/formhands.mjs): on any form page, once paired. The person's agent reads the form,
+// answers it from the profile, the CV and any prepared package, and goes through its steps. It stops before Submit unless
+// the application came through Apply for me. It needs the permission to act on pages, because the form's next step is a
+// new page.
+let agentPaired = false;
+function agentRow() {
+  const box = $('#agentBox'); if (!box) return;
+  const form = formState === 'form' || formState === 'filled';
+  if (!form || !agentPaired || $('#runBox').innerHTML) { box.innerHTML = ''; return; }
+  if (box.querySelector('#agentFill')) return;
+  box.innerHTML = '<div class="acts"><button id="agentFill">Have my agent fill this</button></div><p class="msg" id="agentMsg"></p>';
+  $('#agentFill').onclick = async e => {
+    const msg = t => { $('#agentMsg').textContent = t; };
+    e.target.disabled = true;
+    if (chrome.permissions && !(await isAllowed())) {
+      let ok = false; try { ok = await chrome.permissions.request({ origins: ['https://*/*'] }); } catch { }
+      if (!ok) { msg('Your agent needs "Let Lookout fill and send forms by itself" to move through the form\'s pages. Switch it on below, then try again.'); e.target.disabled = false; return; }
+    }
+    msg('Asking Lookout to start your agent…');
+    let r = null; try { r = await chrome.runtime.sendMessage({ lookout: 'agentFill', tabId: tab.id }); } catch (err) { r = { agent: false, why: String(err?.message || err) }; }
+    if (r?.agent) msg(r.session?.mayPressSubmit ? 'Your agent is filling this form and sends it (Apply for me). Watch the line at the top of the page.' : 'Your agent is filling this form. It stops before Submit: check it and press Submit yourself.');
+    else { msg(r?.why || 'Lookout could not start your agent.'); e.target.disabled = false; }
+  };
+}
 // agent: asked only when Fill this form is clicked: an application approved in Lookout's Approvals for this page
 const preparedFor = async () => { try { return (await call(`/api/ext/prepared?url=${encodeURIComponent(tab.url)}`)).prepared || null; } catch { return null; } };
 const formCtl = formPanel({ tab, box: $('#formBox'), agent: preparedFor, onState: s => { formState = s; settle(); } });
@@ -71,6 +96,7 @@ const auto = canAsk ? await isAllowed() : false;
 try { hello = await call(`/api/ext/hello${canAsk ? `?auto=${auto ? 1 : 0}` : ''}`); } catch { /* not running */ }
 if (hello?.paired) {
   status(`Connected · ${hello.profile.label}`, 'on');
+  agentPaired = true; agentRow();
   // "Let Lookout fill and send forms by itself", at the foot of the panel
   if (canAsk) { $('#main').insertAdjacentHTML('beforeend', '<div id="allowBox"></div>'); allowRow($('#allowBox')).catch(() => { }); }
   // for when Lookout is closed: only what the skills comparison needs (never the contact details hello also carries)

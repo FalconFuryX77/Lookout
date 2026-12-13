@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lookout",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Compare a job page with your Lookout profile, save the role, and fill and send the applications you ask Lookout for, from details kept on this computer.",
   "action": {
     "default_title": "Compare this job with Lookout",
@@ -11,7 +11,7 @@
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
   "background": { "service_worker": "background.js", "type": "module" },
   "options_ui": { "page": "options.html", "open_in_tab": true },
-  "permissions": ["activeTab", "scripting", "storage", "declarativeContent"],
+  "permissions": ["activeTab", "scripting", "storage", "declarativeContent", "alarms"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
   "optional_host_permissions": ["https://*/*"]
 }

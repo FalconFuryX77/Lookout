@@ -103,8 +103,8 @@ try {
   const WANT = ['for_you', 'search_roles', 'get_role', 'get_company', 'get_profile', 'get_contact_details', 'save_evaluation', 'get_cv_brief', 'get_cv_template', 'save_cv', 'cv_picks', 'save_cover_letter', 'save_answers', 'prepare_application', 'get_apply_rules', 'record_application', 'set_stage', 'add_note', 'render_cv_pdf', 'reputation_requests', 'get_reputation_brief', 'save_reputation', 'get_tuning_brief', 'save_tuning_review', 'get_playbook'];
   check('tools/list has every tool, once, with a name, title and description', WANT.every(n => names.includes(n)) && new Set(names).size === names.length && tools.every(t => /^[A-Za-z0-9_.-]{1,128}$/.test(t.name) && t.description?.length > 40 && t.title) && !lt.result.nextCursor, names.join(', '));
   const GONE = ['roles_to_judge', 'submit_verdicts', 'get_resume_check', 'save_resume_check'];
-  // 35: the 30 before, the tuning review's two, and the CV brief, the CV template and the picks for one role's CV
-  check('no tool judges roles or reads the résumé: the 35 tools are exactly these (R-4.7-10, R-4.4; the tuning review\'s two tools added, R-4.7-06; the CV work\'s three)', names.length === 35 && GONE.every(n => !names.includes(n)) && !/judge|verdicts|résumé reading|resume_check/i.test(tools.map(t => `${t.name} ${t.description}`).join(' ').replace(/one-word suggestion/g, '')), names.join(', '));
+  // 35: the 30 before, the tuning review's two, and the CV brief, the CV template and the picks for one role's CV; 43 since 2026-12-13 with the eight form tools (src/formhands.mjs)
+  check('no tool judges roles or reads the résumé: the 35 tools are exactly these (R-4.7-10, R-4.4; the tuning review\'s two tools added, R-4.7-06; the CV work\'s three; the eight form tools)', names.length === 43 && GONE.every(n => !names.includes(n)) && !/judge|verdicts|résumé reading|resume_check/i.test(tools.map(t => `${t.name} ${t.description}`).join(' ').replace(/one-word suggestion/g, '')), names.join(', '));
   const probs = tools.flatMap(t => schemaProblems(t.inputSchema, t.name).concat(t.inputSchema?.type === 'object' ? [] : [`${t.name}: not type object`]));
   check('...and every input schema is valid JSON Schema (2020-12 keywords, types, required names that exist)', probs.length === 0, probs.slice(0, 5).join('; '));
   const bad1 = await A.rawLine('{"jsonrpc":"2.0","id":7,"method":');
@@ -198,7 +198,8 @@ try {
   const cl = await A.call('save_cover_letter', { role_id: ids.rich, text: 'Dear Quillfeather Labs team, I would like to apply for the Software Engineering Intern role. Your posting asks for Python and SQL, which I used at Quillfeather Labs.' });
   const ans = await A.call('save_answers', { role_id: ids.rich, answers: [{ question: 'Why do you want to work here?', answer: 'Your team builds the tools I used in my internship.', source: 'experience:0' }, { question: 'What is your notice period?', answer: '', source: 'needs you' }] });
   check('save_cover_letter and save_answers are kept for the role; an answer the profile cannot give is marked as needing the person', !cl.err && cl.data.words > 20 && !ans.err && ans.data.answers === 2 && ans.data.needPerson === 1);
-  const prep = await A.call('prepare_application', { role_id: ids.rich, reason: 'Ask me first is on.' });
+  // form_seen: this agent read the form in its own browser (Approve is offered only for a form that was read, 2026-12-13)
+  const prep = await A.call('prepare_application', { role_id: ids.rich, reason: 'Ask me first is on.', form_seen: true });
   const appr = (await api(B, '/api/approvals')).data;
   check('prepare_application puts the package in Approvals, with what was prepared and the reason', !prep.err && appr.waiting.length === 1 && appr.waiting[0].jobId === ids.rich && appr.waiting[0].reason === 'Ask me first is on.' && appr.waiting[0].made.includes('Tailored CV') && appr.waiting[0].made.includes('Cover letter') && appr.waiting[0].needs.length === 2, JSON.stringify(appr.waiting[0] || {}).slice(0, 300));
   const work = (await api(B, `/api/work/${encodeURIComponent(ids.rich)}`)).data.work;
@@ -540,7 +541,7 @@ try {
     await api(B, '/api/settings', { applyMode: 'ask', applyDaily: 5, applyFirstN: 0, applyPaused: false });
     await A.call('save_cv', { role_id: X.id, sections: [{ heading: 'Experience', lines: [{ text: 'Built a Python service that loads 2 million rows a day into PostgreSQL', from: 'experience:0' }] }] });
     await A.call('save_answers', { role_id: X.id, answers: [{ question: 'Why do you want to work here?', answer: 'Your team builds the tools I used.', source: 'experience:0' }] });
-    const pX = await A.call('prepare_application', { role_id: X.id, reason: 'Ask me first is on.' });
+    const pX = await A.call('prepare_application', { role_id: X.id, reason: 'Ask me first is on.', form_seen: true });
     const wX = await pkg(X.id); const listX0 = (await eget('/api/ext/sending')).data.apps;
     check('Ask me first: a prepared package waits for the person, and the extension is given nothing for it', pX.data?.state === 'waiting' && wX?.status === 'waiting' && !listX0.some(a => a.id === wX.id), JSON.stringify(pX.data).slice(0, 160));
     const o0 = opens();
@@ -590,7 +591,7 @@ try {
     // the day's limit and the pause
     await A.call('save_answers', { role_id: V.id, answers: [{ question: 'Why us?', answer: 'The tools.', source: 'experience:0' }] });
     await api(B, '/api/settings', { applyDaily: sentBefore + 1 });
-    const pV = await A.call('prepare_application', { role_id: V.id, reason: 'Today\'s limit is reached.' });
+    const pV = await A.call('prepare_application', { role_id: V.id, reason: 'Today\'s limit is reached.', form_seen: true });
     check('the day\'s limit: with it reached, a package waits in Approvals instead of being sent', pV.data?.state === 'waiting' && (await pkg(V.id)).status === 'waiting', JSON.stringify(pV.data?.state));
     await api(B, '/api/settings', { applyDaily: 100 });
     const vA = await api(B, `/api/approvals/${(await pkg(V.id)).id}`, { action: 'approve' });

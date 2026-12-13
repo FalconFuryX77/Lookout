@@ -55,7 +55,12 @@ export const RUN_DEFAULTS = { on: false, program: 'claude', perDay: 10, minutes:
 //   - a CV alone (brief, template, save, render, perhaps a second save and render): 8 minutes and $0.75.
 // The person's own numbers stay the ceiling: once they set "Longest a run may take" or "Most a run may spend"
 // themselves, no kind may go above them (limitsFor).
-export const KIND_LIMITS = { tuning: { minutes: 15, budgetUsd: 1.5 }, prepare: { minutes: 10, budgetUsd: 1 }, cv: { minutes: 8, budgetUsd: 0.75 } };
+//   - filling a form with the extension as its hands (src/formhands.mjs, "apply"): a read, a fill and a read again per
+//     step, waits for pages, perhaps a wait for the person at a sign-in; many short turns, each carrying the form's
+//     fields again: 15 minutes, $1.50 and 80 turns (an estimate, not measured on a real careers site).
+export const KIND_LIMITS = { tuning: { minutes: 15, budgetUsd: 1.5 }, prepare: { minutes: 10, budgetUsd: 1 }, cv: { minutes: 8, budgetUsd: 0.75 }, apply: { minutes: 15, budgetUsd: 1.5 } };
+// turns, where the shared MAX_TURNS is too few
+export const KIND_TURNS = { apply: 80 };
 /** The time and spending limits of one run of this kind, from the shared settings s. { minutes, budgetUsd, own } */
 export function limitsFor(purpose, s = RUN_DEFAULTS) {
   const k = KIND_LIMITS[purpose]; if (!k) return { minutes: s.minutes, budgetUsd: s.budgetUsd, own: false };
@@ -80,8 +85,11 @@ export const PURPOSES = {
   // "Prepare this application": the apply playbook up to prepare_application. No browser, no web and no contact
   // details: it can only prepare, and the package waits in Approvals whatever Ask me first / Apply for me says.
   prepare: { builtIn: [], mcp: ['get_apply_rules', 'get_role', 'get_profile', 'get_cv_brief', 'get_cv_template', 'save_cv', 'render_cv_pdf', 'save_evaluation', 'save_cover_letter', 'save_answers', 'prepare_application'] },
+  // Filling the employer's form in the person's browser (src/formhands.mjs): the form tools (the extension is its hands),
+  // the profile and the contact details to answer from. No web and no built-in tools: it cannot open other pages.
+  apply: { builtIn: [], mcp: ['form_brief', 'form_read', 'form_fill', 'form_attach_cv', 'form_press', 'form_wait', 'form_finish', 'get_profile', 'get_contact_details'] },
 };
-export const RUN_KIND_NAME = { reputation: 'Reputation of', tuning: 'Tuning review of', cv: 'CV for', prepare: 'Application for' };
+export const RUN_KIND_NAME = { reputation: 'Reputation of', tuning: 'Tuning review of', cv: 'CV for', prepare: 'Application for', apply: 'Form for' };
 const purposeOf = p => PURPOSES[p] || PURPOSES.reputation;
 export const toolsFor = purpose => { const x = purposeOf(purpose); return [...x.builtIn, ...x.mcp.map(t => `mcp__lookout__${t}`)]; };
 const KEEP_RUNS = 1000;
@@ -202,6 +210,8 @@ export function makeRunner(o) {
     if (purpose === 'reputation' && !s.reputation) return 'Lookout may not start your agent to look up a company\'s reputation.';
     if (purpose === 'cv' && !s.cv) return 'Lookout may not start your agent to make a CV.';
     if (purpose === 'prepare' && !s.prepare) return 'Lookout may not start your agent to prepare an application.';
+    // filling the form is part of applying: the same switch as preparing an application
+    if (purpose === 'apply' && !s.prepare) return 'Lookout may not start your agent to prepare and fill applications.';
     if (!o.connected()) return 'No agent is connected.';
     if (!prog.found) return `Lookout could not find ${programName()} on this computer.`;
     if (active.size) return `${programName()} is already running a task for Lookout. One at a time.`;
@@ -231,7 +241,7 @@ export function makeRunner(o) {
       const entry = entryFor({ node: process.execPath, server: o.serverPath, key: o.key(), port: o.port });
       entry.env = { ...entry.env, LOOKOUT_TOOLS: purposeOf(purpose).mcp.join(',') }; // the connector shows this run its two tools and nothing else
       fs.writeFileSync(cfg, JSON.stringify({ mcpServers: { lookout: { type: 'stdio', ...entry } } }), { mode: 0o600 });
-      const [cmd, args] = commandFor(found, claudeArgs({ mcpConfig: cfg, budgetUsd: lim.budgetUsd, purpose }));
+      const [cmd, args] = commandFor(found, claudeArgs({ mcpConfig: cfg, budgetUsd: lim.budgetUsd, purpose, maxTurns: KIND_TURNS[purpose] || MAX_TURNS }));
       const child = spawn(cmd, args, { cwd: work, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
       const a = active.get(run.id); a.child = child;
       let out = '', err = '';

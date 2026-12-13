@@ -10,7 +10,8 @@
 //   formHands('applyLink')                            on a posting page, press its single "Apply" link or button
 //   formHands('checkDone')                            whether a check inside the form has been completed (its token is set)
 //   formHands('banner',   { text, tone })             the line at the top of the page; { text: '' } removes it
-//   formHands('watch',    { ms })                     ask the extension to look again every few seconds (a sign-in or
+//   formHands('pressId',  { id, allowSubmit })        the person's agent presses a button by formAgent('read')'s id (1.7.0)
+//   formHands('watch',    { ms })                   ask the extension to look again every few seconds (a sign-in or
 //                                                     check the person is doing); 'unwatch' stops it
 //
 // It never types into a password or code box, never touches a CAPTCHA or bot check, never ticks an agreement.
@@ -24,8 +25,9 @@ export async function formHands(cmd, arg = {}) {
   const W = window.__lookoutHands || (window.__lookoutHands = { watch: null });
 
   if (cmd === 'attach') {
-    const S = window.__lookoutForm; const f = S?.fields?.[Number(arg.key)];
+    const S = window.__lookoutForm; const f = arg.id !== undefined ? { el: S?.idEl?.get(String(arg.id)) } : S?.fields?.[Number(arg.key)];
     const el = f?.el; if (!el || el.tagName !== 'INPUT' || el.type !== 'file' || !el.isConnected) return { ok: false, why: 'the file box is gone' };
+    if (arg.id !== undefined && el.files && el.files.length && arg.replace) { try { el.value = ''; } catch { } }
     if (el.files && el.files.length) return { ok: true, n: el.files.length, name: el.files[0].name, already: true };
     try {
       const bin = atob(String(arg.b64 || '')); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -77,6 +79,27 @@ export async function formHands(cmd, arg = {}) {
     try { pick.scrollIntoView({ block: 'center' }); } catch { }
     pick.click();
     return { clicked: true, kind, label, before };
+  }
+
+  // ---- the person's agent presses a button by the id formAgent('read') gave it (autoapply.js, src/formhands.mjs). The
+  // kinds are worked out again here, with the same words as formAgent's, so the extension itself holds the limits: never
+  // a sign-in, sign-up, agreement, cookie or bot-check button, and Submit only when allowSubmit (Apply for me).
+  if (cmd === 'pressId') {
+    const el = window.__lookoutForm?.idEl?.get(String(arg.id));
+    if (!el || !el.isConnected || !shown(el)) return { pressed: false, why: 'That button is not on the page now. Read the form again.' };
+    if (off(el)) return { pressed: false, why: 'That button belongs to a bot check or a cookie notice. Lookout never touches those: the person does this part.' };
+    const t = labelOf(el);
+    const BLOCK = /sign ?in|log ?in|sign ?up|register|create (an )?account|forgot|password|agree|accept|consent|cookie|delete|withdraw|remove|linkedin|indeed|google|facebook|apple|github|pay\b|purchase|buy|subscribe|log ?out|sign ?out|verify|captcha|human/;
+    const SUB = /^(submit|submit (my |your |the )?application|send( my| the)? application|apply|apply now|apply for (this|the) (job|position|role)|send|complete( my)? application|finish|finish and submit|review and submit|submit and finish|confirm and submit|submit now)$/;
+    const NXT = /^(next|continue|save and continue|save continue|next step|continue to next step|proceed|review|review application|save and next|next page|continue to review)$/;
+    if (BLOCK.test(t)) return { pressed: false, why: `Lookout never presses "${clean(t).slice(0, 60)}": signing in or up, agreeing to something, cookies and bot checks are the person's.` };
+    const kind = SUB.test(t) ? 'submit' : NXT.test(t) ? 'next' : el.closest('form') && (el.type === 'submit' || el.getAttribute('type') === 'submit') ? 'submit' : 'other';
+    if (kind === 'submit' && !arg.allowSubmit) return { pressed: false, kind, why: arg.whyNot || 'Ask me first is on: the person presses Submit. Fill everything else, then call form_finish with result "filled".' };
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { pressed: false, kind, why: 'The button is greyed out: something on the form is still missing. Read the form again for errors.' };
+    const before = snapshot(); const label = clean(el.tagName === 'INPUT' ? el.value : textOf(el)).slice(0, 80);
+    try { el.scrollIntoView({ block: 'center' }); } catch { }
+    el.click();
+    return { pressed: true, kind, label, before };
   }
 
   // ---- what the page says after the press

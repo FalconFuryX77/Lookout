@@ -89,6 +89,12 @@ export function applySender(d) {
   }
   // Try again: back in the queue as it was (a paused Apply for me or Ask me first is sorted out by pump)
   function retry(op, ap) { if (!ACTIVE.includes(ap.status)) return ap; start(ap, ap.sendMode === 'send' ? 'send' : 'fill'); touch(); pump(); return ap; }
+  /**
+   * Open the form (Approvals, for a package whose form nobody has read yet): no approval. The form opens in the person's
+   * browser; the extension and their agent (src/formhands.mjs) read and fill the real form after any sign-in, and stop
+   * before Submit: the person checks the filled form there and presses Submit themselves.
+   */
+  function openForm(op, ap) { if (ap.status !== 'waiting') return ap; start(ap, 'fill'); ap.openedBy = 'person'; touch(); pump(); return ap; }
   function discard(ap) { ap.status = 'discarded'; ap.discardedAt = iso(); delete ap.openedAt; touch(); pump(); return ap; }
 
   // ---- the queue: at most one form open at a time
@@ -186,5 +192,5 @@ export function applySender(d) {
     touch(); pump();
     return [200, { ok: true, state: ap.status, mode: ap.sendMode === 'send' ? 'send' : 'fill only' }];
   }
-  return { prepared, approve, retry, discard, pump, list, report, autoOk, sentToday, ownOf, stop: () => clearInterval(timer) };
+  return { prepared, approve, retry, openForm, discard, pump, list, report, autoOk, sentToday, ownOf, stop: () => clearInterval(timer) };
 }

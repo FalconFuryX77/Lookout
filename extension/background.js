@@ -33,9 +33,9 @@ chrome.runtime.onStartup.addListener(install);
 const ANY_PAGE = { origins: ['https://*/*'] };
 const runsArea = chrome.storage.session || chrome.storage.local; // this browser session only, where the browser allows
 const settings = () => chrome.storage.local.get({ port: 4173, key: '' });
-async function lookout(path, { method = 'GET', body } = {}) {
+async function lookout(path, { method = 'GET', body, timeoutMs = 20000 } = {}) {
   const s = await settings(); if (!s.key) throw Object.assign(new Error('not paired'), { status: 0 });
-  let r; try { r = await fetch(`http://127.0.0.1:${s.port}${path}`, { method, headers: { authorization: `Bearer ${s.key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) }); }
+  let r; try { r = await fetch(`http://127.0.0.1:${s.port}${path}`, { method, headers: { authorization: `Bearer ${s.key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs) }); }
   catch (e) { throw Object.assign(new Error('Lookout is not running'), { status: 0 }); }
   const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || `Lookout answered ${r.status}`), { status: r.status }); return d;
 }
@@ -53,7 +53,14 @@ const core = makeAutoApply({
   tabUrl: async tabId => (await chrome.tabs.get(tabId)).url || '',
   runs: { get: async () => (await runsArea.get({ lookoutRuns: {} })).lookoutRuns, set: runs => runsArea.set({ lookoutRuns: runs }) },
   local: { get: d => chrome.storage.local.get(d), set: o => chrome.storage.local.set(o) },
+  // the long poll for the person's agent (src/formhands.mjs) runs in this service worker; calling an extension API
+  // between polls tells the browser the worker is busy (a waiting fetch alone may not, in Manifest V3)
+  keepAlive: () => { chrome.runtime.getPlatformInfo(() => { }); },
+  // a backstop for the long poll while the agent is at work: if the browser stops this worker, the alarm (every 30
+  // seconds, the shortest the browser allows) starts the poll again; it is cleared when Lookout has no form for the agent
+  onHands: on => { try { if (on) chrome.alarms.create('lookout-hands', { periodInMinutes: 0.5 }); else chrome.alarms.clear('lookout-hands'); } catch { } },
 });
+chrome.alarms?.onAlarm.addListener(a => { if (a.name === 'lookout-hands') core.handsLoop(); });
 const allowed = () => chrome.permissions.contains(ANY_PAGE).catch(() => false);
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.status !== 'complete' || !/^https:\/\//.test(tab?.url || '')) return;
@@ -64,6 +71,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m?.lookout === 'recheck' && sender.tab?.id !== undefined) { allowed().then(ok => { if (ok) core.onPage(sender.tab.id); }); return false; }
   if (m?.lookout === 'carryOn') { core.carryOn(m.tabId).then(() => reply({ ok: true }), () => reply({ ok: false })); return true; }
   if (m?.lookout === 'stop') { core.stop(m.tabId).then(ok => reply({ ok }), () => reply({ ok: false })); return true; }
+  if (m?.lookout === 'agentFill') { core.agentFill(m.tabId).then(r => reply(r), e => reply({ agent: false, why: String(e?.message || e) })); return true; }
   return false;
 });
 // Lookout shows whether the extension may act by itself (Settings, Applying and the role window)

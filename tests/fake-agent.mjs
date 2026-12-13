@@ -26,7 +26,31 @@ const result = (r, code = 0) => { process.stdout.write(JSON.stringify({ type: 'r
 // Saffron Stack reports an error; any other is done with the tools the run was given (and one it was not, which the
 // connector must refuse: get_contact_details).
 const roleTask = /make a one-page CV tailored to|prepare an application for/.test(task) ? (/role_id "([\w-]+)"/.exec(task) || [])[1] : '';
-if (roleTask && /Saffron Stack/.test(task)) result({ is_error: true, result: 'API Error: 401 made-up authentication error', total_cost_usd: 0 }, 1);
+// Filling a form with the extension as its hands (src/formhands.mjs, an "apply" run): the brief, a read, one answer in
+// the first empty text field, then Submit when the brief says it may (and "sent"), else "filled".
+if (/fill in the employer's application form/.test(task)) {
+  const cfg = JSON.parse(fs.readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.lookout;
+  const mcp = spawn(cfg.command, cfg.args, { env: { ...process.env, ...cfg.env }, stdio: ['pipe', 'pipe', 'ignore'] });
+  let buf = ''; const waiting = new Map(); let id = 0;
+  mcp.stdout.setEncoding('utf8');
+  mcp.stdout.on('data', c => { buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); waiting.get(m.id)?.(m); } });
+  const rpc = (method, params) => new Promise(r => { const n = ++id; waiting.set(n, r); mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n'); });
+  const call = async (name, a) => { const r = await rpc('tools/call', { name, arguments: a }); log({ call: name, error: !!r.result?.isError || !!r.error, text: (r.result?.content?.[0]?.text || r.error?.message || '').slice(0, 300) }); return r.result?.structuredContent || {}; };
+  await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', title: 'Claude Code', version: '9.9.9' } });
+  const listed = await rpc('tools/list', {});
+  log({ tools: (listed.result?.tools || []).map(t => t.name) });
+  const brief = await call('form_brief', {});
+  const read = await call('form_read', {});
+  const empty = (read.page?.fields || []).find(f => (f.control === 'text' || f.control === 'textarea') && !f.locked && !String(f.value || '').trim());
+  if (empty) await call('form_fill', { answers: [{ id: empty.id, value: 'A made-up answer from the stand-in agent.' }] });
+  if (brief.form?.mayPressSubmit) {
+    const sub = (read.page?.buttons || []).find(b => b.kind === 'submit');
+    const p = sub ? await call('form_press', { id: sub.id }) : {};
+    await call('form_finish', p.pressed ? { result: 'sent', reason: 'The page confirmed it.' } : { result: 'needs', reason: 'Submit could not be pressed.' });
+  } else await call('form_finish', { result: 'filled' });
+  mcp.stdin.end();
+  result({ is_error: false, result: 'Finished the form.' });
+} else if (roleTask && /Saffron Stack/.test(task)) result({ is_error: true, result: 'API Error: 401 made-up authentication error', total_cost_usd: 0 }, 1);
 else if (roleTask) {
   const cfg = JSON.parse(fs.readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.lookout;
   const mcp = spawn(cfg.command, cfg.args, { env: { ...process.env, ...cfg.env }, stdio: ['pipe', 'pipe', 'ignore'] });

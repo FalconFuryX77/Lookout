@@ -320,11 +320,19 @@ export function agentApi(d) {
   T.prepare_application = (a, op, who) => {
     const j = job(a.role_id); const reason = str(a.reason, 500); if (!reason) fail('reason: one plain sentence saying why this waits for the person (for example "Ask me first is on" or "the form asks for a sign-in").');
     const w = workOf(op, j.id) || {};
-    const made = [w.cv && 'Tailored CV', w.coverLetter && 'Cover letter', w.answers?.items?.length && `${w.answers.items.length} answer${w.answers.items.length === 1 ? '' : 's'}`, w.evaluation && 'Evaluation'].filter(Boolean);
+    // whether the real form was read (its questions seen): a run Lookout started has no browser, so never; the person's own
+    // agent says so (form_seen) when it read the form in a browser of its own; the extension's read later counts too
+    // (src/formhands.mjs). Approvals offers Approve only for a form that was read.
+    const inRun = S.roleRuns?.[`${op.id}|${j.id}|prepare`]?.status === 'running';
+    const was = S.approvals.find(x => x.pid === op.id && x.jobId === j.id && (x.status === 'waiting' || x.status === 'needs'));
+    const formRead = was?.formRead?.read ? was.formRead : !inRun && a.form_seen === true ? { read: true, by: `${clientName(who.title || who.client)} (in its own browser)`, at: new Date().toISOString() }
+      : { read: false, why: inRun ? 'Prepared by a run Lookout started, which has no browser: nobody has seen the form\'s questions yet.' : str(a.form_not_seen_because, 300) || 'Your agent did not say it read the form\'s questions.' };
+    const nA = w.answers?.items?.length || 0;
+    const made = [w.cv && 'Tailored CV', w.coverLetter && 'Cover letter', nA && (formRead.read ? `${nA} answer${nA === 1 ? '' : 's'}` : `${nA} answer${nA === 1 ? '' : 's'} to questions the posting lists`), w.evaluation && 'Evaluation'].filter(Boolean);
     const needs = [w.cv && cvCounts(w.cv).flagged ? `${cvCounts(w.cv).flagged} CV line${cvCounts(w.cv).flagged === 1 ? '' : 's'} to check` : '', w.answers?.items?.filter(x => x.needsYou).length ? (n => `${n} answer${n === 1 ? ' needs' : 's need'} you`)(w.answers.items.filter(x => x.needsYou).length) : ''].filter(Boolean);
     // the package for this role still waiting, or one the browser extension stopped at for the person: prepared again, it starts over
     let ap = S.approvals.find(x => x.pid === op.id && x.jobId === j.id && x.status === 'waiting') || S.approvals.find(x => x.pid === op.id && x.jobId === j.id && x.status === 'needs');
-    const rec = { title: j.title, company: j.company, place: place(j), applyUrl: str(a.application_url, 600) && httpUrl(a.application_url) ? str(a.application_url, 600) : j.applyUrl || j.url, reason, made, needs, ...byLine(who) };
+    const rec = { formRead, title: j.title, company: j.company, place: place(j), applyUrl: str(a.application_url, 600) && httpUrl(a.application_url) ? str(a.application_url, 600) : j.applyUrl || j.url, reason, made, needs, ...byLine(who) };
     if (ap) { Object.assign(ap, rec); if (ap.status === 'needs') { ap.status = 'waiting'; for (const k of ['hold', 'openedAt', 'approvedAt', 'sendMode', 'lastReportAt']) delete ap[k]; } }
     else { ap = { id: crypto.randomBytes(6).toString('base64url'), pid: op.id, jobId: j.id, status: 'waiting', createdAt: rec.at, ...rec }; S.approvals.unshift(ap); }
     if (S.approvals.length > 500) S.approvals = S.approvals.filter((x, i) => i < 500 || x.status === 'waiting' || SENDING.includes(x.status));
@@ -333,7 +341,7 @@ export function agentApi(d) {
     const personAsked = S.roleRuns?.[`${op.id}|${j.id}|prepare`]?.status === 'running';
     const state = d.onPrepared ? d.onPrepared(op, ap, { personAsked }) : ap.status;
     touch(); d.broadcast('approvals', { count: S.approvals.filter(x => x.pid === op.id && x.status === 'waiting').length });
-    return { inApprovals: true, id: ap.id, role: j.id, prepared: made, needs, state,
+    return { inApprovals: true, id: ap.id, role: j.id, prepared: made, needs, state, formSeen: !!ap.formRead?.read,
       note: state === 'sending' ? 'Lookout\'s browser extension now fills and sends it in the person\'s browser. Stop here for this role.' : 'It waits in Lookout\'s Approvals for the person, with your reason. Stop here for this role.' };
   };
   T.get_apply_rules = (a, op) => applyRules(op, a.role_id || null);
@@ -477,7 +485,14 @@ export function agentApi(d) {
     return { evaluation: w.evaluation || null, cv, coverLetter: w.coverLetter || null, answers: w.answers || null,
       approval: S.approvals.find(x => x.pid === op.id && x.jobId === id && x.status !== 'discarded') || null };
   };
-  function publicApproval(x) { const j = d.store.byId.get(x.jobId); return { ...x, domain: j ? d.view(j).domain : '', closed: !!j?.closedAt, missing: !j }; }
+  function publicApproval(x) {
+    const j = d.store.byId.get(x.jobId);
+    // once the real form was read and filled: the answers it now holds, from the record of that form (never values of
+    // passwords, codes, ID numbers or personal questions, which the record does not keep)
+    const rec = x.formRead?.read && x.recordId ? S.applications.find(r => r.id === x.recordId) : null;
+    const onForm = rec ? rec.pages.flatMap(p => p.fields).filter(f => f.recorded && f.value).slice(0, 60).map(f => ({ label: f.label, value: String(f.value).slice(0, 300), filled: !!f.filled })) : null;
+    return { ...x, formSeen: !!x.formRead?.read, answersOnForm: onForm, domain: j ? d.view(j).domain : '', closed: !!j?.closedAt, missing: !j };
+  }
 
   /** Window routes and agent routes. Resolves true when it answered. */
   async function route(req, res, m, p, url) {
@@ -529,7 +544,12 @@ export function agentApi(d) {
     if (am && m === 'POST') {
       const b = await d.body(req); const x = S.approvals.find(y => y.id === am[1] && y.pid === op().id); if (!x) return d.json(res, 404, { error: 'That package is no longer there.' }), true;
       // Approve: Lookout's browser extension fills it (and in Apply for me sends it); Try again: back in that queue
-      if (b.action === 'approve') { if (x.status !== 'waiting') return d.json(res, 409, { error: 'This application is not waiting for you any more.' }), true; if (d.send) d.send().approve(op(), x); else { x.status = 'approved'; x.approvedAt = new Date().toISOString(); } }
+      // Open the form: a package whose form nobody has read yet (behind a sign-in, or prepared without a browser) is not
+      // approved: the form opens in the person's browser, the extension and their agent read and fill the real form, and
+      // the person checks it there and presses Submit (src/applysend.mjs openForm, src/formhands.mjs)
+      if (b.action === 'open') { if (x.status !== 'waiting') return d.json(res, 409, { error: 'This application is not waiting for you any more.' }), true; if (d.send) d.send().openForm(op(), x); }
+      else if (b.action === 'approve') { if (x.status !== 'waiting') return d.json(res, 409, { error: 'This application is not waiting for you any more.' }), true;
+        if (!x.formRead?.read) return d.json(res, 409, { error: `Lookout has not seen this form's questions yet${x.formRead?.why ? ` (${x.formRead.why.replace(/[.\s]+$/, '')})` : ''}, so there is nothing real to approve. Open the form instead: your agent reads and fills it in your browser, and you check it and press Submit there.` }), true; if (d.send) d.send().approve(op(), x); else { x.status = 'approved'; x.approvedAt = new Date().toISOString(); } }
       else if (b.action === 'retry') { if (!SENDING.includes(x.status)) return d.json(res, 409, { error: 'Only an application Lookout is filling or that needs you can be tried again.' }), true; d.send?.().retry(op(), x); }
       else if (b.action === 'discard') { if (x.status === 'sent') return d.json(res, 409, { error: 'This application was sent already.' }), true; x.status = 'discarded'; x.discardedAt = new Date().toISOString(); delete x.openedAt; d.send?.().pump(); }
       else if (b.action === 'undo') { x.status = 'waiting'; for (const k of ['approvedAt', 'discardedAt', 'hold', 'openedAt', 'sendMode', 'lastReportAt']) delete x[k]; }

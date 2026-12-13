@@ -744,7 +744,8 @@ try {
   await tool('save_cv', { role_id: ids.rich, sections: [{ heading: 'Experience', lines: [{ text: 'Built a Python service that loads 2 million rows a day into PostgreSQL', from: 'experience:0' }, { text: 'Led a team of four on the payments dashboard', from: 'experience:0' }] }] });
   await tool('save_cover_letter', { role_id: ids.rich, text: 'Dear Quillfeather Labs team, I would like to apply for the Software Engineering Intern role, which asks for Python and SQL.' });
   await tool('save_answers', { role_id: ids.rich, answers: [{ question: 'Why do you want to work here?', answer: 'The tools.', source: 'experience:0' }, { question: 'What is your notice period?', answer: '', source: 'needs you' }] });
-  const prep = await tool('prepare_application', { role_id: ids.rich, reason: 'Ask me first is on.' });
+  // form_seen: the agent read the form in its own browser (Approve is offered only for a form that was read, 2026-12-13)
+  const prep = await tool('prepare_application', { role_id: ids.rich, reason: 'Ask me first is on.', form_seen: true });
   check('the agent\'s work for a role and a package in Approvals can be put in through the connector', prep.status === 200 && prep.data.inApprovals, JSON.stringify(prep.data).slice(0, 160));
   await js(`location.reload(); return 1;`); await sleep(1500);
   check('Approvals is in the sidebar below Pipeline, with its count', await waitFor(`document.querySelector('#nApprovals')?.textContent === '1'`, 15000) && await js(`const a = [...document.querySelectorAll('.nav a')].map(x => x.dataset.view); return a.indexOf('approvals') === a.indexOf('pipeline') + 1;`), await js(`return document.querySelector('#nApprovals')?.textContent;`));
@@ -944,7 +945,7 @@ try {
   await api(B, '/api/agent-runs/settings', { perDay: 100 });
   await js(`location.hash = '#settings'; return 1;`); await waitFor(`document.querySelector('#runKinds')?.textContent`, 10000);
   const rk = await js(`return { kinds: document.querySelector('#runKinds').textContent, cv: document.querySelector('#runCv').checked, prep: document.querySelector('#runPrep').checked, cls: document.querySelector('#runCv').className };`);
-  check('Settings: a switch each for making a CV and preparing an application (on under the main one), and each kind\'s own limits beside the shared ones', rk.cv && rk.prep && rk.cls === 'switch' && /a tuning review up to 15 minutes and \$1\.50; preparing an application up to 10 minutes and \$1\.00; a CV up to 8 minutes and \$0\.75\./.test(rk.kinds), JSON.stringify(rk));
+  check('Settings: a switch each for making a CV and preparing an application (on under the main one), and each kind\'s own limits beside the shared ones', rk.cv && rk.prep && rk.cls === 'switch' && /a tuning review up to 15 minutes and \$1\.50; preparing an application up to 10 minutes and \$1\.00; a CV up to 8 minutes and \$0\.75; filling a form in your browser up to 15 minutes and \$1\.50\./.test(rk.kinds), JSON.stringify(rk));
   const fyRole = (await tool('for_you', { per: 5 })).data.roles[0];
   await js(`location.hash = '#job:${fyRole.id}'; return 1;`);
   const rrShown = await waitFor(`document.querySelector('#runBox [data-rr="cv"]') && document.querySelector('#runBox [data-rr="prepare"]')`, 15000);

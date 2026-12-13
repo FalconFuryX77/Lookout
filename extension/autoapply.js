@@ -14,6 +14,9 @@
 //        when a required question is still open; otherwise, Ask me first: "filled", the person presses Submit;
 //        Apply for me: checks with Lookout once more, presses the one Submit button (once per page), and watches up to
 //        30 seconds for a confirmation, error messages or the next page of the form.
+//      With the person's agent (src/formhands.mjs, since 1.7.0): after the rules' first pass Lookout is asked to start the
+//        agent; when it does, the agent finishes the form through the commands below (handsLoop) and the steps above
+//        only watch for a sign-in or check. When Lookout cannot start it, the steps above go on as before.
 //   Every step is reported to Lookout (POST /api/ext/apply-state) with the record of what each page asked and what was
 //   entered, in the record shape of records.js, and kept in this browser too, as Fill this form keeps it.
 import { formAgent } from './autofill.js';
@@ -23,7 +26,7 @@ import { preparedAssign } from './fill-panel.js';
 import { upsertApplication, fieldRecord, withProfile, cleanUrl, jobKey } from './records.js';
 
 const VOCAB = { kinds: KINDS };
-export const LIMITS = { formMs: 10 * 60e3, waitMs: 30 * 60e3, outcomeMs: 30e3, listMs: 15e3, pages: 8 };
+export const LIMITS = { formMs: 10 * 60e3, waitMs: 30 * 60e3, outcomeMs: 30e3, listMs: 15e3, pages: 8, agentMs: 25 * 60e3, pollS: 20, pressMs: 15e3 };
 export const SAY = {
   signin: 'Sign in on this page, then Lookout carries on by itself.',
   code: 'Enter the code you were sent on this page, then Lookout carries on by itself.',
@@ -33,6 +36,15 @@ export const SAY = {
   sent: 'Sent by Lookout. The application went through.',
   noform: 'Open the application form on this page. Lookout could not find it.',
   unsure: 'Lookout pressed Submit but could not tell whether it went through. Check the page.',
+  agent: 'Your agent is filling this application for you.',
+  agentFill: 'Your agent is filling this form. It stops before Submit: you press it.',
+  agentFilled: 'Your agent filled this form. Check it and press Submit.',
+  agentSent: 'Sent by your agent. The application went through.',
+};
+const GATE_SAY = {
+  signin: 'A sign-in is on the page. Lookout never signs in: the person does, then the agent carries on (call form_wait).',
+  code: 'The page asks for a one-time code. Lookout never types codes: the person enters it, then the agent carries on (call form_wait).',
+  check: 'A bot check is on the page. Lookout never touches one: the person completes it, then the agent carries on (call form_wait).',
 };
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 /** The site of a host: its last two labels (three for a country's second level such as co.uk); an address as it is. */
@@ -77,8 +89,8 @@ export function makeAutoApply(env) {
 
   async function sending(fresh = false) {
     if (!fresh && listCache.apps && now() - listCache.at < L.listMs) return listCache.apps;
-    try { const d = await env.lookout('/api/ext/sending?auto=1'); listCache = { at: now(), apps: d.apps || [] }; return listCache.apps; }
-    catch { listCache = { at: now(), apps: null }; return null; } // Lookout is not running, or not paired: do nothing
+    try { const d = await env.lookout('/api/ext/sending?auto=1'); listCache = { at: now(), apps: d.apps || [], hands: d.hands || null }; if (d.hands) handsLoop(); return listCache.apps; }
+    catch { listCache = { at: now(), apps: null, hands: null }; return null; } // Lookout is not running, or not paired: do nothing
   }
   const getRuns = async () => (await env.runs.get()) || {};
   async function putRun(tabId, run) { const all = await getRuns(); if (run) all[tabId] = run; else delete all[tabId]; await env.runs.set(all); }
@@ -125,6 +137,9 @@ export function makeAutoApply(env) {
     const url = await env.tabUrl(tabId); if (!/^https?:\/\//.test(url || '')) return;
     let run = (await getRuns())[tabId] || null;
     const apps = await sending(!!run); if (!apps) return;
+    // the person's own agent opened a role's form from a conversation (form_open): this tab on that site is its form
+    const hv = listCache.hands;
+    if (!run && hv && !hv.bound && hv.source === 'chat' && siteOf(hostOf(url)) === siteOf(hv.host)) { await bindTab(tabId, url, hv); return; }
     let app = null;
     if (run) {
       app = apps.find(a => a.id === run.id);
@@ -141,10 +156,12 @@ export function makeAutoApply(env) {
     let prep = null; try { prep = (await env.lookout(`/api/ext/prepared?url=${encodeURIComponent(url)}&id=${encodeURIComponent(run.id)}`)).prepared; } catch { }
     if (!prep || prep.id !== run.id) { await putRun(tabId, null); return; }
     run.jobId = prep.jobId; run.title = prep.title; run.company = prep.company;
+    // the person's agent is working on this form now (src/formhands.mjs): the extension only watches for a sign-in or check
+    const agentOn = !!(listCache.hands && listCache.hands.apId === run.id && listCache.hands.tabId === tabId);
 
     // time limits: 10 minutes of work a form, and 30 minutes waiting for the person at a sign-in or check
     if (run.waitingSince && now() - run.waitingSince > L.waitMs) { await report(tabId, run, 'needs', { kind: 'timeout', reason: `Lookout waited ${Math.round(L.waitMs / 60e3)} minutes for you on this page and stopped. Open the form from Lookout and try again.` }); await banner(tabId, ''); await hands(tabId, 0, 'unwatch'); await putRun(tabId, null); return; }
-    if (!run.waitingSince && now() > run.deadline) { await report(tabId, run, 'needs', { kind: 'timeout', reason: `Lookout worked on this form for ${Math.round(L.formMs / 60e3)} minutes and stopped. Check the page.` }); await banner(tabId, SAY.unsure, 'warn'); await putRun(tabId, null); return; }
+    if (!run.waitingSince && !agentOn && now() > run.deadline) { await report(tabId, run, 'needs', { kind: 'timeout', reason: `Lookout worked on this form for ${Math.round(L.formMs / 60e3)} minutes and stopped. Check the page.` }); await banner(tabId, SAY.unsure, 'warn'); await putRun(tabId, null); return; }
 
     // a press is waiting for its answer (the page may have moved on)
     if (run.awaiting) return outcome(tabId, run, url);
@@ -158,7 +175,8 @@ export function makeAutoApply(env) {
       await putRun(tabId, run); await banner(tabId, SAY[kind], 'warn'); await hands(tabId, 0, 'watch', { ms: L.waitMs });
       return;
     }
-    if (run.waitingSince) { run.deadline += now() - run.waitingSince; run.waitingSince = 0; run.kind = ''; await hands(tabId, 0, 'unwatch'); }
+    if (run.waitingSince) { run.deadline += now() - run.waitingSince; run.waitingSince = 0; run.kind = ''; await hands(tabId, 0, 'unwatch'); if (run.agentUsed) { run.resumeGate = true; if (run.agent === 'done' || run.agent === 'off') run.agent = ''; } }
+    if (agentOn) { if (run.state === 'needs') { await report(tabId, run, 'sending', { reason: SAY.agent }); } await putRun(tabId, run); await banner(tabId, SAY.agent); return; }
     const formPages = pages.filter(p => p.isForm);
     const cu = cleanUrl(url);
 
@@ -198,6 +216,22 @@ export function makeAutoApply(env) {
     }
     const page = pageOf(url, after);
     const all = after.flatMap(p => p.fields || []);
+    // ---- the person's agent does the rest (src/formhands.mjs): the rules above were the fast first pass; the agent reads
+    // the form, answers what they could not, goes through every step and, in Apply for me, sends it. When Lookout cannot
+    // start the agent (switched off, program missing, daily limit), the rules carry on below as before, and Lookout says why.
+    if (run.agent !== 'off') {
+      const why = run.carry ? 'person' : run.resumeGate ? 'gate' : 'first';
+      const st = await startAgent(tabId, run, why, url);
+      run.carry = false; run.resumeGate = false;
+      if (st?.agent) {
+        run.agent = 'on'; run.agentUsed = true; run.deadline = Math.max(run.deadline, now() + L.agentMs);
+        if (st.session) listCache.hands = st.session;
+        await report(tabId, run, 'sending', { reason: SAY.agent }, page);
+        await putRun(tabId, run); await banner(tabId, SAY.agent); handsLoop(); return;
+      }
+      if (st?.done) { await putRun(tabId, run); return; } // the agent already finished this form: Lookout keeps its hands off
+      run.agent = 'off';
+    }
     // what still needs the person: a required question left open (a personal question, an agreement, a file, a
     // question with no prepared answer, a choice none of the saved answers matched)
     const open = all.filter(f => f.required && f.empty && f.cls !== 'never');
@@ -262,18 +296,164 @@ export function makeAutoApply(env) {
     void url;
   }
 
+  // ================================================================== the person's agent at work (src/formhands.mjs)
+  // Lookout queues what the agent asks (read the form, set answers, attach the CV, press a button, wait); the extension
+  // picks each command up (GET /api/ext/hands, a long poll of about 20 seconds), carries it out in the bound tab and posts
+  // the result back (POST /api/ext/hands). One form at a time. The limits are held here too, not only in the agent's
+  // prompt: nothing is set or pressed while a sign-in, code or check is up, and the in-page parts refuse password, code,
+  // card, bank and ID boxes, agreements, bot checks, and Submit when the mode does not allow it.
+  const hs = { loop: false };
+  const savedDetails = async () => { try { return (await details()) || {}; } catch { return {}; } };
+  async function startAgent(tabId, run, reason, url) {
+    try { return await env.lookout('/api/ext/hands', { method: 'POST', body: { start: { id: run.id, tabId, reason, url, details: await savedDetails() } } }); }
+    catch (e) { return { agent: false, why: e.status === 0 || e.status === 404 ? '' : e.message }; }
+  }
+  async function bindTab(tabId, url, hv) {
+    try { const r = await env.lookout('/api/ext/hands', { method: 'POST', body: { bind: { session: hv.id, tabId, url, details: await savedDetails() } } }); if (r?.session) listCache.hands = r.session; }
+    catch { return; }
+    await banner(tabId, hv.mayPressSubmit ? SAY.agent : SAY.agentFill); handsLoop();
+  }
+  /** The panel's "Have my agent fill this": bind this tab and ask Lookout to start the agent for it. { agent, why, mode } */
+  async function agentFill(tabId) {
+    const url = await env.tabUrl(tabId).catch(() => ''); if (!/^https?:\/\//.test(url || '')) return { agent: false, why: 'Open the application form first.' };
+    const pages = await scan(tabId); const top = pages.find(p => p.top) || pages[0] || {};
+    if (pages.some(p => (p.gates || []).length)) return { agent: false, why: 'This page asks you to sign in or complete a check first. Do that, then press the button again.' };
+    let r; try { r = await env.lookout('/api/ext/hands', { method: 'POST', body: { panel: { tabId, url, title: top.title || '', details: await savedDetails() } } }); }
+    catch (e) { return { agent: false, why: e.status === 0 ? 'Lookout is not running.' : e.message }; }
+    if (r?.agent) { if (r.session) listCache.hands = r.session; await banner(tabId, r.session?.mayPressSubmit ? SAY.agent : SAY.agentFill); handsLoop(); }
+    return r || { agent: false, why: 'Lookout did not answer.' };
+  }
+
+  /** The tab's form as the agent reads it: every frame, ids made unique with the frame's number ("0.f3"). */
+  async function readTab(tabId) {
+    const res = await run1(tabId, formAgent, ['read', { vocab: VOCAB }]);
+    const frames = res.map(r => r && r.result && !r.result.error && Array.isArray(r.result.fields) ? { frameId: r.frameId ?? 0, ...r.result } : null).filter(Boolean);
+    if (!frames.length) return null;
+    const top = frames.find(p => p.top) || frames[0];
+    const kinds = [...new Set(frames.flatMap(p => (p.gates || []).map(g => g.kind)))];
+    const out = { url: top.url, title: top.title, heading: top.heading, system: frames.find(p => p.system)?.system || '',
+      gates: kinds, fields: frames.flatMap(p => p.fields.map(f => ({ ...f, id: `${p.frameId}.${f.id}` }))), buttons: frames.flatMap(p => p.buttons.map(b => ({ ...b, id: `${p.frameId}.${b.id}` }))) };
+    if (frames.some(p => p.inFormCheck)) { out.inFormCheck = true; out.checkDone = frames.some(p => p.checkDone); }
+    const unreachable = [...new Set(frames.flatMap(p => (p.frames || []).map(f => f.host)).filter(Boolean))]; if (unreachable.length) out.unreachable = unreachable;
+    const capped = frames.map(p => p.capped).filter(Boolean); if (capped.length) out.capped = capped.join(' ');
+    return out;
+  }
+  const idParts = id => { const m = /^(\d+)\.([fb]\d+)$/.exec(String(id || '')); return m ? [Number(m[1]), m[2]] : [null, null]; };
+  const stillOpen = pg => pg.fields.filter(f => f.required && !f.locked && f.control !== 'file' && !(f.value ?? '').trim() && !f.answered).map(f => ({ id: f.id, label: f.label }));
+
+  /** Carry out one command from the agent in the session's tab. Returns what goes back to the agent. */
+  async function command(c, s) {
+    const tabId = s?.tabId; if (tabId === null || tabId === undefined) return { error: 'No browser tab is bound to this form yet.' };
+    const url = await env.tabUrl(tabId).catch(() => null); if (!url) return { error: 'The form\'s tab was closed.', gone: true };
+    const a = c.arg || {};
+    if (c.cmd === 'read') { const pg = await readTab(tabId); return pg ? { page: pg } : { error: 'The page could not be read: it may still be loading. Call form_wait, then read it again.' }; }
+    if (c.cmd === 'wait') {
+      const until = now() + Math.max(1000, Math.min(Number(a.ms) || 20000, 120e3)); let prev = '', stable = 0, pg = null;
+      while (now() < until) {
+        await sleep(1000); pg = await readTab(tabId); if (!pg) { stable = 0; continue; }
+        const sig = `${pg.url}|${pg.fields.map(f => f.id).join(',')}|${pg.gates.join(',')}`;
+        if (a.gate) { stable = pg.gates.length ? 0 : stable + 1; } else { stable = sig === prev ? stable + 1 : 0; }
+        prev = sig; if (stable >= 2) break;
+      }
+      return pg ? { page: pg, settled: stable >= 2 } : { error: 'The page did not finish loading.' };
+    }
+    if (c.cmd === 'banner') { await banner(tabId, String(a.text || '').slice(0, 300), a.tone || ''); return { ok: true }; }
+    if (c.cmd === 'finish') return finished(tabId, a);
+    // everything below changes the page: never while a sign-in, a code or a check is up
+    const pg = await readTab(tabId); if (!pg) return { error: 'The page could not be read: it may still be loading. Call form_wait, then try again.' };
+    if (pg.gates.length) { const k = pg.gates.includes('check') ? 'check' : pg.gates[0]; return { refused: true, gate: k, why: GATE_SAY[k] || GATE_SAY.check }; }
+    if (c.cmd === 'fill') {
+      const items = (Array.isArray(a.items) ? a.items : []).slice(0, 80); const byFrame = new Map(); const results = [];
+      for (const it of items) { const [fid, lid] = idParts(it?.id); if (fid === null) { results.push({ id: String(it?.id), ok: false, why: 'Not an id from form_read (they look like "0.f12").' }); continue; } if (!byFrame.has(fid)) byFrame.set(fid, []); byFrame.get(fid).push({ id: lid, value: it.value }); }
+      for (const [fid, list] of byFrame) {
+        const r = (await run1(tabId, formAgent, ['set', { vocab: VOCAB, items: list }], [fid]))[0]?.result;
+        if (!r) { results.push(...list.map(x => ({ id: `${fid}.${x.id}`, ok: false, why: 'That part of the page could not be reached.' }))); continue; }
+        if (r.refused) return { refused: true, gate: r.refused, why: GATE_SAY[r.refused] || GATE_SAY.check };
+        results.push(...(r.results || []).map(x => ({ ...x, id: `${fid}.${x.id}` })));
+      }
+      const after = await readTab(tabId);
+      return { results, filled: results.filter(x => x.ok).length, failed: results.filter(x => !x.ok).length, requiredStillEmpty: after ? stillOpen(after) : undefined, errorsOnPage: after ? after.fields.filter(f => f.error).map(f => ({ id: f.id, label: f.label, error: f.error })) : undefined };
+    }
+    if (c.cmd === 'attach') {
+      let target = a.id ? pg.fields.find(f => f.id === a.id) : pg.fields.find(f => f.control === 'file' && f.looksLike === 'resume' && !(f.value || '').trim()) || pg.fields.find(f => f.control === 'file' && /resume|r[eé]sum[eé]|\bcv\b|curriculum/i.test(f.label));
+      if (!target || target.control !== 'file') return { ok: false, why: a.id ? 'That is not a file box. Read the form again.' : 'No CV or résumé file box was found on this page.' };
+      if (!s.cvUrl) return { ok: false, why: 'Lookout has no CV file for this form. Leave the file box for the person.' };
+      let b64 = null; try { b64 = await env.lookoutBytes(s.cvUrl); } catch { b64 = null; }
+      if (!b64) return { ok: false, why: 'Lookout could not give the CV file (none was made for this role, or it could not be read). Leave the file box for the person.' };
+      const [fid, lid] = idParts(target.id);
+      const r = await hands(tabId, fid, 'attach', { id: lid, name: s.cvName || 'CV.pdf', type: s.cvType || 'application/pdf', b64, replace: !!a.replace });
+      return r?.ok ? { ok: true, id: target.id, file: r.name, already: !!r.already } : { ok: false, why: `The file box did not take the file${r?.why ? ` (${r.why})` : ''}.` };
+    }
+    if (c.cmd === 'press') {
+      const [fid, lid] = idParts(a.id); if (fid === null) return { pressed: false, why: 'Not a button id from form_read (they look like "0.b4").' };
+      const b = pg.buttons.find(x => x.id === a.id); if (!b) return { pressed: false, why: 'That button is not on the page now. Read the form again.' };
+      const may = !!(a.allowSubmit && s.mayPressSubmit);
+      if (b.kind === 'submit' && may && pg.inFormCheck && !pg.checkDone) return { pressed: false, kind: 'submit', why: 'The form has a bot check that is not completed. Lookout never touches it: finish with result "needs" so the person completes it and presses Submit.' };
+      const r = await hands(tabId, fid, 'pressId', { id: lid, allowSubmit: may, whyNot: a.whyNot || '' });
+      if (!r?.pressed) return { pressed: false, kind: r?.kind || b.kind, why: r?.why || 'The button could not be pressed.' };
+      // what the page said afterwards: a confirmation, error messages, or the next step
+      const t0 = now(); let o = null;
+      while (now() - t0 < L.pressMs) {
+        await sleep(800);
+        const res = (await run1(tabId, formHands, ['outcome', { before: r.before }])).map(x => x?.result).filter(Boolean); if (!res.length) continue;
+        o = { sent: res.some(x => x.sent), said: res.find(x => x.sent)?.said || '', errors: [...new Set(res.flatMap(x => x.errors || []))].slice(0, 10), changed: res.some(x => x.changed), url: res[0].url };
+        // a new step that loaded: its empty required boxes are not errors of the press (read the new step instead)
+        if (r.kind !== 'submit' && o.url !== r.before?.url) o.errors = [];
+        if (o.sent || o.errors.length || (o.changed && r.kind !== 'submit')) break;
+      }
+      return { pressed: true, kind: r.kind, label: r.label, after: o || { note: 'The page did not answer yet: call form_wait, then read it.' } };
+    }
+    return { error: `Unknown command ${String(c.cmd).slice(0, 30)}.` };
+  }
+  /** Lookout tells the extension the agent finished: the page line, and this tab's own run, say so. */
+  async function finished(tabId, a) {
+    const runs = await getRuns(); const run = runs[tabId] || null; const url = await env.tabUrl(tabId).catch(() => '');
+    // Lookout could not start the agent after all: the rules carry on as they did before 1.7.0
+    if (a.state === 'fallback') { if (run) { run.agent = 'off'; await putRun(tabId, run); setTimeout(() => { onPage(tabId); }, 50); } else await banner(tabId, ''); return { ok: true }; }
+    const text = a.state === 'sent' ? SAY.agentSent : a.state === 'filled' ? SAY.agentFilled : String(a.reason || 'Your agent stopped here for you.').slice(0, 300);
+    await banner(tabId, text, a.state === 'needs' ? 'warn' : '');
+    if (run) {
+      run.agent = 'done'; run.state = a.state; run.reason = a.reason || ''; run.questions = a.questions || [];
+      if (a.state === 'filled') { const pg = await readTab(tabId); run.filledUrl = cleanUrl(url); run.lastBefore = { url, text: '', errors: [], sig: '', fields: pg ? pg.fields.length : 0 }; run.formSeen = true; }
+      if (a.state === 'needs') run.kind = a.kind || 'questions';
+      await putRun(tabId, a.state === 'sent' ? null : run);
+    }
+    return { ok: true };
+  }
+  /** The long poll: while Lookout has a form for the agent, pick up its commands, carry them out, post the results. */
+  async function handsLoop() {
+    if (hs.loop) return; hs.loop = true;
+    try {
+      let misses = 0;
+      while (misses < 3) {
+        let r; try { r = await env.lookout(`/api/ext/hands?wait=${L.pollS}`, { timeoutMs: (L.pollS + 10) * 1000 }); }
+        catch (e) { if (e.status === 0 || e.status === 401 || e.status === 403 || e.status === 404) break; misses++; await sleep(1500); continue; }
+        misses = 0; listCache.hands = r?.session || null;
+        env.onHands?.(!!r?.session);
+        if (!r?.session) break;
+        if (r.command) {
+          let out; try { out = await command(r.command, r.session); } catch (e) { out = { error: `The extension could not do it (${String(e?.message || e).slice(0, 160)}).` }; }
+          try { await env.lookout('/api/ext/hands', { method: 'POST', body: { result: { id: r.command.id, out } } }); } catch { }
+        }
+        env.keepAlive?.();
+      }
+    } finally { hs.loop = false; }
+  }
+
   /** The popup's Stop: the extension lets go of this tab, and Lookout shows the application as needing the person. */
   async function stop(tabId) {
-    const run = (await getRuns())[tabId]; if (!run) return false;
+    try { await env.lookout('/api/ext/hands', { method: 'POST', body: { stop: { tabId } } }); } catch { } // the agent stops too
+    const run = (await getRuns())[tabId]; if (!run) { await banner(tabId, ''); return true; }
     await report(tabId, run, 'needs', { kind: 'stopped', reason: 'You stopped Lookout on this page.' });
     await putRun(tabId, null); await banner(tabId, ''); await hands(tabId, 0, 'unwatch'); return true;
   }
   /** The popup's Carry on: look at the page again now, as if it had just loaded. */
   async function carryOn(tabId) {
-    const run = (await getRuns())[tabId]; if (run) { run.waitingSince = 0; run.awaiting = null; run.kind = ''; run.state = 'needs'; run.deadline = Math.max(run.deadline, now() + L.formMs / 2); await putRun(tabId, run); }
+    // with the agent: Carry on starts it again (or lets the one at work go on), as Try again in Approvals does
+    const run = (await getRuns())[tabId]; if (run) { run.waitingSince = 0; run.awaiting = null; run.kind = ''; run.state = 'needs'; run.deadline = Math.max(run.deadline, now() + L.formMs / 2); if (run.agent !== 'on' || listCache.hands?.apId !== run.id) { run.agent = ''; run.carry = true; } await putRun(tabId, run); }
     listCache.at = 0; await onPage(tabId); return true;
   }
   const runOf = async tabId => (await getRuns())[tabId] || null;
-  const forget = async tabId => { await putRun(tabId, null); };
-  return { onPage, stop, carryOn, runOf, forget, sending };
+  const forget = async tabId => { await putRun(tabId, null); const h = listCache.hands; if (h && h.tabId === tabId) { try { await env.lookout('/api/ext/hands', { method: 'POST', body: { stop: { tabId, gone: true } } }); } catch { } } };
+  return { onPage, stop, carryOn, runOf, forget, sending, agentFill, handsLoop, command, readTab };
 }

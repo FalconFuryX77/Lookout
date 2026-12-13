@@ -52,6 +52,7 @@ import { sectionOf, orderKey, compareKeys, RULES, NOT_OPEN, languageName } from 
 import { countryName } from './src/countries.mjs';
 import { reputationService } from './src/reputation.mjs';
 import { roleRunService } from './src/rolerun.mjs';
+import { formHandsService, FORM_TOOLS } from './src/formhands.mjs';
 import { cvTemplateService } from './src/cvtemplate.mjs';
 import { CV_SHOW } from './src/cv.mjs';
 import { MODES as CV_MODES, cvSourceService } from './src/cvpicks.mjs';
@@ -1457,7 +1458,7 @@ const cvTemplate = cvTemplateService({ DATA_DIR, profileId: () => S.activeProfil
 // The agent connector (src/agent.mjs, mcp/server.mjs): a person's own AI agent working in Lookout.
 const agent = agentApi({ recordTrack: agentSet.recordTrack, S, store, engine, ai, view, fundingInfo, fit, effectiveTime, normCompany, srcLabel, linkRank, queueContacts, broadcast, json, body, log, cvTemplate, cvSource,
   save: () => store.save(), openProfile, allProfiles, ctxFor: () => ctxFor(), matchesView: (j, f, ctx) => matches(view(j), f, ctx), forYouItems: op => forYouList(op), outcomeOut,
-  PORT, ROOT, DATA_DIR, APP_VERSION, browser: { openBrowser, pickBrowser }, tools: { ...rep.tools, ...agentSet.tools, ...tuning.tools },
+  PORT, ROOT, DATA_DIR, APP_VERSION, browser: { openBrowser, pickBrowser }, tools: { ...rep.tools, ...agentSet.tools, ...tuning.tools, ...Object.fromEntries(FORM_TOOLS.map(n => [n, (a, op, who) => formHands.tools[n](a, op, who)])) },
   onPrepared: (op, ap, o) => applySend.prepared(op, ap, o), send: () => applySend, extState: () => extState() });
 // The browser extension as the person's hands (src/applysend.mjs, extension/autoapply.js): a prepared application goes to
 // the person's own browser, where the extension fills it and, in Apply for me, sends it. Lookout opens one form at a
@@ -1467,6 +1468,10 @@ const applySend = applySender({ S, store, log, broadcast, openProfile, applyRule
 /** Whether the extension is paired (it has used its key) and may act by itself (it reports its permission, /api/ext/*?auto=). */
 const extState = () => ({ paired: !!S.settings.extSeen, seen: S.settings.extSeen || null, auto: S.settings.extAuto?.on === true, autoAt: S.settings.extAuto?.at || null });
 // "Make my CV for this role" and "Prepare this application" (src/rolerun.mjs): runs of the person's agent for one role
+// The person's agent fills the employer's form with the extension as its hands (src/formhands.mjs): a relay of commands
+// between the agent's form tools and the extension's long poll (/api/ext/hands), one form at a time.
+const formHands = formHandsService({ S, store, log, broadcast, openProfile, runner, applySend: () => applySend, agent: () => agent, cvSource, offline: OFFLINE,
+  open: OFFLINE ? () => true : systemOpener, limits: OFFLINE && process.env.LOOKOUT_TEST_HANDS_MS ? { commandMs: Number(process.env.LOOKOUT_TEST_HANDS_MS), fillMs: Number(process.env.LOOKOUT_TEST_HANDS_MS), pressMs: Number(process.env.LOOKOUT_TEST_HANDS_MS) } : {} });
 const roleRuns = roleRunService({ S, store, engine, runner, openProfile, broadcast, json, body, log, isLoopbackAddr, ownPage: ownOrigin, extState: () => extState() });
 // Rendered CV PDFs of finished roles, for profiles that chose to delete them: shortly after start-up, then once a day
 { const cleanCv = () => agent.cleanupCv().catch(e => log('cv files:', e.message)); setTimeout(cleanCv, 15e3).unref?.(); setInterval(cleanCv, 864e5).unref?.(); }
@@ -1809,9 +1814,10 @@ async function route(req, res) {
     if (paired && ['0', '1'].includes(url.searchParams.get('auto'))) { const on = url.searchParams.get('auto') === '1'; if (S.settings.extAuto?.on !== on) broadcast('approvals', {}); S.settings.extAuto = { on, at: new Date().toISOString() }; }
     // The extension as the person's hands (src/applysend.mjs): the applications it may act on, its reports, and the CV to
     // attach. This computer only: never through a tunnel or from another device, even with the key.
-    if (['/api/ext/sending', '/api/ext/apply-state', '/api/ext/file'].includes(p) && !isLocalReq(req)) return json(res, 403, { error: 'Only on the computer running Lookout.' });
-    if (m === 'GET' && p === '/api/ext/sending') return json(res, 200, { apps: applySend.list(openProfile()), profile: S.profiles.find(x => x.id === S.activeProfile)?.label || 'Me' });
-    if (m === 'POST' && p === '/api/ext/apply-state') { let b; try { b = await body(req); } catch { return json(res, 400, { error: 'The report was not JSON.' }); } const [code, out] = applySend.report(openProfile(), b); if (code === 200) await store.save(); return json(res, code, out); }
+    if (['/api/ext/sending', '/api/ext/apply-state', '/api/ext/file', '/api/ext/hands', '/api/ext/hands-file'].includes(p) && !isLocalReq(req)) return json(res, 403, { error: 'Only on the computer running Lookout.' });
+    if (m === 'GET' && p === '/api/ext/sending') return json(res, 200, { apps: applySend.list(openProfile()), profile: S.profiles.find(x => x.id === S.activeProfile)?.label || 'Me', hands: formHands.extView() });
+    if (await formHands.route(req, res, m, p, url, json, body)) return;
+    if (m === 'POST' && p === '/api/ext/apply-state') { let b; try { b = await body(req); } catch { return json(res, 400, { error: 'The report was not JSON.' }); } const [code, out] = applySend.report(openProfile(), b); if (code === 200) { const ap = S.approvals.find(x => x.id === String(b?.id || '')); if (ap) formHands.onReport(ap, b); await store.save(); } return json(res, code, out); }
     if (m === 'GET' && p === '/api/ext/file') {
       const ap = S.approvals.find(x => x.id === String(url.searchParams.get('id') || '') && x.pid === S.activeProfile && ['sending', 'needs', 'filled', 'approved'].includes(x.status));
       if (!ap || url.searchParams.get('kind') !== 'cv') return json(res, 404, { error: 'No such file.' });

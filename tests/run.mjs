@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const files = ['unit.test.mjs', 'ui.test.mjs', 'autofill.test.mjs', 'mcp.test.mjs', 'tunnel.test.mjs'];
+const files = ['unit.test.mjs', 'ui.test.mjs', 'autofill.test.mjs', 'mcp.test.mjs', 'tunnel.test.mjs', 'formhands.test.mjs'];
 let failed = 0;
 for (const f of files) {
   const r = spawnSync(process.execPath, [path.join(here, f)], { stdio: 'inherit' });

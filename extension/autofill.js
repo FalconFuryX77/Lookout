@@ -6,6 +6,8 @@
 //   formAgent('fill',  { vocab, values, assign })    fill what it can; `assign` ({ fieldKey: value }) overrides the
 //                                                    rules for chosen fields (the seam for an AI agent later)
 //   formAgent('focus', { key })                      scroll to a field and put the cursor in it
+//   formAgent('read',  { vocab })                    the form for the person's agent: fields and buttons with ids (1.7.0)
+//   formAgent('set',   { vocab, items })             the agent's answers by id ([{ id, value }]), under the same limits
 //
 // What it will never do, whatever it is given: click Submit, Apply, Send, Next or Continue; press Enter; touch a
 // CAPTCHA, bot check, sign-in, code prompt or cookie/consent box; tick an agreement; fill a password, code, card,
@@ -423,11 +425,11 @@ export async function formAgent(cmd, arg = {}) {
   if (!S.listening) {
     S.listening = true;
     // you changed a field Lookout filled: take the outline off, and from now on it is yours
-    const yours = e => { if (!e.isTrusted) return; const t = e.composedPath?.()[0] || e.target; const b = S.boxOf.get(t) || (t.closest && S.boxOf.get(t.closest('label'))); if (b) { unmark(b); } S.filled.delete(t); };
+    const yours = e => { if (!e.isTrusted) return; const t = e.composedPath?.()[0] || e.target; const b = S.boxOf.get(t) || (t.closest && S.boxOf.get(t.closest('label'))); if (b) { unmark(b); } S.filled.delete(t); (S.yours ||= new WeakSet()).add(t); };
     document.addEventListener('input', yours, true); document.addEventListener('change', yours, true);
   }
 
-  async function fillCombo(f, value, kind) {
+  async function fillCombo(f, value, kind, seen = null) {
     const el = f.el; if (!mayClick(el, 'combo')) return false;
     const before = new Set(qa('[role="listbox"]').filter(shown));
     const findOptions = () => {
@@ -450,6 +452,11 @@ export async function formAgent(cmd, arg = {}) {
       const q = kind === 'country' ? countryCands(value)[0] : kind === 'location' ? String(value).split(',')[0] : String(value);
       setNative(el, 'value', q); fire(el, 'input', { data: q });
       opts = await waitOptions(2500); i = pickOption(opts, value, kind);
+    }
+    if (seen) seen.push(...opts.map(o => o.text).filter(Boolean));
+    if (i < 0 && seen && opts.length) { // the agent's answer, said a little differently from the option ("Prefer not to say" for "I prefer not to say")
+      const v = norm(value); const hit = opts.filter(o => { const t = norm(o.text); return v.length >= 3 && t.length >= 3 && (t.includes(v) || v.includes(t)); });
+      if (hit.length === 1) i = hit[0].i;
     }
     if (i < 0) { if (el.tagName === 'INPUT' && el.value) { setNative(el, 'value', ''); fire(el, 'input'); } close(); return false; }
     const chosen = opts.find(o => o.i === i);
@@ -566,9 +573,144 @@ export async function formAgent(cmd, arg = {}) {
     return { ok: true };
   }
 
+  // ------------------------------------------------------------------ the person's agent: read the form and set answers by id
+  // (extension/autoapply.js relays these for src/formhands.mjs). Each control and button gets an id that stays the same
+  // for this page's life, so the agent can read, answer and read again. The same hard limits as filling: never a
+  // password, code, card, bank or ID box, never an agreement, never anything while a sign-in, code or check is up, never
+  // inside a bot check or cookie box (offLimits: those controls are not even listed).
+  S.idOf ||= new WeakMap(); S.idEl ||= new Map(); S.nextId ||= 1;
+  const idFor = (el, p) => { let id = S.idOf.get(el); if (!id) { id = `${p}${S.nextId++}`; S.idOf.set(el, id); } S.idEl.set(id, el); return id; };
+  const CONTROL = f => f.type === 'select' ? 'select' : f.type === 'radio' ? 'radio' : f.type === 'buttons' ? 'yesno' : f.type === 'checkbox' ? (f.els.length > 1 ? 'checkboxes' : 'checkbox')
+    : f.type === 'combo' ? 'combobox' : f.type === 'search' ? 'search' : f.type === 'file' ? 'file' : f.type === 'textarea' || f.type === 'editable' ? 'textarea'
+    : /^(date|month|week|time|datetime-local)$/.test(f.type) ? 'date' : f.type === 'password' ? 'password' : /^(email|tel|number|url)$/.test(f.type) ? f.type : 'text';
+  const lockOf = f => f.type === 'password' || f.kind === 'password' ? 'password' : f.kind === 'otp' ? 'code' : f.cls === 'never' ? 'sensitive' : f.cls === 'agreement' ? 'agreement' : '';
+  const LOCK_SAY = {
+    password: 'This is a password box. Lookout never types a password: the person does this part.',
+    code: 'This is a one-time code box. Lookout never types a code: the person does this part.',
+    sensitive: 'This box asks for a card, bank or government ID number or a security answer. Lookout never fills it: the person does this part.',
+    agreement: 'This is an agreement or consent. Only the person can accept it: leave it for them.',
+  };
+  const BTN = {
+    submit: /^(submit|submit (my |your |the )?application|send( my| the)? application|apply|apply now|apply for (this|the) (job|position|role)|send|complete( my)? application|finish|finish and submit|review and submit|submit and finish|confirm and submit|submit now)$/,
+    next: /^(next|continue|save and continue|save continue|next step|continue to next step|proceed|review|review application|save and next|next page|continue to review)$/,
+    add: /^(\+ ?)?add( another| more| an? \w+| another \w+)?( \w+)?$/,
+    back: /^(back|previous|go back|prev|previous step)$/,
+    // never pressed by the agent: signing in or up, agreeing, cookies, leaving with another site's account, deleting
+    blocked: /sign ?in|log ?in|sign ?up|register|create (an )?account|forgot|password|agree|accept|consent|cookie|delete|withdraw|remove|linkedin|indeed|google|facebook|apple|github|pay\b|purchase|buy|subscribe|log ?out|sign ?out|verify|captcha|human/,
+  };
+  const btnText = el => clean(el.tagName === 'INPUT' ? el.value || el.getAttribute('aria-label') : (el.innerText || el.textContent || el.getAttribute('aria-label') || el.value || '')).slice(0, 80);
+  const btnKind = el => { const t = norm(btnText(el)); if (BTN.blocked.test(t)) return 'blocked'; for (const k of ['submit', 'next', 'add', 'back']) if (BTN[k].test(t)) return k; return el.closest('form') && (el.type === 'submit' || el.getAttribute('type') === 'submit') ? 'submit' : 'other'; };
+  const MOVE = /\b(next|continue|submit|apply|send|review|finish|proceed|add|back|previous|save)\b/;
+  function buttons(fields) {
+    const inFields = new Set(fields.flatMap(f => f.els));
+    const all = qa('button, input[type=submit], input[type=button], [role="button"], a[role="button"]').filter(b => shown(b) && !offLimits(b) && !inFields.has(b) && !b.closest('#lookout-banner') && b.getAttribute('aria-hidden') !== 'true' && !b.matches('button[aria-haspopup="listbox"], [role="combobox"]'));
+    const keep = all.filter(b => b.closest('form') || MOVE.test(norm(btnText(b))) || b.type === 'submit');
+    return keep.map(b => ({ id: idFor(b, 'b'), text: btnText(b), kind: btnKind(b), disabled: !!b.disabled || b.getAttribute('aria-disabled') === 'true' })).filter(b => b.text);
+  }
+  const errorNear = f => {
+    const el = f.el; const said = new Set();
+    const ids = [el.getAttribute('aria-errormessage'), el.getAttribute('aria-invalid') === 'true' ? el.getAttribute('aria-describedby') : ''].filter(Boolean).join(' ').split(/\s+/).filter(Boolean);
+    for (const id of ids) { const n = byId(el, id); if (n && shown(n)) { const t = textOf(n); if (t && t.length <= 200) said.add(t); } }
+    const box = (system ? el.closest(system.container) : null) || el.closest('.field-wrapper, .form-group, .field, fieldset, [class*="question" i], [class*="field" i]') || (f.els.length > 1 ? commonParent(f.els) : el.parentElement);
+    if (box && !/^(FORM|BODY)$/.test(box.tagName)) for (const n of box.querySelectorAll('[role="alert"], [class*="error" i], [class*="invalid" i], [id*="error" i]')) {
+      if (n.matches('input, select, textarea') || n.querySelector('input, select, textarea') || !shown(n)) continue; const t = textOf(n); if (t && t.length >= 3 && t.length <= 200) said.add(t);
+    }
+    return [...said].slice(0, 2).join(' ');
+  };
+  const listOptions = f => {
+    if (f.type === 'select' || f.type === 'radio' || f.type === 'buttons' || (f.type === 'checkbox' && f.els.length > 1)) return f.options.filter(o => !o.ph && !isPlaceholder(o.text)).map(o => o.text);
+    if (f.el.tagName === 'INPUT' && f.el.list) return [...f.el.list.options].map(o => clean(o.value || o.textContent)).filter(Boolean);
+    if (f.type === 'combo') { const ids = [f.el.getAttribute('aria-controls'), f.el.getAttribute('aria-owns')].filter(Boolean).flatMap(s => s.split(/\s+/)); const l = ids.map(id => byId(f.el, id)).find(Boolean); const o = l ? [...l.querySelectorAll('[role="option"]')].map(textOf).filter(Boolean) : []; return o.length ? o : null; }
+    return null;
+  };
+  const captchaDone = () => { const t = qa('[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"]'); return t.length > 0 && t.some(x => String(x.value || '').length > 20); };
+  function agentRead(fields) {
+    const g = gates(fields); const MAXF = 150, MAXO = 40;
+    const list = fields.slice(0, MAXF).map(f => {
+      const lock = lockOf(f); const opts = listOptions(f); const personal = f.cls === 'left';
+      let now = ''; try { now = current(f); } catch { }
+      const o = { id: idFor(f.el, 'f'), label: f.label || '', control: CONTROL(f), required: !!f.required };
+      if (f.kind && f.kind !== 'other' && f.kind !== 'file') o.looksLike = f.kind;
+      // what is in it now: never the value of a locked box, and for a personal question only whether it is answered
+      if (lock) { o.locked = lock; o.answered = !!String(now || '').trim(); } else if (personal) o.answered = !!String(now || '').trim(); else o.value = String(now ?? '').slice(0, 600);
+      if (personal && !lock) o.personal = true;
+      if (opts) { o.options = opts.slice(0, MAXO).map(t => t.slice(0, 120)); if (opts.length > MAXO) o.optionsCapped = `${opts.length} options, the first ${MAXO} shown: give the answer as text and Lookout picks the matching option`; }
+      else if (f.type === 'combo' || f.type === 'search') o.options = 'opens a list when used: give the answer as text and Lookout picks the matching option';
+      if (f.el.maxLength > 0 && (f.type === 'text' || f.type === 'textarea')) o.maxLength = f.el.maxLength;
+      if (f.type === 'date' || f.type === 'month') o.format = f.type === 'date' ? 'YYYY-MM-DD' : 'YYYY-MM';
+      else if (f.el.getAttribute('placeholder') && o.control !== 'select') o.placeholder = clean(f.el.getAttribute('placeholder')).slice(0, 80);
+      if (S.yours?.has(f.el) && String(now || '').trim()) o.typedByPerson = true;
+      const err = errorNear(f); if (err) o.error = err;
+      return o;
+    });
+    const bs = buttons(fields);
+    return { url: location.href, title: document.title.slice(0, 200), heading: clean(document.querySelector('h1, h2')?.textContent).slice(0, 200), top: window === window.top, system: system ? system.name : '',
+      gates: g.gates, inFormCheck: g.inFormCheck, checkDone: g.inFormCheck ? captchaDone() : undefined, frames: otherFrames(),
+      fields: list, buttons: bs.slice(0, 30), capped: fields.length > MAXF || bs.length > 30 ? `${fields.length} fields and ${bs.length} buttons on this part of the page; the first ${Math.min(MAXF, fields.length)} and ${Math.min(30, bs.length)} are listed` : undefined };
+  }
+  /** The option an agent's answer names: the same text or value, else the rules' match, else the one option holding it. */
+  function agentOption(opts, value, kind) {
+    const real = opts.filter(o => !o.ph && !isPlaceholder(o.text)); const v = norm(value); if (!v) return -1;
+    const same = real.filter(o => norm(o.text) === v || (o.value && norm(o.value) === v)); if (same.length === 1) return same[0].i;
+    const i = pickOption(opts, value, kind || 'other'); if (i >= 0) return i;
+    const part = real.filter(o => { const t = norm(o.text); return v.length >= 3 && t.length >= 2 && (t.includes(v) || v.includes(t)); }); return part.length === 1 ? part[0].i : -1;
+  }
+  const optList = f => f.options.filter(o => !o.ph && !isPlaceholder(o.text)).slice(0, 25).map(o => `"${o.text.slice(0, 60)}"`).join(', ');
+  async function agentSet(f, value) {
+    const id = S.idOf.get(f.el); const no = why => ({ id, ok: false, why });
+    const lock = lockOf(f); if (lock) return no(LOCK_SAY[lock]);
+    if (f.type === 'file') return no('This is a file box: use form_attach_cv for the CV.');
+    const now0 = current(f);
+    if (S.yours?.has(f.el) && String(now0 || '').trim()) return no('The person typed this answer themselves: Lookout leaves it as it is.');
+    const el = f.el; const yes = /^(yes|y|true|on|checked|tick|ticked|1|i do|i am)$/i; const nay = /^(no|n|false|off|unchecked|untick|unticked|0|)$/i;
+    const v = Array.isArray(value) ? value.map(x => String(x)) : String(value ?? '');
+    let done = false;
+    if (f.type === 'select') {
+      const i = agentOption(f.options, String(v), f.kind); if (i < 0) return no(`None of its options matches "${String(v).slice(0, 80)}". Its options: ${optList(f)}.`);
+      try { el.focus({ preventScroll: true }); } catch { } setNative(el, 'selectedIndex', i); fire(el, 'input'); fire(el, 'change'); try { el.blur(); } catch { } done = el.selectedIndex === i;
+    } else if (f.type === 'radio' || f.type === 'buttons' || (f.type === 'checkbox' && f.els.length > 1)) {
+      const wanted = Array.isArray(v) ? v : f.type === 'checkbox' ? String(v).split(/\s*[,;]\s*/).filter(Boolean) : [String(v)];
+      const picks = wanted.map(w => agentOption(f.options, w, f.kind)); const bad = wanted.filter((w, k) => picks[k] < 0);
+      if (bad.length) return no(`None of its options matches ${bad.map(b => `"${b.slice(0, 60)}"`).join(', ')}. Its options: ${optList(f)}.`);
+      if (f.type === 'checkbox') for (const o of f.options) { const want = picks.includes(o.i); if (o.el.checked !== want && mayClick(o.el, 'checkbox')) { o.el.click(); if (o.el.checked !== want) { setNative(o.el, 'checked', want); fire(o.el, 'input'); fire(o.el, 'change'); } } }
+      else { const o = f.options[picks[0]].el; if (f.type === 'buttons') press(o, 'yesno'); else if (!o.checked && mayClick(o, 'radio')) { o.click(); if (!o.checked) { setNative(o, 'checked', true); fire(o, 'input'); fire(o, 'change'); } } }
+      done = f.type === 'buttons' ? true : f.type === 'checkbox' ? f.options.every(o => o.el.checked === picks.includes(o.i)) : f.options[picks[0]].el.checked;
+    } else if (f.type === 'checkbox') {
+      const s = String(v).trim(); const want = yes.test(s) ? true : nay.test(s) ? false : null; if (want === null) return no('A single tick box takes "yes" (ticked) or "no" (not ticked).');
+      if (el.checked !== want && mayClick(el, 'checkbox')) el.click(); done = el.checked === want;
+    } else if (f.type === 'combo' || f.type === 'search') {
+      if (!String(v).trim()) return no('Give the answer as text; Lookout opens the list and picks the matching option.');
+      const seen = []; const r = await fillCombo(f, String(v), f.kind || 'other', seen); done = !!r;
+      if (!done) return no(seen.length ? `None of the options it offered matches "${String(v).slice(0, 80)}". It offered: ${[...new Set(seen)].slice(0, 25).map(t => `"${t.slice(0, 60)}"`).join(', ')}.` : `It offered no option for "${String(v).slice(0, 80)}" (some lists only search after Enter, which Lookout never presses). Try a shorter answer, or leave it for the person.`);
+    } else {
+      const s = String(v);
+      if (el.readOnly) return no('This box is read-only on the page.');
+      if (el.maxLength > 0 && s.length > el.maxLength) return no(`The answer is ${s.length} characters and this box takes at most ${el.maxLength}. Shorten it.`);
+      typeInto(el, s); done = f.type === 'editable' ? clean(el.innerText) === clean(s) : el.value === s;
+      if (!done && (f.type === 'date' || f.type === 'month')) return no(`The box did not take "${s}". It takes ${f.type === 'date' ? 'YYYY-MM-DD' : 'YYYY-MM'}.`);
+    }
+    if (!done) return no('The page did not take the answer. Read the form again to see what it holds.');
+    S.filled.set(f.el, current(f)); S.ever.add(f.el); mark(f);
+    const now = current(f);
+    return { id, ok: true, now: f.cls === 'left' ? undefined : String(now ?? '').slice(0, 300) };
+  }
+
   const fields = collect();
   fields.forEach((f, i) => { f.key = String(i); });
   S.fields = fields;
+  if (cmd === 'read') return agentRead(fields);
+  if (cmd === 'set') {
+    fields.forEach(f => idFor(f.el, 'f'));
+    const g = gates(fields);
+    if (g.gates.length) return { refused: g.gates[0].kind, results: [] }; // a sign-in, code or check is up: nothing is touched
+    const results = [];
+    for (const it of (Array.isArray(arg.items) ? arg.items : []).slice(0, 80)) {
+      const f = fields.find(x => S.idOf.get(x.el) === String(it?.id));
+      if (!f) { results.push({ id: String(it?.id), ok: false, why: 'No such field on this page now. Read the form again: it may have changed.' }); continue; }
+      try { results.push(await agentSet(f, it.value)); } catch (e) { results.push({ id: String(it.id), ok: false, why: `It could not be filled (${String(e?.message || e).slice(0, 120)}).` }); }
+    }
+    return { results };
+  }
   if (cmd === 'scan') return summary(fields);
   if (cmd === 'fill') {
     const g = gates(fields);
