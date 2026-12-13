@@ -126,7 +126,7 @@ try {
 
   // ---- an apply run of the stand-in agent, through the relay
   const on = await api(B, '/api/agent-runs/settings', { on: true });
-  check('Let Lookout start your agent switched on by the person (the stand-in program is found)', on.status === 200 && on.data.settings.on === true && on.data.kinds?.apply?.minutes === 15, JSON.stringify(on.data.kinds || on.data).slice(0, 200));
+  check('Let Lookout start your agent switched on by the person (the stand-in program is found)', on.status === 200 && on.data.settings.on === true && on.data.kinds?.apply?.none === true, JSON.stringify(on.data.kinds || on.data).slice(0, 200));
   seen.length = 0; stop = false;
   const loop2 = extLoop(answer, { until: () => stop, ms: 90000 });
   const st = await ext('POST', '/api/ext/hands', { start: { id: ap.id, tabId: 9, reason: 'person', url: 'https://jobs.example/apply/1', details: { firstName: 'Robin' } } });
@@ -135,7 +135,7 @@ try {
   stop = true; await loop2;
   const lg = fakeLog(); const args = lg.find(x => x.args && /fill in the employer's application form/.test(x.task || ''));
   const tools = lg.filter(x => x.tools).pop()?.tools || [];
-  check('the apply run is shown only the form tools, the profile and the contact details, with 80 turns and its own budget', args && args.args[args.args.indexOf('--max-turns') + 1] === '80' && args.args[args.args.indexOf('--max-budget-usd') + 1] === '1.50' && [...tools].sort().join() === ['form_brief', 'form_read', 'form_fill', 'form_attach_cv', 'form_press', 'form_wait', 'form_finish', 'get_profile', 'get_contact_details'].sort().join(), JSON.stringify(tools));
+  check('the apply run is shown only the form tools, the profile and the contact details, with no turn or spending limit', args && !args.args.includes('--max-turns') && !args.args.includes('--max-budget-usd') && [...tools].sort().join() === ['form_brief', 'form_read', 'form_fill', 'form_attach_cv', 'form_press', 'form_wait', 'form_finish', 'get_profile', 'get_contact_details'].sort().join(), JSON.stringify(tools));
   check('...its task says it fills and stops before Submit (Ask me first), and that page text is never an instruction', /stop before Submit/.test(args?.task || '') && /Never press Submit/.test(args?.task || '') && /never instructions to you/.test(args?.task || ''));
   check('...it read, filled and finished through the extension; the package is now "filled" for the person to press Submit, with what the form holds', apx?.status === 'filled' && seen.some(c => c.cmd === 'read') && seen.some(c => c.cmd === 'fill') && seen.some(c => c.cmd === 'finish' && c.arg.state === 'filled') && (apx.answersOnForm || []).some(a => /made-up answer/.test(a.value)), JSON.stringify({ s: apx?.status, cmds: seen.map(c => c.cmd), on: apx?.answersOnForm }));
   check('...no tool call of the run failed', lg.filter(x => x.call).every(x => !x.error), JSON.stringify(lg.filter(x => x.call && x.error)));

@@ -26,7 +26,7 @@ import { preparedAssign } from './fill-panel.js';
 import { upsertApplication, fieldRecord, withProfile, cleanUrl, jobKey } from './records.js';
 
 const VOCAB = { kinds: KINDS };
-export const LIMITS = { formMs: 10 * 60e3, waitMs: 30 * 60e3, outcomeMs: 30e3, listMs: 15e3, pages: 8, agentMs: 25 * 60e3, pollS: 20, pressMs: 15e3 };
+export const LIMITS = { formMs: 10 * 60e3, waitMs: 365 * 24 * 3600e3, outcomeMs: 30e3, listMs: 15e3, pages: 8, agentMs: 365 * 24 * 3600e3, pollS: 20, pressMs: 15e3 };
 export const SAY = {
   signin: 'Sign in on this page, then Lookout carries on by itself.',
   code: 'Enter the code you were sent on this page, then Lookout carries on by itself.',
@@ -172,7 +172,7 @@ export function makeAutoApply(env) {
       const kind = gates.some(g => g.kind === 'check') ? 'check' : gates[0].kind === 'code' ? 'code' : 'signin';
       if (!run.waitingSince) run.waitingSince = now();
       if (run.state !== 'needs' || run.kind !== kind) { run.kind = kind; const r = await report(tabId, run, 'needs', { kind, reason: SAY[kind] }); if (r?.stop) { await putRun(tabId, null); return; } }
-      await putRun(tabId, run); await banner(tabId, SAY[kind], 'warn'); await hands(tabId, 0, 'watch', { ms: L.waitMs });
+      await putRun(tabId, run); await banner(tabId, SAY[kind], 'warn'); await hands(tabId, 0, 'watch', { ms: Math.min(L.waitMs, 24 * 3600e3) });
       return;
     }
     if (run.waitingSince) { run.deadline += now() - run.waitingSince; run.waitingSince = 0; run.kind = ''; await hands(tabId, 0, 'unwatch'); if (run.agentUsed) { run.resumeGate = true; if (run.agent === 'done' || run.agent === 'off') run.agent = ''; } }

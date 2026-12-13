@@ -687,6 +687,8 @@ export async function formAgent(cmd, arg = {}) {
       if (el.readOnly) return no('This box is read-only on the page.');
       if (el.maxLength > 0 && s.length > el.maxLength) return no(`The answer is ${s.length} characters and this box takes at most ${el.maxLength}. Shorten it.`);
       typeInto(el, s); done = f.type === 'editable' ? clean(el.innerText) === clean(s) : el.value === s;
+      // a page may format what was typed (a phone number gets spaces, a country code in front): the same letters and digits count as taken
+      if (!done && f.type !== 'editable') { const bare = x => String(x ?? '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase(); done = !!bare(s) && bare(el.value).endsWith(bare(s)); }
       if (!done && (f.type === 'date' || f.type === 'month')) return no(`The box did not take "${s}". It takes ${f.type === 'date' ? 'YYYY-MM-DD' : 'YYYY-MM'}.`);
     }
     if (!done) return no('The page did not take the answer. Read the form again to see what it holds.');

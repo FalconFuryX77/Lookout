@@ -3363,7 +3363,7 @@ async function renderRuns(all = false) {
   for (const [id, k] of [['#runPerDay', 'perDay'], ['#runMinutes', 'minutes'], ['#runBudget', 'budgetUsd']]) if (document.activeElement !== $(id)) $(id).value = k === 'budgetUsd' ? Number(s[k]).toFixed(2) : s[k];
   $('#runRep').checked = !!s.reputation; $('#runCv').checked = !!s.cv; $('#runPrep').checked = !!s.prepare;
   // each kind's own limits beside the shared ones; your own numbers are the ceiling once you set them
-  { const k = d.kinds || {}; const said = (n, x) => x ? `${n} up to ${x.minutes} minutes and $${Number(x.budgetUsd).toFixed(2)}` : '';
+  { const k = d.kinds || {}; const said = (n, x) => x ? (x.none ? `${n} with no limit, not counted in the runs a day` : `${n} up to ${x.minutes} minutes and $${Number(x.budgetUsd).toFixed(2)}`) : '';
     $('#runKinds').textContent = `These limits are for a reputation look-up. Other runs have their own${s.ownLimits ? ', never above your numbers' : ''}: ${[said('a tuning review', k.tuning), said('preparing an application', k.prepare), said('a CV', k.cv), said('filling a form in your browser', k.apply)].filter(Boolean).join('; ')}.`; }
   $('#runLog').hidden = !d.total && !d.running.length;
   // the model the program says it used, else the one Lookout asked for (runs from before this was kept show neither)
