@@ -945,7 +945,7 @@ try {
   await api(B, '/api/agent-runs/settings', { perDay: 100 });
   await js(`location.hash = '#settings'; return 1;`); await waitFor(`document.querySelector('#runKinds')?.textContent`, 10000);
   const rk = await js(`return { kinds: document.querySelector('#runKinds').textContent, cv: document.querySelector('#runCv').checked, prep: document.querySelector('#runPrep').checked, cls: document.querySelector('#runCv').className };`);
-  check('Settings: a switch each for making a CV and preparing an application (on under the main one), and each kind\'s own limits beside the shared ones', rk.cv && rk.prep && rk.cls === 'switch' && /a tuning review up to 15 minutes and \$1\.50; preparing an application up to 10 minutes and \$1\.00; a CV up to 8 minutes and \$0\.75; filling a form in your browser up to 15 minutes and \$1\.50\./.test(rk.kinds), JSON.stringify(rk));
+  check('Settings: a switch each for making a CV and preparing an application (on under the main one), and each kind\'s own limits beside the shared ones', rk.cv && rk.prep && rk.cls === 'switch' && /a tuning review up to 15 minutes and \$1\.50; preparing an application up to 10 minutes and \$1\.00; a CV up to 8 minutes and \$0\.75; filling a form in your browser with no limit, not counted in the runs a day\./.test(rk.kinds), JSON.stringify(rk));
   const fyRole = (await tool('for_you', { per: 5 })).data.roles[0];
   await js(`location.hash = '#job:${fyRole.id}'; return 1;`);
   const rrShown = await waitFor(`document.querySelector('#runBox [data-rr="cv"]') && document.querySelector('#runBox [data-rr="prepare"]')`, 15000);
