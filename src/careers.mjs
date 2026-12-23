@@ -6,8 +6,9 @@
 //              automated readers to follow that file. So each search gives its newest 20 roles, no more, and the Sources
 //              page says so with the numbers.
 //   Microsoft  its robots.txt allows the careers pages and the address they load the list from. That address refuses
-//              about half the time ("Please try again later": 10 of 19 reads that day, one or ten minutes apart alike),
-//              so one page of 10 is asked for at a time, and a refusal is answered by leaving the site alone for a while.
+//              about half the time ("Please try again later": 14 of 26 reads that day, one or ten minutes apart alike),
+//              and mostly answers when asked once more a minute and a half later (4 of 5). So one page of 10 is asked for
+//              at a time, a refused page once more, and a second refusal is answered by leaving the site alone a while.
 // Every request carries Lookout's own name. Nothing is signed in to, and a bot check is the answer: it is reported and
 // the site is left alone, never worked around.
 //
@@ -161,6 +162,7 @@ const microsoftList = start => `${M_SITE}/api/pcsx/search?domain=microsoft.com&q
 const M_SIZE = 10;
 const M_STEP = 8;                            // the next page starts two roles early: a role taken down meanwhile moves the rest up
 const M_PAUSE = 20e3, M_TEXTS = 1, M_CHECKS = 1, M_IDS = 1500; // three requests a pass at most (a pass every ten minutes)
+const M_AGAIN = 90e3;                         // a refused page of the list is asked for once more after this long, then left
 const M_REST = { first: 10 * 60e3, most: 6 * 36e5, same: 3 };
 const looksJson = s => s.trimStart().startsWith('{');
 async function microsoftJson(url) {
@@ -204,13 +206,13 @@ export function microsoftNote(c) {
 }
 
 /**
- * One page of the list a pass, newest first. Once a day every other pass (three in four the first time) carries on down
- * the list (`walk`) until its end or roles older than Lookout keeps, which finds anything missed and shows what is still
- * open; a shorter walk follows when the last role on the newest page was new. `wants(title)` says whether a role's text
+ * One page of the list a pass, newest first, asked for once more if it is refused. Once a day every other pass (three
+ * in four the first time) carries on down the list (`walk`) until its end or roles older than Lookout keeps, which finds
+ * anything missed and shows what is still open; a shorter walk follows when the newest page's last role was new. `wants(title)` says whether a role's text
  * is worth asking for: one new role's is read in the pass, and the others keep their place in the full-text reader's
  * queue. `host` is that reader's note on this site ({ last, restUntil }): a refusal to one rests both.
  */
-export async function microsoftCareers({ cursor: c = {}, known = () => false, due = () => [], wants = () => true, host = {}, pause = M_PAUSE, now = Date.now } = {}) {
+export async function microsoftCareers({ cursor: c = {}, known = () => false, due = () => [], wants = () => true, host = {}, pause = M_PAUSE, again = M_AGAIN, now = Date.now } = {}) {
   const who = 'Microsoft'; const out = [], open = [], gone = []; let problem = '';
   const done = () => result(out, { open, gone, note: microsoftNote(c), who, c, now: now(), problem });
   if (host.restUntil > now() && !(c.pauseUntil >= host.restUntil)) { c.pauseUntil = host.restUntil; c.why = 'did not answer or refused when asked for a role’s text'; }
@@ -219,7 +221,8 @@ export async function microsoftCareers({ cursor: c = {}, known = () => false, du
   c.pass = (c.pass || 0) + 1; c.ids ||= [];
   const walking = !!c.walk && (c.fullAt ? c.pass % 2 === 0 : c.pass % 4 !== 1); const start = walking ? c.walk.next : 0;
   try {
-    const d = (await ask(microsoftList(start)))?.data;
+    let d; try { d = await ask(microsoftList(start)); } catch (e) { if (e?.status !== 429) throw e; await sleep(again); d = await ask(microsoftList(start)); }
+    d = d?.data;
     if (!Array.isArray(d?.positions) || !Number.isFinite(d.count)) throw new Error('Microsoft sent an answer Lookout does not understand; nothing was changed');
     c.refusals = 0; c.count = d.count;
     const page = d.positions.map(microsoftPosting).filter(Boolean); const ids = page.map(p => microsoftId(p.url)); open.push(...ids); out.push(...page);

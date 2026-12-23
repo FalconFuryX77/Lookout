@@ -836,7 +836,7 @@ const nextAt = {};
 async function runSource(src) {
   if (running.has(src.id)) return; running.add(src.id);
   const st = S.sourceStatus[src.id] ||= { cursor: {}, runs: 0 };
-  const started = Date.now(); const bootstrapping = !st.runs;
+  const started = Date.now(); const bootstrapping = !st.runs; let idle = false;
   try {
     let postings;
     try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, known: u => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.gone.has(c) || store.offScope.has(c); },
@@ -850,6 +850,7 @@ async function runSource(src) {
       for (const j of reopen) if (store.reopen(j)) out.updated.push(j);
       for (const j of close) { const r = store.closeJob(j, 'employer'); if (r === 'removed') out.removed.push(j.id); else if (r === 'marked') out.updated.push(j); }
       announceClosed(out, src.id);
+      idle = !!postings.idle; // the site is resting and was not asked: ask as soon as the rest is over
       Object.assign(st, { note: postings.note, rest: postings.rest ? new Date(postings.rest).toISOString() : '', restWhy: postings.restWhy });
     }
     // A list marking a role closed is believed only when Lookout has no employer board of its own to check;
@@ -875,7 +876,7 @@ async function runSource(src) {
     Object.assign(st, { ok: false, at: new Date().toISOString(), ms: Date.now() - started, error: String(e.message || e).slice(0, 200) });
     log(`${src.id}: ${st.error}`);
   } finally {
-    running.delete(src.id); nextAt[src.id] = Math.max(Date.now() + paced(src.every * 1000), Date.parse(st.rest || '') || 0); store.touch();
+    running.delete(src.id); nextAt[src.id] = Math.max(idle ? 0 : Date.now() + paced(src.every * 1000), Date.parse(st.rest || '') || 0); store.touch();
     broadcast('status', { id: src.id, ...publicStatus(src.id) });
   }
 }
