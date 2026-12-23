@@ -23,6 +23,12 @@ import { KINDS } from '../extension/vocab.js';
 export const OPEN_LIMIT_MS = 3 * 60e3;
 const QUIET_LIMIT_MS = 12 * 60e3;
 export const ACTIVE = ['sending', 'needs', 'filled'];
+/** The parts of a form that are always the person's, and what they are told (the extension's page line says the same). */
+export const PERSON_PART = {
+  signin: 'Sign in on this page, then Lookout carries on by itself.',
+  code: 'Enter the code you were sent on this page, then Lookout carries on by itself.',
+  check: 'Complete the check on this page, then Lookout carries on by itself.',
+};
 export const EXT_BY = 'the Lookout extension, for you';
 const KIND_KEYS = new Set(KINDS.map(k => k.key));
 const SENSITIVE_LABEL = /pass ?word|passcode|one[- ]?time|\botp\b|verification code|security code|social security|\bssn\b|national (id|insurance)|passport|aadhaar|\bpan\b|card number|\bcvv\b|\bcvc\b|\biban\b|routing|account number|sort code|date of birth|birth ?date|\bgender\b|ethnic|\brace\b|disabilit|veteran|religio|sexual orientation|pronoun/i;
@@ -39,13 +45,17 @@ export function systemOpener(url) {
 }
 
 /**
- * d: { S, store, log, broadcast, openProfile, applyRules(op, roleId), open(url) -> bool, offline }
+ * d: { S, store, log, broadcast, openProfile, applyRules(op, roleId), open(url) -> bool, offline, tell(ap) }
+ * tell: the person's phone, when an application starts needing them (once for each thing it needs).
  */
 export function applySender(d) {
   const { S } = d; const openLimit = d.openLimitMs || OPEN_LIMIT_MS;
   const ownOf = op => ({ ...APPLY_DEFAULTS, ...Object.fromEntries(Object.keys(APPLY_DEFAULTS).filter(k => op.own?.[k] !== undefined).map(k => [k, op.own[k]])) });
   const touch = () => { d.store.touch(); d.broadcast('approvals', {}); };
   const mine = op => S.approvals.filter(x => x.pid === op.id);
+  // told once for each thing it stops at (a code, a sign-in, a question, a form that did not load), and again if it comes
+  // back after the form had gone on (a refused code)
+  const tellNeeds = ap => { const k = `${ap.sendingAt || ''}|${ap.hold?.kind || ''}`; if (ap.toldFor === k) return; ap.toldFor = k; try { d.tell?.(ap); } catch (e) { d.log('apply: the phone alert failed', e.message); } };
   /** Applications sent today without the person pressing Submit: by their agent, or by the extension in Apply for me. */
   const sentToday = op => S.applications.filter(a => a.pid === op.id && a.submitted && (a.submittedBy === 'agent' || a.submittedBy === 'extension') && String(a.submittedAt || '').slice(0, 10) === today()).length;
   const inFlight = op => mine(op).filter(x => x.sendMode === 'send' && (x.status === 'sending' || x.status === 'needs')).length;
@@ -112,11 +122,11 @@ export function applySender(d) {
         // opened, and the browser extension has not said a word about it since
         if (ap.status === 'sending' && ap.openedAt && !(ap.lastReportAt && ap.lastReportAt >= ap.openedAt) && now - Date.parse(ap.openedAt) > openLimit) {
           ap.status = 'needs'; ap.hold = { kind: 'load', reason: S.settings.extAuto?.on ? 'The form did not finish loading, or the browser extension did not see it. Open the form and check it.' : 'The form did not finish loading, or the browser extension did not see it: it may not be allowed to act by itself (Lookout, Settings, Browser extension). Open the form and fill it yourself, or allow it and try again.', questions: [], at: iso() };
-          changed = true; d.log(`apply: ${ap.title} at ${ap.company}: the browser extension did not report on the form within ${Math.round(openLimit / 1000)} seconds`);
+          changed = true; tellNeeds(ap); d.log(`apply: ${ap.title} at ${ap.company}: the browser extension did not report on the form within ${Math.round(openLimit / 1000)} seconds`);
         }
         // the extension started on it and then went quiet (its own limit is 10 minutes a form)
         if (ap.status === 'sending' && ap.lastReportAt && ap.openedAt && ap.lastReportAt >= ap.openedAt && now - Date.parse(ap.lastReportAt) > QUIET_LIMIT_MS) {
-          ap.status = 'needs'; ap.hold = { kind: 'timeout', reason: `The browser extension stopped reporting on this form ${Math.round(QUIET_LIMIT_MS / 60e3)} minutes ago. Open the form and check it.`, questions: [], at: iso() }; changed = true;
+          ap.status = 'needs'; ap.hold = { kind: 'timeout', reason: `The browser extension stopped reporting on this form ${Math.round(QUIET_LIMIT_MS / 60e3)} minutes ago. Open the form and check it.`, questions: [], at: iso() }; changed = true; tellNeeds(ap);
         }
       }
       const open = mine(op).filter(x => x.status === 'sending');
@@ -177,9 +187,9 @@ export function applySender(d) {
       const kind = NEEDS_KINDS.includes(b.kind) ? b.kind : 'other';
       const questions = (Array.isArray(b.questions) ? b.questions : []).map(q => str(q, 200)).filter(q => q && !looksSecret(q)).slice(0, 30);
       ap.status = 'needs'; ap.hold = { kind, reason: str(b.reason, 400) || 'Lookout stopped on this form for you.', questions, at: iso() };
-      rec.stoppedAt = ap.hold.reason;
+      rec.stoppedAt = ap.hold.reason; tellNeeds(ap);
     } else if (state === 'filled') { ap.status = 'filled'; ap.filledAt = iso(); delete ap.hold; rec.stoppedAt = ''; }
-    else if (state === 'sending') { ap.status = 'sending'; delete ap.hold; ap.openedAt ||= iso(); }
+    else if (state === 'sending') { ap.status = 'sending'; delete ap.hold; delete ap.toldFor; ap.openedAt ||= iso(); }
     else if (state === 'sent') {
       const by = ap.sendMode === 'send' && b.by !== 'person' ? 'extension' : 'person';
       ap.status = 'sent'; ap.sentAt = iso(); ap.sentBy = by; delete ap.hold;

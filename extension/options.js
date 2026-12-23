@@ -1,5 +1,5 @@
 import { KINDS, GROUPS } from './vocab.js';
-import { cleanDetails, fromProfile, withProfile } from './records.js';
+import { cleanDetails, followProfile } from './records.js';
 import { askedHtml, wireAsked, esc } from './fill-panel.js';
 import { allowRow, isAllowed } from './allow.js';
 // "Let Lookout fill and send forms by itself" (a stand-in browser API in the tests may have no permissions)
@@ -40,16 +40,24 @@ form.innerHTML = GROUPS.map(g => {
   }).join('')}</div>`;
 }).join('');
 
-let store = await chrome.storage.local.get({ details: {}, applications: [], profile: null });
+let store = await chrome.storage.local.get({ details: {}, detailsFrom: {}, applications: [], profile: null });
 for (const [k, v] of Object.entries(store.details)) if (form.elements[k]) form.elements[k].value = v;
-prefill(store.profile);
+// from Lookout itself when it answers; else from the copy kept for when it is closed
+prefill(await (async () => {
+  if (!saved.key) return null;
+  try { const r = await fetch(`http://127.0.0.1:${saved.port}/api/ext/hello`, { headers: { authorization: `Bearer ${saved.key}` }, signal: AbortSignal.timeout(4000) }); const d = await r.json(); return d.app === 'lookout' && d.paired ? d.profile : null; } catch { return null; }
+})() || (store.profile && { name: store.profile.name, skills: store.profile.skills, yearsExp: store.profile.yearsExp }));
 
 async function prefill(profile) {
-  const from = fromProfile(profile); const used = [];
-  for (const [k, v] of Object.entries(from)) { const el = form.elements[k]; if (el && !el.value && !store.details[k]) { el.value = v; used.push(FIELDS.find(x => x.key === k)?.label || k); } }
+  const w = profile ? await followProfile(chrome.storage.local, profile) : { values: store.details, added: [], taken: store.detailsFrom };
+  store.details = w.values; const used = w.added.map(k => FIELDS.find(x => x.key === k)?.label || k);
+  // what Lookout decides is shown here and changed there, so there is one place for it
+  for (const k of FIELDS) {
+    const el = form.elements[k.key]; const theirs = w.taken[k.key] !== undefined; if (theirs || w.added.includes(k.key) || el.readOnly) el.value = w.values[k.key] || '';
+    el.readOnly = theirs; el.closest('label').querySelector('.from-lookout')?.remove();
+    if (theirs) el.insertAdjacentHTML('beforebegin', '<span class="hint from-lookout">From Lookout. Change it there: Settings, Profile</span>');
+  }
   if (used.length) {
-    const w = withProfile(store.details, profile);
-    if (w.added.length) { await chrome.storage.local.set({ details: w.values, detailsAt: Date.now() }); store.details = w.values; }
     const n = $('#prefillNote'); n.hidden = false; n.textContent = `Taken from your Lookout profile and saved: ${used.join(', ')}. Change anything below and press Save my details.`;
   }
 }
@@ -78,7 +86,7 @@ list();
 
 $('#removeAll').onclick = async () => {
   if (!confirm('Delete My details and the record of every application from this computer? This cannot be undone.')) return;
-  await chrome.storage.local.remove(['details', 'detailsAt', 'applications', 'declined']);
+  await chrome.storage.local.remove(['details', 'detailsFrom', 'detailsAt', 'applications', 'declined']);
   store = { details: {}, applications: [], profile: null };
   form.reset(); list(); $('#prefillNote').hidden = true;
   $('#removeMsg').textContent = 'Removed. Nothing of My details or your applications is left in this browser.';

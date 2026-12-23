@@ -278,13 +278,31 @@ export async function formAgent(cmd, arg = {}) {
   const isChallengeSrc = src => { try { const u = new URL(src, location.href); if (/(^|\.)google\.com$/.test(u.hostname) && /\/recaptcha\//.test(u.pathname)) return true; return CHALLENGE_HOSTS.some(r => r.test(u.hostname)); } catch { return false; } };
   const CHALLENGE_WIDGETS = '.g-recaptcha, .h-captcha, .cf-turnstile, #px-captcha, #challenge-form, #challenge-stage, #cf-challenge-running, .cf-browser-verification, #captcha-container, [data-sitekey], iframe[title*="challenge" i], iframe[title*="captcha" i]';
   const CHALLENGE_TEXT = /verify (that )?you are (a )?human|are you a robot|i m not a robot|checking (if the site connection is secure|your browser)|press (and|&) hold|complete the security check|unusual traffic|confirm you are (a )?human|human verification/;
+  // A code box on the application form itself (Greenhouse asks for one after Submit and keeps its boxes on the page until
+  // Submit is pressed again): once the person has typed the whole code, their part is done and the form goes on. A page
+  // that asks for nothing but a code stays theirs until it is gone, and so does a code the form was already sent with
+  // (S.codeSent: a refused one). The code is only compared here, on the page: it is never read out, kept or sent.
+  function codeTyped(boxes, fields) {
+    if (fields.filter(f => f.cls === 'fill' || f.cls === 'other').length < 3) return false;
+    const vals = boxes.map(f => String(f.el.value || '').trim()); const all = vals.join('');
+    if (S.codeSeen?.v !== all) S.codeSeen = { v: all, at: Date.now() };
+    if (!all || all === S.codeSent) return false;
+    if (boxes.length > 1) { if (!vals.every(Boolean)) return false; }
+    else {
+      const el = boxes[0].el; const WORDS = { four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+      const m = /\b(\d{1,2}|four|five|six|seven|eight)[- ](digit|character|letter|number)/i.exec(textOf(el.closest('fieldset, form') || el.parentElement).slice(0, 20000));
+      const need = m ? Number(m[1]) || WORDS[m[1].toLowerCase()] : el.maxLength >= 4 && el.maxLength <= 8 ? el.maxLength : 0;
+      if (need ? all.length < need : all.length < 4 || document.activeElement === el) return false;
+    }
+    return Date.now() - S.codeSeen.at >= 2000; // they have stopped typing
+  }
   function gates(fields) {
     const found = [];
     const bigEnough = el => { const r = el.getBoundingClientRect(); return r.width >= 60 && r.height >= 30 && shown(el); };
     const pw = qa('input[type="password"]').filter(shown);
     if (pw.length) found.push({ kind: 'signin', why: 'a password box' });
     const code = fields.filter(f => f.kind === 'otp' && shown(f.el));
-    if (code.length) found.push({ kind: 'code', why: 'a code box' });
+    if (code.length && !codeTyped(code, fields)) found.push({ kind: 'code', why: 'a code box' });
     const frames = qa('iframe').filter(f => isChallengeSrc(f.getAttribute('src') || '') && !/size=invisible/.test(f.getAttribute('src') || '') && !f.closest('.grecaptcha-badge'));
     const widgets = qa(CHALLENGE_WIDGETS).filter(w => !w.closest('.grecaptcha-badge') && w.getAttribute('data-size') !== 'invisible');
     const visible = [...frames.filter(bigEnough), ...widgets.filter(bigEnough)];
@@ -484,11 +502,12 @@ export async function formAgent(cmd, arg = {}) {
     switch (kind) {
       case 'fullName': return s('fullName') || [s('firstName'), s('lastName')].filter(Boolean).join(' ');
       case 'location': return s('location') || [s('city'), s('country')].filter(Boolean).join(', ');
-      case 'phone': { const cc = s('phoneCountryCode'); const n = s('phone'); if (!n) return ''; const split = fields.some(x => x.kind === 'phoneCountryCode'); return split || !cc || n.startsWith('+') ? n : `${cc.startsWith('+') ? cc : '+' + cc} ${n}`; }
+      case 'phone': { const cc = s('phoneCountryCode'); const n = s('phone'); if (!n) return ''; const split = fields.some(x => x.kind === 'phoneCountryCode'); if (split && cc && n.startsWith('+')) return n.replace(new RegExp(`^\\+${cc.replace(/\D/g, '')}[\\s-]*`), ''); /* the code has its own box here */ return split || !cc || n.startsWith('+') ? n : `${cc.startsWith('+') ? cc : '+' + cc} ${n}`; }
       case 'phoneCountryCode': { const cc = s('phoneCountryCode'); return f.type === 'select' || f.type === 'combo' ? (cc || s('country')) : cc; }
       case 'otherLink': return s('otherLink').split(/\n/)[0].trim();
       case 'gradYear': return asDate(s('gradYear'), f);
       case 'preferredName': return s('preferredName');
+      case 'portfolio': return s('portfolio') || s('github'); // no site of their own: their GitHub is their website
       default: return s(kind);
     }
   }
@@ -624,6 +643,20 @@ export async function formAgent(cmd, arg = {}) {
     return null;
   };
   const captchaDone = () => { const t = qa('[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"]'); return t.length > 0 && t.some(x => String(x.value || '').length > 20); };
+  // Files the page has already taken: some systems (Greenhouse) remove the file box once a file is in and show its name
+  // instead, so the box is no longer among the fields. { box: 'Resume/CV', file: 'Sam-Example-CV.pdf' }
+  const FILE_NAME = /^[^\\/:*?"<>|\n]{1,120}\.(pdf|docx?|rtf|txt|odt|pages)$/i;
+  function attachedFiles() {
+    const out = []; const seen = new Set();
+    for (const g of qa('[role="group"], fieldset, [class*="file-upload" i], [class*="fileupload" i], [class*="attachment" i]')) {
+      if (!shown(g) || offLimits(g) || g.querySelector('input[type="file"]')) continue;
+      const leaf = [...g.querySelectorAll('p, span, a, div, li, strong')].find(x => !x.childElementCount && shown(x) && FILE_NAME.test(textOf(x))); if (!leaf || seen.has(leaf)) continue;
+      seen.add(leaf); const file = textOf(leaf); const by = (g.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => textOf(byId(g, id))).filter(Boolean).join(' ');
+      const box = clean(by || g.getAttribute('aria-label') || textOf(g.querySelector('legend, label, [class*="label" i]')) || textOf(g).split(file)[0]).slice(0, 120);
+      out.push({ box, file });
+    }
+    return out.slice(0, 10);
+  }
   function agentRead(fields) {
     const g = gates(fields); const MAXF = 150, MAXO = 40;
     const list = fields.slice(0, MAXF).map(f => {
@@ -646,7 +679,7 @@ export async function formAgent(cmd, arg = {}) {
     const bs = buttons(fields);
     return { url: location.href, title: document.title.slice(0, 200), heading: clean(document.querySelector('h1, h2')?.textContent).slice(0, 200), top: window === window.top, system: system ? system.name : '',
       gates: g.gates, inFormCheck: g.inFormCheck, checkDone: g.inFormCheck ? captchaDone() : undefined, frames: otherFrames(),
-      fields: list, buttons: bs.slice(0, 30), capped: fields.length > MAXF || bs.length > 30 ? `${fields.length} fields and ${bs.length} buttons on this part of the page; the first ${Math.min(MAXF, fields.length)} and ${Math.min(30, bs.length)} are listed` : undefined };
+      attached: attachedFiles(), fields: list, buttons: bs.slice(0, 30), capped: fields.length > MAXF || bs.length > 30 ? `${fields.length} fields and ${bs.length} buttons on this part of the page; the first ${Math.min(MAXF, fields.length)} and ${Math.min(30, bs.length)} are listed` : undefined };
   }
   /** The option an agent's answer names: the same text or value, else the rules' match, else the one option holding it. */
   function agentOption(opts, value, kind) {

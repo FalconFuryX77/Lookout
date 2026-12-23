@@ -269,6 +269,7 @@ try {
   await api(B, '/api/settings', { agentContact: true });
   const cd1 = await A.call('get_contact_details');
   check('once switched on, get_contact_details gives name, email, phone and links', !cd1.err && cd1.data.email === PERSON.email && cd1.data.phone === PERSON.phone && cd1.data.links.github === PERSON.github);
+  check('...and what goes in a Website box: their own site, or their GitHub address when they have none', cd1.data.links.website === (PERSON.portfolio || PERSON.github), JSON.stringify(cd1.data.links));
   const again = await Promise.all([A.call('get_profile'), A.call('for_you', { per: 20 }), A.call('get_role', { role_id: ids.rich }), A.call('search_roles', { per: 4 }), A.call('get_apply_rules', {})]);
   check('...and still no other tool returns them', again.every(x => SECRET_BITS.every(s => !x.text.includes(s))), again.map(x => SECRET_BITS.filter(s => x.text.includes(s)).join('/')).join(','));
   const cdId = cd1.id;

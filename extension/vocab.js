@@ -82,7 +82,7 @@ export const KINDS = [
   // links
   { key: 'linkedin', cls: 'fill', group: 'links', label: 'LinkedIn', input: 'url', words: { en: ['linked ?in'] } },
   { key: 'github', cls: 'fill', group: 'links', label: 'GitHub', input: 'url', words: { en: ['git ?hub'] } },
-  { key: 'portfolio', cls: 'fill', group: 'links', label: 'Portfolio or website', input: 'url', ac: ['url'], words: { en: ['portfolio', 'personal (web ?)?site', 'web ?site', 'home ?page', '\\bblog\\b', '^url$', 'personal (url|link)'], de: ['webseite'], fr: ['site web'], es: ['sitio web'] }, not: ['linked ?in', 'git ?hub', 'company', 'employer s', 'other'] },
+  { key: 'portfolio', cls: 'fill', group: 'links', label: 'Portfolio or website', input: 'url', hint: 'Left empty, forms get your GitHub address', ac: ['url'], words: { en: ['portfolio', 'personal (web ?)?site', 'web ?site', 'home ?page', '\\bblog\\b', '^url$', 'personal (url|link)'], de: ['webseite'], fr: ['site web'], es: ['sitio web'] }, not: ['linked ?in', 'git ?hub', 'company', 'employer s', 'other'] },
   { key: 'otherLink', cls: 'fill', group: 'links', label: 'Other link', input: 'url', words: { en: ['other (web ?site|links?|urls?|profiles?)', 'additional (links?|urls?)', 'any other (links?|urls?)', 'twitter', '\\bx com\\b'] } },
   // work
   { key: 'currentCompany', cls: 'fill', group: 'work', label: 'Current company', input: 'text', ac: ['organization'], words: { en: ['current (company|employer|organi[sz]ation)', 'present employer', 'most recent (company|employer)', 'company name', '^employer( name)?$', '^company$', '^org$'], de: ['arbeitgeber'], fr: ['entreprise actuelle', 'employeur'], es: ['empresa actual'] }, not: ['why', 'about', 'hear', 'previous', 'past', OTHER_PERSON, 'school', 'universit', 'website'] },

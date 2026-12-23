@@ -254,7 +254,8 @@ export function agentApi(d) {
     const p = op.profile || {};
     const answers = S.approvals.filter(x => x.pid === op.id && (x.status === 'approved' || x.status === 'sent' || (x.approvedAt && SENDING.includes(x.status)))).flatMap(x => (workOf(op, x.jobId)?.answers?.items || []).filter(i => i.answer).map(i => ({ question: i.question, answer: i.answer, approvedFor: `${x.title} at ${x.company}` })));
     return { name: p.name || 'not stated', email: p.email || 'not stated', phone: p.phone || 'not stated',
-      links: { github: p.github || null, linkedin: p.linkedin || null, portfolio: p.portfolio || null, other: p.otherLinks || [] }, city: p.city || 'not stated', country: p.country || 'not stated',
+      links: { github: p.github || null, linkedin: p.linkedin || null, portfolio: p.portfolio || null, website: p.portfolio || p.github || null, // for a Website box: their own site, else their GitHub
+        other: p.otherLinks || [] }, city: p.city || 'not stated', country: p.country || 'not stated',
       // what the person chose to show at the top of their CV (Settings, Profile, "On my CV, show"); the rest above is for forms
       onCv: (c => ({ name: c.name, email: c.email || 'not shown', phone: c.phone || 'not shown', location: c.place || 'not shown', linkedin: c.linkedin || 'not shown', github: c.github || 'not shown', site: c.portfolio || 'not shown' }))(cvContact(p)),
       onCvNote: 'Put on a CV only what onCv shows; "not shown" means the person switched it off or has not given it. Fill application forms from the fields above.',

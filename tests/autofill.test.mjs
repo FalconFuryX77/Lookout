@@ -15,7 +15,7 @@ import path from 'node:path';
 import { recorder, openBrowser, sleep, APP } from './lib.mjs';
 import { formAgent } from '../extension/autofill.js';
 import { KINDS, STORABLE } from '../extension/vocab.js';
-import { cleanDetails, cleanUrl, jobKey, upsertApplication, fieldRecord, appText, appJson, rememberOffers, looksSecret, fromProfile } from '../extension/records.js';
+import { cleanDetails, cleanUrl, jobKey, upsertApplication, fieldRecord, appText, appJson, rememberOffers, looksSecret, fromProfile, withProfile, followProfile } from '../extension/records.js';
 
 const { check, note, done } = recorder('Extension: Fill this form (headless browser, made-up forms)');
 const SHOTS = fs.mkdtempSync(path.join(os.tmpdir(), 'lookout-autofill-shots-'));
@@ -337,6 +337,8 @@ FIX['auto-gh'] = autoForm();
 FIX['auto-err'] = autoForm({ error: true });
 FIX['auto-login'] = page('Sign in', '<h1>Sign in to continue your application</h1><form><label for="u">Email</label><input id="u" type="email"><label for="pw">Password</label><input id="pw" type="password"><button type="submit">Sign in</button></form>');
 FIX['auto-check'] = page('Just a moment...', '<h1>Verify you are human</h1><p>Checking your browser before you apply.</p><div class="cf-turnstile" style="width:300px;height:65px"><button type="button" onclick="window.__checkClicks++">I am human</button></div>', '<script>window.__checkClicks = 0;</script>');
+FIX.website = page('Apply', '<h1>Apply</h1><form><label for="a">First name</label><input id="a"><label for="web">Website</label><input id="web"><label for="gh">GitHub</label><input id="gh"><button type="submit">Submit application</button></form>');
+FIX.phones = page('Apply', '<h1>Apply</h1><form><label for="a">First name</label><input id="a"><label for="cc">Phone country code</label><input id="cc"><label for="ph">Phone number</label><input id="ph"><button type="submit">Submit application</button></form>');
 FIX['auto-post'] = page('Software Engineer at Acme', '<h1>Software Engineer</h1><p>You will build services in Python and SQL.</p><p><a href="/f/auto-gh">Apply for this job</a></p><p><a href="/f/other">Other jobs at Acme</a></p>');
 // a stand-in for the Lookout on this computer: what the extension asks and reports is kept here
 const LK = { apps: [], prepared: null, calls: [], reports: [] };
@@ -395,6 +397,7 @@ const server = http.createServer((req, res) => {
 <iframe id="panel" style="width:380px;height:900px;border:0;border-right:1px solid #bbb;background:#fff;flex:none"></iframe><iframe id="site" src="${fx.startsWith('/') ? fx : '/f/' + fx}" style="flex:1;height:900px;border:0;background:#fff"></iframe>
 <script>window.__store = ${u.searchParams.get('store') || '{}'}; window.__opened = []; var once = false; document.getElementById('site').addEventListener('load', function () { if (once) return; once = true; document.getElementById('panel').src = '/ext/popup.html'; });</script></body></html>`);
   }
+  if (u.pathname === '/api/ext/hello') return send(200, MIME['.json'], JSON.stringify({ app: 'lookout', paired: true, profile: { label: 'Me', name: 'Asha Verma', skills: ['Python'], yearsExp: 3, email: ME.email, phone: '', github: ME.github, linkedin: '', portfolio: '', degree: '', gradYear: null } })); // the options page, paired
   if (u.pathname === '/autoharness') return send(200, MIME['.html'], AUTO_HARNESS);
   if (u.pathname.startsWith('/lk/')) { // the stand-in Lookout
     const p = u.pathname.slice(3); LK.calls.push(p + u.search);
@@ -431,6 +434,14 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
   check('My details: secrets are recognised (card, IBAN, SSN, Aadhaar, PAN) and plain answers are not', looksSecret('4111-1111-1111-1111') && looksSecret('DE44 5001 0517 5407 3249 31') && looksSecret('123-45-6789') && looksSecret('1234 5678 9012') && looksSecret('ABCDE1234F') && !looksSecret('98765 43210') && !looksSecret('30 days') && !looksSecret('560001'));
   const fp = fromProfile({ name: 'Asha Verma', skills: ['Python', 'SQL'], yearsExp: 3 });
   check('My details: the Lookout profile prefills name, skills and years', fp.firstName === 'Asha' && fp.lastName === 'Verma' && fp.skills === 'Python, SQL' && fp.yearsExp === '3', JSON.stringify(fp));
+  // one place for links and contact details: the Lookout profile (2026-12-23: a site set in Lookout never reached the forms)
+  { const typed = { firstName: 'Ash', email: 'old@example.com', portfolio: 'https://old.example', noticePeriod: '30 days', phone: '+91 90000 00000' };
+    const w = withProfile(typed, { name: 'Asha Verma', email: ME.email, phone: '', github: ME.github, linkedin: '', portfolio: ME.portfolio, degree: '', gradYear: null, otherLinks: [] });
+    check('My details follows Lookout: a changed email or site there is what forms get; a name and an answer typed here stay, and so does a phone Lookout does not have', w.values.email === ME.email && w.values.portfolio === ME.portfolio && w.values.github === ME.github && w.values.firstName === 'Ash' && w.values.lastName === 'Verma' && w.values.noticePeriod === '30 days' && w.values.phone === '+91 90000 00000' && w.changed, JSON.stringify(w));
+    const kept = {}; const local = { get: async d => { const o = {}; for (const k in d) o[k] = k in kept ? kept[k] : d[k]; return o; }, set: async o => { Object.assign(kept, o); } };
+    const P1 = { name: 'Asha Verma', email: ME.email, phone: '', github: ME.github, linkedin: '', portfolio: ME.portfolio, degree: '', gradYear: null };
+    await followProfile(local, P1); const again = await followProfile(local, P1); const gone = await followProfile(local, { ...P1, portfolio: '' }); const offline = await followProfile(local, { name: 'Asha Verma', skills: ['Python'] });
+    check('...a site removed in Lookout is gone here too, nothing is written when nothing changed, and the copy without contact details removes none', !again.changed && !gone.values.portfolio && gone.values.github === ME.github && offline.values.github === ME.github && offline.values.email === ME.email && kept.detailsFrom.github === ME.github, JSON.stringify({ gone: gone.values, offline: offline.values })); }
   check('record: the address keeps a job id and drops tokens, sessions and fragments', cleanUrl('https://boards.example/acme/jobs/1?gh_jid=123&token=SECRET&session=abc#x') === 'https://boards.example/acme/jobs/1?gh_jid=123' && cleanUrl('https://x.example/apply?access_token=zzz') === 'https://x.example/apply');
   check('record: pages of one application share a job key', jobKey('https://acme.example/jobs/42/apply/step-1') === jobKey('https://acme.example/jobs/42/apply/step-2') && jobKey('https://acme.wd1.myworkdayjobs.com/en-US/External/job/Bengaluru/Analyst_R123/apply/applyManually') === 'acme.wd1.myworkdayjobs.com/en-us/external/job/bengaluru/analyst_r123' && jobKey('https://acme.example/jobs/42') !== jobKey('https://acme.example/jobs/43'));
   const fr = fieldRecord({ label: 'Password', kind: 'password', type: 'password', value: 'x', recorded: true });
@@ -461,6 +472,14 @@ const VALUES = { ...ME, ...POISON };
 const fillRates = {};
 
 try {
+  // ---- a Website box: their own site, else their GitHub (a real application went out with it blank on 2026-12-23)
+  { const webs = async values => { await open('/f/website'); await agent('fill', { values }); return [await val('#web'), await val('#gh')]; };
+    const own = await webs(ME); const none = await webs({ ...ME, portfolio: '' }); const nothing = await webs({ firstName: 'Asha' });
+    check('Website: filled with their own site; with none, their GitHub address; with neither, left empty', own.join() === [ME.portfolio, ME.github].join() && none.join() === [ME.github, ME.github].join() && nothing.join() === ',', JSON.stringify({ own, none, nothing })); }
+
+  { await open('/f/phones'); await agent('fill', { values: { ...ME, phone: `${ME.phoneCountryCode} ${ME.phone}` } });
+    const got = [await val('#cc'), await val('#ph')]; check('Phone: a number kept with its country code (as Lookout has it) goes in without it where the code has its own box', got.join('|') === `${ME.phoneCountryCode}|${ME.phone}`, got.join('|')); }
+
   // ---- a plain labelled form
   await open('/f/plain');
   const scan = await agent('scan');
@@ -666,6 +685,14 @@ try {
   check('options: My details has every group and only the kinds that may be saved', (await br.js(`return [...document.querySelectorAll('h3.grp')].map(h => h.textContent).join('|');`)) === 'Name|Contact|Address|Links|Work|Work authorisation|Education|Other' && (await br.js(`return document.querySelectorAll('#detailsForm [name]').length;`)) === STORABLE.length && !(await br.js(`return !!document.querySelector('#detailsForm [name=password], #detailsForm [name=dob], #detailsForm [name=gender], #detailsForm [name=govId]');`)));
   check('options: says plainly where it is kept and that it is not encrypted', /On this computer only/.test(await br.js('return document.body.innerText;')) && /does not encrypt it/.test(await br.js('return document.body.innerText;')));
   note('screenshot: options page', await shot('options'));
+  // paired and Lookout answering: what Lookout decides is shown, not typed here
+  await br.goto(`${ORIGIN}/ext/options.html?store=${encodeURIComponent(JSON.stringify({ key: 'pairing-key', port: Number(new URL(ORIGIN).port), details: { email: 'old@example.com', city: 'Pune' }, applications: st2.applications }))}`);
+  await br.waitFor(`document.querySelector('[name=github]')?.readOnly`, 10000);
+  const own = await br.js(`const o = {}; for (const k of ['email', 'github', 'portfolio', 'city', 'phone']) { const e = document.querySelector('[name=' + k + ']'); o[k] = [e.value, e.readOnly, /From Lookout/.test(e.closest('label').textContent)]; } return o;`);
+  check('options, paired: email and GitHub come from Lookout, are not typed here, and say where to change them; the empty Website says GitHub is used; the rest is typed here', own.email.join() === `${ME.email},true,true` && own.github.join() === `${ME.github},true,true` && own.portfolio.join() === ',false,false' && own.city.join() === 'Pune,false,false' && own.phone.join() === ',false,false' && /forms get your GitHub address/.test(await br.js(`return document.querySelector('[name=portfolio]').closest('label').textContent;`)), JSON.stringify(own));
+  await br.js(`document.querySelector('#saveDetails').click(); return 1;`); await sleep(300);
+  check('...and Save keeps them', (await br.js('return window.__store.details.github;')) === ME.github && (await br.js('return window.__store.details.email;')) === ME.email && (await br.js('return window.__store.details.city;')) === 'Pune');
+  note('screenshot: options page, paired', await shot('options-paired'));
   await br.js(`window.__store.key = 'pairing-key'; document.querySelector('#removeAll').click(); return 1;`); await sleep(300);
   const st3 = await br.js('return window.__store;');
   check('options: Remove everything deletes My details and every record; pairing stays', !st3.details && !st3.applications && !st3.declined && st3.key === 'pairing-key' && (await br.js(`return document.querySelector('#appList').textContent;`)).includes('None yet'), Object.keys(st3).join(','));

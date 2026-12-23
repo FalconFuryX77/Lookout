@@ -23,7 +23,7 @@ import { formAgent } from './autofill.js';
 import { formHands } from './hands.js';
 import { KINDS } from './vocab.js';
 import { preparedAssign } from './fill-panel.js';
-import { upsertApplication, fieldRecord, withProfile, cleanUrl, jobKey } from './records.js';
+import { upsertApplication, fieldRecord, followProfile, cleanUrl, jobKey } from './records.js';
 
 const VOCAB = { kinds: KINDS };
 export const LIMITS = { formMs: 10 * 60e3, waitMs: 365 * 24 * 3600e3, outcomeMs: 30e3, listMs: 15e3, pages: 8, agentMs: 365 * 24 * 3600e3, pollS: 20, pressMs: 15e3 };
@@ -46,6 +46,7 @@ const GATE_SAY = {
   code: 'The page asks for a one-time code. Lookout never types codes: the person enters it, then the agent carries on (call form_wait).',
   check: 'A bot check is on the page. Lookout never touches one: the person completes it, then the agent carries on (call form_wait).',
 };
+const CV_BOX = /resume|r[eé]sum[eé]|\bcv\b|curriculum/i;
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 /** The site of a host: its last two labels (three for a country's second level such as co.uk); an address as it is. */
 export const siteOf = h => { const x = String(h || '').toLowerCase().replace(/^www\./, ''); if (/^[\d.]+$|^\[/.test(x)) return x; const p = x.split('.'); if (p.length <= 2) return x; return (/^(co|com|ac|gov|org|net|edu)$/.test(p[p.length - 2]) && p[p.length - 1].length === 2 ? p.slice(-3) : p.slice(-2)).join('.'); };
@@ -112,11 +113,9 @@ export function makeAutoApply(env) {
   const pageOf = (url, pages) => { const top = pages.find(p => p.top) || pages[0] || {}; return { url, title: top.title, heading: top.heading, system: pages.find(p => p.system)?.system || '', fields: pages.flatMap(p => p.fields || []) }; };
 
   async function details() {
-    const st = await env.local.get({ details: {} }); let values = st.details || {};
-    if (!Object.keys(values).length || !values.email) {
-      try { const h = await env.lookout('/api/ext/hello?auto=1'); if (h?.paired) { const w = withProfile(values, h.profile); if (w.added.length) { values = w.values; await env.local.set({ details: values, detailsAt: now() }); } } } catch { }
-    }
-    return values;
+    // asked each time: a link or number changed in Lookout is the one the next form gets
+    try { const h = await env.lookout('/api/ext/hello?auto=1'); if (h?.paired) return (await followProfile(env.local, h.profile, now())).values; } catch { }
+    return (await env.local.get({ details: {} })).details || {};
   }
   async function cvFor(run, prepared) {
     const f = prepared?.files?.cv; if (!f) return null;
@@ -334,6 +333,7 @@ export function makeAutoApply(env) {
     const out = { url: top.url, title: top.title, heading: top.heading, system: frames.find(p => p.system)?.system || '',
       gates: kinds, fields: frames.flatMap(p => p.fields.map(f => ({ ...f, id: `${p.frameId}.${f.id}` }))), buttons: frames.flatMap(p => p.buttons.map(b => ({ ...b, id: `${p.frameId}.${b.id}` }))) };
     if (frames.some(p => p.inFormCheck)) { out.inFormCheck = true; out.checkDone = frames.some(p => p.checkDone); }
+    const attached = frames.flatMap(p => p.attached || []); if (attached.length) out.attached = attached; // files the form has already taken
     const unreachable = [...new Set(frames.flatMap(p => (p.frames || []).map(f => f.host)).filter(Boolean))]; if (unreachable.length) out.unreachable = unreachable;
     const capped = frames.map(p => p.capped).filter(Boolean); if (capped.length) out.capped = capped.join(' ');
     return out;
@@ -341,16 +341,21 @@ export function makeAutoApply(env) {
   const idParts = id => { const m = /^(\d+)\.([fb]\d+)$/.exec(String(id || '')); return m ? [Number(m[1]), m[2]] : [null, null]; };
   const stillOpen = pg => pg.fields.filter(f => f.required && !f.locked && f.control !== 'file' && !(f.value ?? '').trim() && !f.answered).map(f => ({ id: f.id, label: f.label }));
 
+  /** The page line says whose turn it is: what the person does now while a sign-in, code or check is up, then the agent again. */
+  async function gateLine(tabId, pg, s) {
+    const k = pg.gates.includes('check') ? 'check' : pg.gates[0] || ''; const was = hs.gate || ''; hs.gate = k;
+    if (k !== was) await banner(tabId, k ? SAY[k] : s.mayPressSubmit ? SAY.agent : SAY.agentFill, k ? 'warn' : '');
+  }
   /** Carry out one command from the agent in the session's tab. Returns what goes back to the agent. */
   async function command(c, s) {
     const tabId = s?.tabId; if (tabId === null || tabId === undefined) return { error: 'No browser tab is bound to this form yet.' };
     const url = await env.tabUrl(tabId).catch(() => null); if (!url) return { error: 'The form\'s tab was closed.', gone: true };
     const a = c.arg || {};
-    if (c.cmd === 'read') { const pg = await readTab(tabId); return pg ? { page: pg } : { error: 'The page could not be read: it may still be loading. Call form_wait, then read it again.' }; }
+    if (c.cmd === 'read') { const pg = await readTab(tabId); if (pg) await gateLine(tabId, pg, s); return pg ? { page: pg } : { error: 'The page could not be read: it may still be loading. Call form_wait, then read it again.' }; }
     if (c.cmd === 'wait') {
       const until = now() + Math.max(1000, Math.min(Number(a.ms) || 20000, 120e3)); let prev = '', stable = 0, pg = null;
       while (now() < until) {
-        await sleep(1000); pg = await readTab(tabId); if (!pg) { stable = 0; continue; }
+        await sleep(1000); pg = await readTab(tabId); if (!pg) { stable = 0; continue; } await gateLine(tabId, pg, s);
         const sig = `${pg.url}|${pg.fields.map(f => f.id).join(',')}|${pg.gates.join(',')}`;
         if (a.gate) { stable = pg.gates.length ? 0 : stable + 1; } else { stable = sig === prev ? stable + 1 : 0; }
         prev = sig; if (stable >= 2) break;
@@ -375,7 +380,9 @@ export function makeAutoApply(env) {
       return { results, filled: results.filter(x => x.ok).length, failed: results.filter(x => !x.ok).length, requiredStillEmpty: after ? stillOpen(after) : undefined, errorsOnPage: after ? after.fields.filter(f => f.error).map(f => ({ id: f.id, label: f.label, error: f.error })) : undefined };
     }
     if (c.cmd === 'attach') {
-      let target = a.id ? pg.fields.find(f => f.id === a.id) : pg.fields.find(f => f.control === 'file' && f.looksLike === 'resume' && !(f.value || '').trim()) || pg.fields.find(f => f.control === 'file' && /resume|r[eé]sum[eé]|\bcv\b|curriculum/i.test(f.label));
+      let target = a.id ? pg.fields.find(f => f.id === a.id) : pg.fields.find(f => f.control === 'file' && f.looksLike === 'resume' && !(f.value || '').trim()) || pg.fields.find(f => f.control === 'file' && CV_BOX.test(f.label));
+      // the page has the CV already and took its file box away (Greenhouse shows the file's name in its place)
+      const there = !a.id && !target && (pg.attached || []).find(x => CV_BOX.test(x.box)); if (there) return { ok: true, already: true, file: there.file };
       if (!target || target.control !== 'file') return { ok: false, why: a.id ? 'That is not a file box. Read the form again.' : 'No CV or résumé file box was found on this page.' };
       if (!s.cvUrl) return { ok: false, why: 'Lookout has no CV file for this form. Leave the file box for the person.' };
       let b64 = null; try { b64 = await env.lookoutBytes(s.cvUrl); } catch { b64 = null; }
@@ -417,6 +424,8 @@ export function makeAutoApply(env) {
       if (a.state === 'filled') { const pg = await readTab(tabId); run.filledUrl = cleanUrl(url); run.lastBefore = { url, text: '', errors: [], sig: '', fields: pg ? pg.fields.length : 0 }; run.formSeen = true; }
       if (a.state === 'needs') run.kind = a.kind || 'questions';
       await putRun(tabId, a.state === 'sent' ? null : run);
+      // the agent stopped at the person's part (a code, a sign-in, a check): look again until it is done, then carry on
+      if (a.state === 'needs' && ['signin', 'code', 'check'].includes(a.kind)) setTimeout(() => { onPage(tabId); }, 50);
     }
     return { ok: true };
   }

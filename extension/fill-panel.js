@@ -135,7 +135,7 @@ export async function formPanel({ tab, box, agent = null, onState = () => {} }) 
     } else if (v.isForm || result) {
       ctl.state = result ? 'filled' : 'form';
       const ask = v.fields.filter(f => f.cls === 'fill').length;
-      const could = v.fields.filter(f => f.cls === 'fill' && (s.details[f.kind] !== undefined || (f.kind === 'fullName' && s.details.firstName) || (f.kind === 'location' && s.details.city))).length;
+      const could = v.fields.filter(f => f.cls === 'fill' && (s.details[f.kind] !== undefined || (f.kind === 'fullName' && s.details.firstName) || (f.kind === 'location' && s.details.city) || (f.kind === 'portfolio' && s.details.github))).length;
       if (result) html += filledHtml(result, v);
       else html += `<div class="found fill-card"><b>Application form · ${plural(v.fields.length, 'question')}</b><div class="sub">${v.system ? `${esc(v.system)} · ` : ''}${hasDetails ? `My details has answers for ${could} of ${ask === v.fields.length ? 'them' : `the ${ask} it can fill`}` : 'Add your details once, then fill forms like this in one click'}</div></div>`;
       if (!result && prepN()) html += `<div class="note fill-prepared"><b>Your agent prepared ${plural(prepN(), 'answer')} for this form</b>${prep.title ? `, for ${esc(prep.title)}${prep.company ? ` at ${esc(prep.company)}` : ''}` : ''}, and you approved it in Lookout. One click puts them in, with your details. You check the form and send it.</div>`;

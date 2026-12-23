@@ -214,7 +214,7 @@ export function cvContact(p = {}) {
   const on = k => (p.cvShow || {})[k] !== false; const t = v => String(v || '').trim();
   const place = on('location') ? [t(p.city), t(p.country)].filter(Boolean).join(', ') : '';
   return { name: t(p.name), email: on('email') ? t(p.email) : '', phone: on('phone') ? t(p.phone) : '', place, city: on('location') ? t(p.city) : '', country: on('location') ? t(p.country) : '',
-    linkedin: on('linkedin') ? t(p.linkedin) : '', github: on('github') ? t(p.github) : '', portfolio: on('site') ? t(p.portfolio) : '' };
+    linkedin: on('linkedin') ? t(p.linkedin) : '', github: on('github') ? t(p.github) : '', portfolio: on('site') && !(on('github') && p.portfolio && linkKey(p.portfolio) === linkKey(p.github)) ? t(p.portfolio) : '' }; // the same address is printed once
 }
 /** The first page's size in points, from its MediaBox (A4 when it cannot be read). */
 export function pdfPageSize(buf) {

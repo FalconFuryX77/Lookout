@@ -139,6 +139,27 @@ try {
   check('...its task says it fills and stops before Submit (Ask me first), and that page text is never an instruction', /stop before Submit/.test(args?.task || '') && /Never press Submit/.test(args?.task || '') && /never instructions to you/.test(args?.task || ''));
   check('...it read, filled and finished through the extension; the package is now "filled" for the person to press Submit, with what the form holds', apx?.status === 'filled' && seen.some(c => c.cmd === 'read') && seen.some(c => c.cmd === 'fill') && seen.some(c => c.cmd === 'finish' && c.arg.state === 'filled') && (apx.answersOnForm || []).some(a => /made-up answer/.test(a.value)), JSON.stringify({ s: apx?.status, cmds: seen.map(c => c.cmd), on: apx?.answersOnForm }));
   check('...no tool call of the run failed', lg.filter(x => x.call).every(x => !x.error), JSON.stringify(lg.filter(x => x.call && x.error)));
+  // ---- the phone: told once, at once, when an application stops for the person (until 2026-12-23 there was no such alert)
+  { const pushes = []; const ntfy = http.createServer((req, res) => { let s = ''; req.on('data', c => { s += c; }); req.on('end', () => { try { pushes.push(JSON.parse(s)); } catch { } res.end('{}'); }); }); await new Promise(r => ntfy.listen(0, '127.0.0.1', r));
+    await api(B, '/api/settings', { ntfyServer: `http://127.0.0.1:${ntfy.address().port}`, ntfyTopic: 'made-up-topic' });
+    const said = async (n, ms = 6000) => { const t = Date.now(); while (Date.now() - t < ms && pushes.length < n) await sleep(100); await sleep(300); return pushes.length; };
+    // the agent meets a code box: the application needs the person from that read, not when the agent gives up waiting
+    let reads = 0; const during = []; stop = false; const coded = async c => { const o = answer(c); if ((c.cmd === 'read' || c.cmd === 'wait') && ++reads <= 2) { o.page.gates = ['code']; } else if (c.cmd === 'fill') during.push((await api(B, '/api/approvals')).data.active.find(x => x.id === ap.id)?.status); return o; };
+    const loop3 = extLoop(coded, { until: () => stop, ms: 90000 });
+    await ext('POST', '/api/ext/apply-state', { id: ap.id, state: 'sending' });
+    await ext('POST', '/api/ext/hands', { start: { id: ap.id, tabId: 9, reason: 'person', url: 'https://jobs.example/apply/1', details: {} } });
+    const n1 = await said(1, 30000); const role = (await api(B, '/api/approvals')).data.active.find(x => x.id === ap.id);
+    check('a code box: the phone is told once, with the company, the role and what to do, and never a code or an answer', n1 === 1 && pushes[0].title === `${role.company} needs a code` && pushes[0].message.startsWith(`${role.title}: enter the code you were sent`) && pushes[0].priority === 4 && !/made-up answer|robin/i.test(JSON.stringify(pushes[0])), JSON.stringify(pushes));
+    let end = null; for (let i = 0; i < 100; i++) { end = (await api(B, '/api/approvals')).data.active.find(x => x.id === ap.id); if (end?.status === 'filled') break; await sleep(300); }
+    stop = true; await loop3;
+    check('...and once the code is in, the application goes back to being filled, with no second alert', end?.status === 'filled' && pushes.length === 1, JSON.stringify({ s: end?.status, n: pushes.length, during }));
+    pushes.length = 0; await ext('POST', '/api/ext/apply-state', { id: ap.id, state: 'sending' });
+    for (let i = 0; i < 3; i++) await ext('POST', '/api/ext/apply-state', { id: ap.id, state: 'needs', kind: 'questions', reason: 'One required question needs you.', questions: ['Are you comfortable working from the office?'] });
+    await said(1); await sleep(500);
+    check('a question only the person can answer: one alert that says the question, however often it is reported', pushes.length === 1 && /asks something only you can answer/.test(pushes[0].title) && /comfortable working from the office/.test(pushes[0].message), JSON.stringify(pushes));
+    pushes.length = 0; await api(B, '/api/settings', { quietHours: '00:00-23:59' }); await ext('POST', '/api/ext/apply-state', { id: ap.id, state: 'sending' }); await ext('POST', '/api/ext/apply-state', { id: ap.id, state: 'needs', kind: 'signin', reason: 'Sign in.' }); await sleep(900);
+    check('quiet hours hold this alert too, and the log says why', pushes.length === 0 && /needs you \(signin\); no phone alert: quiet hours/.test(server.log()), server.log().split('\n').filter(l => /needs you/.test(l)).slice(-2).join(' | '));
+    await api(B, '/api/settings', { quietHours: '', ntfyTopic: '', ntfyServer: 'https://ntfy.sh' }); ntfy.close(); }
   await api(B, '/api/agent-runs/settings', { on: false });
 
   // ================================================================== 2. the in-page abilities, on made-up forms
@@ -161,6 +182,16 @@ const dd = document.getElementById('dd'); dd.addEventListener('mousedown', () =>
  dd.after(l); dd.setAttribute('aria-expanded', 'true'); });</script></body></html>`;
   FX.step1 = `${PAGE_HEAD}<h1>Step 1 of 2</h1><form><div class="row"><label for="a">First name *</label><input id="a" required></div><div class="row"><label for="b">Last name *</label><input id="b" required></div><div class="row"><label for="c">Email *</label><input id="c" type="email" required></div><button type="button" onclick="location.href='/fx/step2'">Continue</button></form></body></html>`;
   FX.step2 = `${PAGE_HEAD}<h1>Step 2 of 2</h1><form onsubmit="event.preventDefault(); document.body.innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>'"><div class="row"><label for="d">Why this role? *</label><textarea id="d" required></textarea></div><div class="row"><label for="e">LinkedIn</label><input id="e"></div><button type="submit">Submit application</button></form></body></html>`;
+  // Greenhouse's file boxes: once a file is in, the box is gone and its name stands in its place (a real form did this on 2026-12-23)
+  FX.taken = `${PAGE_HEAD}<h1>Machine Learning Intern</h1><form><div class="row"><label for="a">First name *</label><input id="a" required></div>
+<div role="group" aria-labelledby="upload-label-resume" class="file-upload"><div id="upload-label-resume" class="label">Resume/CV</div><div class="file-upload__wrapper"><button type="button">Attach</button><input id="resume" type="file"><p>Accepted file types: pdf, doc, docx, txt, rtf</p></div></div>
+<div role="group" aria-labelledby="upload-label-cover" class="file-upload"><div id="upload-label-cover" class="label">Cover Letter</div><div class="file-upload__wrapper"><button type="button">Attach</button><input id="cover" type="file"><p>Accepted file types: pdf, doc, docx, txt, rtf</p></div></div>
+<button type="submit">Submit application</button></form><script>document.getElementById('resume').addEventListener('change', e => { const n = e.target.files[0].name; e.target.closest('.file-upload__wrapper').innerHTML = '<div class="file-upload__filename"><p>' + n + '</p><button type="button" aria-label="Remove file">x</button></div>'; });</script></body></html>`;
+  // Greenhouse after Submit: eight code boxes on the same form, which stay until Submit is pressed again with the right code
+  FX.coded = `${PAGE_HEAD}<h1>Machine Learning Intern</h1><form id="cf"><div class="row"><label for="a">First name *</label><input id="a" value="Robin" required></div><div class="row"><label for="b">Last name *</label><input id="b" value="Madeup" required></div><div class="row"><label for="c">Email *</label><input id="c" type="email" value="robin.madeup@example.com" required></div>
+<div id="codehere"></div><button type="submit">Submit application</button></form><script>window.__sent = 0; document.getElementById('cf').addEventListener('submit', e => { e.preventDefault(); window.__sent++; const h = document.getElementById('codehere'); const got = [...h.querySelectorAll('input')].map(i => i.value).join('');
+ if (got === 'AB12CD34') { document.body.innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>'; return; }
+ if (!got) h.innerHTML = '<fieldset><p>A verification code was sent to you. Enter the 8-character code.</p><legend>Security code</legend>' + Array.from({ length: 8 }, (_, i) => '<input id="security-input-' + i + '" maxlength="1" aria-label="Security code" style="min-width:20px;width:30px">').join('') + '</fieldset>'; });</script></body></html>`;
   FX.code = `${PAGE_HEAD}<h1>Check your email</h1><form><div class="row"><label for="otp">Verification code</label><input id="otp" autocomplete="one-time-code"></div><button type="button">Verify</button></form></body></html>`;
   FX.login = `${PAGE_HEAD}<h1>Sign in to continue</h1><form><label for="u">Email</label><input id="u" type="email"><label for="p">Password</label><input id="p" type="password"><button type="submit">Sign in</button></form></body></html>`;
   // the core's harness: a stand-in Lookout (LK) and the core of autoapply.js, the "tab" a frame
@@ -177,7 +208,8 @@ window.__core = makeAutoApply({ lookout, lookoutBytes: async () => btoa('%PDF-1.
   runs: { get: async () => copy(window.__runs), set: async r => { window.__runs = copy(r); } },
   local: { get: async d => { const o = {}; for (const k in d) o[k] = k in window.__store ? copy(window.__store[k]) : d[k]; return o; }, set: async o => { for (const k in o) window.__store[k] = copy(o[k]); } },
   limits: { outcomeMs: 6000, listMs: 0, pollS: 1, pressMs: 4000 } });
-frame.addEventListener('load', () => window.__core.onPage(1));
+// the browser's message from a page that waits for the person ("look again", every few seconds: hands.js watch)
+frame.addEventListener('load', () => { try { const c = w().chrome || (w().chrome = {}); Object.defineProperty(c, 'runtime', { configurable: true, value: { sendMessage: m => { if (m?.lookout === 'recheck') window.__core.onPage(1); } } }); } catch { } window.__core.onPage(1); });
 frame.src = new URLSearchParams(location.search).get('fx');
 </script></body></html>`;
   const MIME = { '.js': 'text/javascript; charset=utf-8', '.html': 'text/html; charset=utf-8', '.json': 'application/json' };
@@ -229,6 +261,9 @@ frame.src = new URLSearchParams(location.search).get('fx');
   check('press: Submit with allowSubmit false (Ask me first) is refused in the page itself, and the form is not sent', p1.pressed === false && /person presses Submit/.test(p1.why) && (await br.js('return window.__submitted;')) === 0, JSON.stringify(p1));
   const p2 = await fh('pressId', { id: nxt.id, allowSubmit: false });
   check('press: Next is pressed', p2.pressed === true && p2.kind === 'next' && (await br.js('return window.__next;')) === 1);
+  await open('/fx/taken');
+  const t0r = await fa('read'); const rb = t0r.fields.find(f => /Resume/.test(f.label)); await fh('attach', { id: rb?.id, name: 'Robin-Madeup-CV.pdf', b64: Buffer.from('%PDF-1.4 made up').toString('base64') }); const t1r = await fa('read');
+  check('read: a form that swaps its file box for the file\'s name says the CV is attached; before that, and for the empty cover letter box, nothing is', !!rb && t0r.attached.length === 0 && !t1r.fields.some(f => /Resume/.test(f.label)) && JSON.stringify(t1r.attached) === JSON.stringify([{ box: 'Resume/CV', file: 'Robin-Madeup-CV.pdf' }]), JSON.stringify({ rb, a0: t0r.attached, a1: t1r.attached }));
   await open('/fx/code');
   const c1 = await fa('read'); const c2 = await fa('set', { items: [{ id: c1.fields[0]?.id, value: '424242' }] });
   check('a one-time code page: the box is locked (code), the page counts as a step for the person, and set types nothing', c1.fields[0]?.locked === 'code' && c1.gates.some(x => x.kind === 'code') && c2.refused === 'code' && (await br.js(`return document.querySelector('#otp').value;`)) === '', JSON.stringify({ f: c1.fields[0], g: c1.gates, r: c2.refused }));
@@ -249,6 +284,12 @@ frame.src = new URLSearchParams(location.search).get('fx');
   const fbk = await waitRep(r => r.state === 'filled' || r.state === 'needs');
   check('core, fallback: after the rules\' pass it asks Lookout for the agent ("first"); told no, the rules carry on and hand the form to the person as before', LK.starts.length === 1 && LK.starts[0].reason === 'first' && LK.starts[0].details?.firstName === 'Robin' && fbk?.state === 'filled' && (await inTab(`return d.querySelector('#a').value;`)) === 'Robin', JSON.stringify({ starts: LK.starts.map(s => s.reason), rep: LK.reports.map(r => r.state) }));
 
+  // the rules' pass attached the CV and the page took its box away: the agent is told, and asking again says it is there
+  reset({ startAnswer: () => ({ agent: true }), apps: [APP1('taken')], prepared: { ...PREP, files: { cv: { name: 'Robin-Madeup-CV.pdf', url: '/api/ext/file' } } } }); await br.goto(`${SITE}/harness?fx=${encodeURIComponent('/fx/taken')}`);
+  await waitRep(r => r.state === 'sending' && /Your agent/.test(r.reason || '')); if (LK.session) LK.session.cvUrl = '/x';
+  { const rd = await cmd({ cmd: 'read', arg: {} }); const at = await cmd({ cmd: 'attach', arg: {} });
+    check('core: the CV the rules attached reaches the agent as attached, and form_attach_cv answers "already", never "no CV box"', rd?.page?.attached?.[0]?.file === 'Robin-Madeup-CV.pdf' && at?.ok === true && at.already === true && at.file === 'Robin-Madeup-CV.pdf', JSON.stringify({ a: rd?.page?.attached, at })); }
+
   // the agent starts: the core carries out its commands through a multi-step form, and Submit stays the person's
   reset({ startAnswer: () => ({ agent: true }) }); await br.goto(`${SITE}/harness?fx=${encodeURIComponent('/fx/step1')}`);
   await waitRep(r => r.state === 'sending' && /Your agent/.test(r.reason || ''));
@@ -268,6 +309,28 @@ frame.src = new URLSearchParams(location.search).get('fx');
   const s6 = await cmd({ cmd: 'press', arg: { id: subm.id, allowSubmit: true } });
   check('core, Apply for me: Submit is pressed and the confirmation is seen', s6?.pressed === true && s6.after?.sent === true, JSON.stringify(s6));
   await cmd({ cmd: 'finish', arg: { state: 'sent' } }); LK.session = null;
+
+  // a code asked for after Submit, on the form itself: the person types it, and Lookout presses Submit (a real form stuck here on 2026-12-23)
+  const typeCode = (v, n = 8) => inTab(`const b = [...d.querySelectorAll('[id^=security-input]')]; b.forEach((x, i) => { x.value = i < ${n} ? ${JSON.stringify(v)}[i] : ''; x.dispatchEvent(new win.Event('input', { bubbles: true })); }); return b.length;`);
+  const line = () => inTab(`return d.querySelector('#lookout-banner')?.textContent || '';`);
+  reset({ startAnswer: () => ({ agent: true }), apps: [{ ...APP1('coded'), mode: 'send' }] }); await br.goto(`${SITE}/harness?fx=${encodeURIComponent('/fx/coded')}`);
+  await waitRep(r => r.state === 'sending' && /Your agent/.test(r.reason || '')); LK.session = { ...LK.session, mayPressSubmit: true };
+  { const g0 = await cmd({ cmd: 'read', arg: {} }); const sb = g0.page.buttons.find(b => b.kind === 'submit');
+    await cmd({ cmd: 'press', arg: { id: sb.id, allowSubmit: true } }); const g1 = await cmd({ cmd: 'read', arg: {} });
+    check('core: the form asks for a code after Submit: it is the person\'s turn, and the page line says so at that moment', !g0.page.gates.length && g1.page.gates.join() === 'code' && /Enter the code you were sent on this page, then Lookout carries on by itself/.test(await line()), JSON.stringify({ g: g1.page.gates, l: await line() }));
+    await typeCode('WRONG123', 5); const half = await cmd({ cmd: 'wait', arg: { gate: true, ms: 5000 } });
+    const early = await cmd({ cmd: 'press', arg: { id: sb.id, allowSubmit: true } });
+    check('core: with part of the code typed it still waits, and Submit is not pressed', half?.settled === false && early?.refused === true && (await inTab('return win.__sent;')) === 1, JSON.stringify({ s: half?.settled, early }));
+    await typeCode('WRONG123'); const full = await cmd({ cmd: 'wait', arg: { gate: true, ms: 15000 } }); const b2 = full.page.buttons.find(b => b.kind === 'submit');
+    check('core: the whole code typed: Lookout\'s turn again, the line says so, and the code itself is not in what the agent reads', full?.settled === true && !full.page.gates.length && /Your agent is filling/.test(await line()) && !/WRONG123|"value":"W"/.test(JSON.stringify(full)), JSON.stringify({ s: full?.settled, g: full?.page?.gates, l: await line() }));
+    await cmd({ cmd: 'press', arg: { id: b2.id, allowSubmit: true } }); await sleep(2600); const g2 = await cmd({ cmd: 'read', arg: {} });
+    check('core: a refused code: pressed once with it, then the person\'s turn again, never the same code twice', (await inTab('return win.__sent;')) === 2 && g2.page.gates.join() === 'code' && /Enter the code/.test(await line()), JSON.stringify({ g: g2.page.gates, n: await inTab('return win.__sent;') }));
+    // the agent gave up waiting; the person types the right code later: the agent is started again by itself
+    const n0 = LK.starts.length; await cmd({ cmd: 'finish', arg: { state: 'needs', kind: 'code', reason: 'Enter the code.' } }); LK.session = null; await sleep(800); await typeCode('AB12CD34');
+    const t2 = Date.now(); while (Date.now() - t2 < 25000 && LK.starts.length === n0) await sleep(200);
+    check('core: the code typed after the agent had stopped waiting: Lookout starts it again by itself', LK.starts.length === n0 + 1 && LK.starts.at(-1).reason === 'gate', JSON.stringify(LK.starts.map(s => s.reason)));
+    LK.session = { ...LK.session, mayPressSubmit: true }; const g3 = await cmd({ cmd: 'read', arg: {} }); const done3 = await cmd({ cmd: 'press', arg: { id: g3.page.buttons.find(b => b.kind === 'submit')?.id, allowSubmit: true } });
+    check('core: ...and Submit goes through with it', done3?.pressed === true && done3.after?.sent === true, JSON.stringify(done3)); await cmd({ cmd: 'finish', arg: { state: 'sent' } }); LK.session = null; }
 
   // a sign-in in the middle: the agent finished "needs"; once the person is through, the agent is started again ("gate")
   reset({ startAnswer: () => ({ agent: true }) }); await br.goto(`${SITE}/harness?fx=${encodeURIComponent('/fx/step1')}`);

@@ -230,6 +230,23 @@ export const LOUD_NAMES = Object.freeze({ min: 'Min', low: 'Low', default: 'Defa
  * A tap opens Lookout only when a phone can reach it (phoneUrl, while Other devices is on); an address on this
  * computer (127.0.0.1) means nothing on a phone, so without one the push carries no link and no Open in Lookout.
  */
+/** What the phone says when an application stops for the person. Never the code, their details or an answer. */
+export function needsMessage(ap, { phoneUrl = '' } = {}) {
+  const one = (v, n) => { const s = String(v || '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s; };
+  const who = one(ap.company, 60) || 'An employer', role = one(ap.title, 100) || 'Your application'; const h = ap.hold || {}; const qs = (h.questions || []).map(q => one(q, 140)).filter(Boolean);
+  const [title, body] = h.kind === 'code' ? [`${who} needs a code`, `${role}: enter the code you were sent (check your email) on the form in your browser. Lookout then carries on.`]
+    : h.kind === 'signin' ? [`${who} needs you to sign in`, `${role}: sign in on the form in your browser. Lookout then carries on.`]
+    : h.kind === 'check' ? [`${who} needs you to complete a check`, `${role}: complete the check on the form in your browser. Lookout then carries on.`]
+    : h.kind === 'questions' && qs.length ? [`${who} asks something only you can answer`, `${role}: ${qs.slice(0, 3).join(' · ')}${qs.length > 3 ? ` · and ${qs.length - 3} more` : ''}`]
+    : [`Your application to ${who} needs you`, `${role}: ${one(h.reason, 300) || 'open the form and check it.'}`];
+  return { title, body, ...(phoneUrl ? { click: `${phoneUrl}/#approvals` } : {}) };
+}
+/** Tell the person's own channel that an application needs them. Quiet hours hold; the day's alert limit does not count it. */
+export async function needsPush(settings, ap, o = {}) {
+  const dest = resolveChannel(settings, ''); if (!dest) return { skipped: 'no phone alerts set up' };
+  if (inQuietHours(settings.quietHours)) return { skipped: 'quiet hours' };
+  await push(dest, { ...needsMessage(ap, o), tags: 'raised_hand', priority: LOUD_LEVELS.high }); return { ok: true, channel: dest.label };
+}
 export async function testPush(settings, channel = '', viewName = '', level = '', { phoneUrl = '' } = {}) {
   const dest = resolveChannel(settings, channel);
   if (!dest) return { skipped: 'no topic' };

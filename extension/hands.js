@@ -24,6 +24,10 @@ export async function formHands(cmd, arg = {}) {
   const off = el => { try { return !!el.closest(OFF); } catch { return false; } };
   const W = window.__lookoutHands || (window.__lookoutHands = { watch: null });
 
+  // the code the form is being sent with, remembered on this page only: if its box is still here afterwards, the code was
+  // refused and it is the person's turn again (autofill.js codeTyped)
+  const noteCode = () => { const S = window.__lookoutForm; if (S) S.codeSent = (S.fields || []).filter(f => f.kind === 'otp').map(f => String(f.el?.value || '').trim()).join(''); };
+
   if (cmd === 'attach') {
     const S = window.__lookoutForm; const f = arg.id !== undefined ? { el: S?.idEl?.get(String(arg.id)) } : S?.fields?.[Number(arg.key)];
     const el = f?.el; if (!el || el.tagName !== 'INPUT' || el.type !== 'file' || !el.isConnected) return { ok: false, why: 'the file box is gone' };
@@ -77,7 +81,7 @@ export async function formHands(cmd, arg = {}) {
     if (pick.disabled || pick.getAttribute('aria-disabled') === 'true') return { clicked: false, why: 'the form’s Submit button is greyed out: something on the form is still missing' };
     const before = snapshot(); const label = clean(pick.tagName === 'INPUT' ? pick.value : textOf(pick)).slice(0, 80);
     try { pick.scrollIntoView({ block: 'center' }); } catch { }
-    pick.click();
+    noteCode(); pick.click();
     return { clicked: true, kind, label, before };
   }
 
@@ -98,6 +102,7 @@ export async function formHands(cmd, arg = {}) {
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { pressed: false, kind, why: 'The button is greyed out: something on the form is still missing. Read the form again for errors.' };
     const before = snapshot(); const label = clean(el.tagName === 'INPUT' ? el.value : textOf(el)).slice(0, 80);
     try { el.scrollIntoView({ block: 'center' }); } catch { }
+    if (kind === 'submit') noteCode();
     el.click();
     return { pressed: true, kind, label, before };
   }

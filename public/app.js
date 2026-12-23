@@ -2278,7 +2278,7 @@ function renderProfile() {
   if (!P.dirty || P.for !== active.id) {
     P.for = active.id; P.dirty = false; P.skills = [...(p.skills || [])]; P.manual = [...(p.manualSkills || [])]; P.resumeSkills = [...(p.resumeSkills || [])]; P.resume = p.resume || null; P.linkedin = null;
     countryOptions(f, p.country);
-    for (const k of ['name', 'headline', 'email', 'pitch', 'degree', 'github', 'linkedin', 'portfolio', 'country', 'city']) f[k].value = p[k] || '';
+    for (const k of ['name', 'headline', 'email', 'phone', 'pitch', 'degree', 'github', 'linkedin', 'portfolio', 'country', 'city']) f[k].value = p[k] || '';
     for (const k of ['mayWorkIn', 'citizenship', 'languages']) if (f[k]) f[k].value = (p[k] || []).join(', ');
     for (const k of cvShowKeys()) f[`cvShow_${k}`].checked = (p.cvShow || {})[k] !== false; // On my CV, show: all on unless switched off
     P.cvChooser = p.cvChooser || 'agent'; showCvChooser(P.cvChooser);
@@ -2419,7 +2419,7 @@ $('#eduAdd').onclick = () => {
 async function saveProfile(msg = 'Saved') {
   const f = $('#profileForm'); const lines = v => v.split('\n').map(s => s.trim()).filter(Boolean);
   if (f.skillAdd.value.trim()) { addSkills(f.skillAdd.value, true); f.skillAdd.value = ''; }
-  const body = { name: f.name.value, headline: f.headline.value, link: '', email: f.email.value, pitch: f.pitch.value, degree: f.degree.value, yearsExp: f.yearsExp.value, gradYear: f.gradYear.value, country: f.country.value.trim(), ...Object.fromEntries(['mayWorkIn', 'citizenship', 'languages'].filter(k => f[k]).map(k => [k, f[k].value.split(/[,;\n]/).map(s => s.trim()).filter(Boolean)])),
+  const body = { name: f.name.value, headline: f.headline.value, link: '', email: f.email.value, phone: f.phone.value.trim(), pitch: f.pitch.value, degree: f.degree.value, yearsExp: f.yearsExp.value, gradYear: f.gradYear.value, country: f.country.value.trim(), ...Object.fromEntries(['mayWorkIn', 'citizenship', 'languages'].filter(k => f[k]).map(k => [k, f[k].value.split(/[,;\n]/).map(s => s.trim()).filter(Boolean)])),
     education: lines(f.education.value), experience: lines(f.experience.value), projects: lines(f.projects.value), entries: entriesNow(), skills: P.skills, manualSkills: P.manual, resumeSkills: P.resumeSkills, resume: P.resume,
     github: f.github.value.trim(), linkedin: f.linkedin.value.trim(), portfolio: f.portfolio.value.trim(), otherLinks: lines(f.otherLinks.value), rescan: f.rescan.checked, ...(P.linkedin ? { linkedinSkills: P.linkedin.skills, linkedinPdf: P.linkedin.pdf } : {}),
     city: f.city.value.trim(), cvShow: Object.fromEntries(cvShowKeys().map(k => [k, f[`cvShow_${k}`].checked])), cvChooser: P.cvChooser || 'agent', cvDelete: f.cvDelete.checked };
@@ -2467,7 +2467,7 @@ function fillResume(d, file) {
       P.suggest.push({ k, label: old ? `${label}, read again` : label, value: l, list: true, ...(old ? { replace: old } : {}) });
     }
   };
-  offer('name', 'Name', d.name); offer('headline', 'Headline', d.headline); fill('email', d.email); fill('pitch', d.summary);
+  offer('name', 'Name', d.name); offer('headline', 'Headline', d.headline); fill('email', d.email); fill('phone', d.phone); fill('pitch', d.summary);
   { const s = sortLinks(d.linkPlaces || d.links || []); fill('github', s.github); fill('linkedin', s.linkedin); fill('portfolio', s.portfolio);
     const have = new Set(f.otherLinks.value.split('\n').map(x => x.trim()).filter(Boolean)); for (const u of s.other) have.add(u); set('otherLinks', [...have].join('\n')); }
   offerLines('education', 'Education', d.education.map(eduLine));
@@ -2481,8 +2481,10 @@ function fillResume(d, file) {
   // the reader's entries for its lines: an entry you already have for a line (with your tick) comes first
   const pe = P.entries || {}; const de = d.entries || {};
   P.entries = { jobs: [...(pe.jobs || []), ...(de.jobs || [])], education: [...(pe.education || []), ...(de.education || [])], projects: [...(pe.projects || []), ...(de.projects || [])] };
-  // A new résumé replaces the skills the last one gave; skills you typed in yourself carry over.
-  P.skills = [...P.manual];
+  // A new résumé replaces the skills the last one gave. Every other skill carries over: typed in yourself, from your
+  // LinkedIn PDF, or accepted from a scan. (Until 2026-12-23 only the typed ones did, and the rest went without a word.)
+  { const last = new Set((P.resumeSkills || []).map(s => s.toLowerCase())); const own = new Set([...P.manual, ...(P.linkedin?.skills || profile().linkedinSkills || [])].map(s => s.toLowerCase()));
+    P.skills = P.resume && last.size ? P.skills.filter(s => own.has(s.toLowerCase()) || !last.has(s.toLowerCase())) : [...new Set([...P.manual, ...P.skills.filter(s => own.has(s.toLowerCase()))])]; }
   addSkills(d.skills.map(s => s.name).join('\n'));
   P.resumeSkills = d.skills.map(s => skillInfo(s.name).canonical);
   P.resume = { file: file || '', at: new Date().toISOString(), chars: d.chars,
@@ -2552,7 +2554,7 @@ async function importLinkedIn(file) {
     const d = r.parsed; const f = $('#profileForm');
     if (d.source !== 'linkedin') { say('That doesn’t look like the PDF LinkedIn makes. On your LinkedIn profile choose More → Save to PDF, then pick that file. If it is your résumé, use Import your résumé above.'); return; }
     const fill = (k, v) => { if (v && !f[k].value.trim()) f[k].value = v; };
-    fill('name', d.name); fill('headline', d.headline); fill('email', d.email); fill('pitch', d.summary);
+    fill('name', d.name); fill('headline', d.headline); fill('email', d.email); fill('phone', d.phone); fill('pitch', d.summary);
     const s = sortLinks(d.linkPlaces || d.links || []); fill('linkedin', s.linkedin); fill('github', s.github); fill('portfolio', s.portfolio);
     const roles = f.experience.value.split('\n').map(x => x.trim()).filter(Boolean); const known = new Set(roles.map(x => x.toLowerCase().slice(0, 24)));
     let addedRoles = 0; for (const x of d.experience) { const line = roleLine(x); if (!known.has(line.toLowerCase().slice(0, 24))) { roles.push(line); addedRoles++; } }

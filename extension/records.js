@@ -43,14 +43,27 @@ export function fromProfile(profile) {
   return out;
 }
 
-/** My details with the Lookout profile's values put into every box that is still empty: what you typed always stays.
- *  Pairing with Lookout is enough; there is nothing to press. Returns the details to keep and the keys that were added. */
-export function withProfile(details, profile) {
-  const cur = details || {}; const from = fromProfile(profile);
-  const added = Object.keys(from).filter(k => cur[k] === undefined || cur[k] === '');
-  if (!added.length) return { values: cur, added };
-  const { values } = cleanDetails({ ...cur, ...Object.fromEntries(added.map(k => [k, from[k]])) });
-  return { values, added: added.filter(k => values[k] !== undefined) };
+/** What the Lookout profile decides: while it has one of these, that is what forms get, and it is changed in Lookout. */
+export const FROM_LOOKOUT = ['email', 'phone', 'linkedin', 'github', 'portfolio', 'degree', 'gradYear'];
+/** My details brought up to date with the Lookout profile. The kinds in FROM_LOOKOUT follow the profile: changed there,
+ *  changed here, and gone here once removed there (`taken` is what was last copied, so a value typed here is never
+ *  removed). The rest (name, skills, years of experience, another link) only fill boxes that are still empty. Nothing to
+ *  press. Returns the details to keep, the keys set, what is now taken from Lookout, and whether anything changed. */
+export function withProfile(details, profile, taken = {}) {
+  const cur = details || {}; if (!profile) return { values: cur, added: [], taken, changed: false };
+  const from = cleanDetails(fromProfile(profile)).values;
+  const added = Object.keys(from).filter(k => !cur[k] || (FROM_LOOKOUT.includes(k) && cur[k] !== from[k]));
+  // only a profile that names the kind can say it is empty (the copy kept for when Lookout is closed holds no contact details)
+  const gone = FROM_LOOKOUT.filter(k => k in profile && !from[k] && taken[k] && cur[k] === taken[k]);
+  const values = { ...cur, ...Object.fromEntries(added.map(k => [k, from[k]])) }; for (const k of gone) delete values[k];
+  const now = Object.fromEntries(FROM_LOOKOUT.filter(k => k in profile ? from[k] : taken[k]).map(k => [k, from[k] || taken[k]]));
+  return { values, added, taken: now, changed: !!(added.length || gone.length) || JSON.stringify(now) !== JSON.stringify(taken) };
+}
+/** The same, on what the extension keeps (`local`: get(defaults), set(obj)). */
+export async function followProfile(local, profile, at = Date.now()) {
+  const st = await local.get({ details: {}, detailsFrom: {} }); const w = withProfile(st.details, profile, st.detailsFrom);
+  if (w.changed) await local.set({ details: w.values, detailsFrom: w.taken, detailsAt: at });
+  return w;
 }
 
 // ------------------------------------------------------------------ the record of what a form asked

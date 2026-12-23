@@ -1763,6 +1763,8 @@ ${headP('Technical Skills')}${para('Languages: Rust, TypeScript, SQL')}
   check('template: list signs are read as what they show (Word\'s Symbol bullet, a dash, an arrow, Wingdings square)', TP.markKind('\uF0B7') === 'dot' && TP.markKind('–') === 'dash' && TP.markKind('➢') === 'arrow' && TP.markKind('\uF0A7') === 'square' && TP.markKind('o') === 'circle');
 
   // the person's choices for the top of their CV, and the city
+  const repeated = CV.cvContact({ ...P, portfolio: `${P.github}/` }); const siteOnly = CV.cvContact({ ...P, portfolio: P.github, cvShow: { github: false } });
+  check('cv: a personal site that is the GitHub address is printed once', repeated.github === P.github && repeated.portfolio === '' && siteOnly.github === '' && siteOnly.portfolio === P.github, JSON.stringify([repeated, siteOnly]));
   const chosen = CV.cvContact({ ...P, city: 'Leeds', cvShow: { phone: false, github: false } });
   const headC = CV.cvPage(cv, { contact: chosen, early: true }).match(/<header>[\s\S]*?<\/header>/)[0];
   check('cv: On my CV, show: a switched-off phone and GitHub stay off the header; Location prints "City, Country"; everything else is on by default', chosen.phone === '' && chosen.github === '' && chosen.email === P.email && chosen.place === 'Leeds, United Kingdom' && !headC.includes('7700 900123') && !headC.includes('github.example') && headC.includes('Leeds, United Kingdom') && headC.includes('linkedin.example') && CV.cvContact(P).phone === P.phone && CV.cvContact({ ...P, cvShow: { location: false } }).place === '', headC.slice(0, 300));

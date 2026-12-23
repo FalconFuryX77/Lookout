@@ -15,7 +15,7 @@ import { harvestBoards, discoverGithubLists, boardInterval, inspectList, boardAl
 import { FUNDING_FEEDS, fetchFundingFeed, fetchRecentYc, fetchYcHiring, guessWebsite, parseHeadline } from './src/funding.mjs';
 import { fetchBoard, detectAts, detectInText, ATS_PROVIDERS } from './src/ats.mjs';
 import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.mjs';
-import { testPush, securityPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
+import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
 import { AlertPacer, DEFAULT_DAILY, dailyLimit } from './src/pacing.mjs';
 import { unitKey } from './src/dedupe.mjs';
 import { LINKEDIN_ALERT_MAX_MIN, checkPosting, linkedinId } from './src/linkedin.mjs';
@@ -1463,7 +1463,9 @@ const agent = agentApi({ recordTrack: agentSet.recordTrack, S, store, engine, ai
 // The browser extension as the person's hands (src/applysend.mjs, extension/autoapply.js): a prepared application goes to
 // the person's own browser, where the extension fills it and, in Apply for me, sends it. Lookout opens one form at a
 // time in the default browser; in test mode it only writes that it would have (the log line the tests read).
-const applySend = applySender({ S, store, log, broadcast, openProfile, applyRules: (op, id) => agent.applyRules(op, id), offline: OFFLINE,
+// an application stopped for the person: their phone says what it needs, at once
+const tellNeeds = ap => needsPush(S.settings, ap, { phoneUrl: phoneBase() }).then(r => log(`apply: ${ap.title} at ${ap.company} needs you (${ap.hold?.kind || 'other'}); ${r.skipped ? `no phone alert: ${r.skipped}` : 'phone alert sent'}`)).catch(e => log(`apply: ${ap.title} at ${ap.company} needs you; the phone alert was not sent`, e.message));
+const applySend = applySender({ S, store, log, broadcast, openProfile, tell: tellNeeds, applyRules: (op, id) => agent.applyRules(op, id), offline: OFFLINE,
   open: OFFLINE ? () => true : systemOpener, openLimitMs: OFFLINE ? Number(process.env.LOOKOUT_TEST_OPEN_LIMIT_MS) || 0 : 0 });
 /** Whether the extension is paired (it has used its key) and may act by itself (it reports its permission, /api/ext/*?auto=). */
 const extState = () => ({ paired: !!S.settings.extSeen, seen: S.settings.extSeen || null, auto: S.settings.extAuto?.on === true, autoAt: S.settings.extAuto?.at || null });
@@ -1827,8 +1829,7 @@ async function route(req, res) {
     }
     const prof = S.settings.profile || {}; const label = S.profiles.find(x => x.id === S.activeProfile)?.label || 'Me';
     const you = { label, name: prof.name || '', skills: prof.skills || [], strength: prof.strength || {}, yearsExp: prof.yearsExp ?? null };
-    // only when paired: the profile's details that the extension's My details can start from (nothing is saved there
-    // until the person presses Save)
+    // only when paired: the profile's details that the extension's My details follows (extension/records.js, withProfile)
     const details = () => ({ email: prof.email || '', phone: prof.phone || '', headline: prof.headline || '', github: prof.github || '', linkedin: prof.linkedin || '', portfolio: prof.portfolio || '', otherLinks: prof.otherLinks || [], education: prof.education || [], experience: prof.experience || [], degree: prof.degree || '', gradYear: prof.gradYear ?? null });
     // Lookout's own check of the tunnel address (checkTunnel): note that its one-time value arrived, and how it looked
     const rv = m === 'GET' && p === '/api/ext/hello' && url.searchParams.get('reach');

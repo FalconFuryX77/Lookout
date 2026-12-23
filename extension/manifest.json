@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lookout",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Compare a job page with your Lookout profile, save the role, and fill and send the applications you ask Lookout for, from details kept on this computer.",
   "action": {
     "default_title": "Compare this job with Lookout",
