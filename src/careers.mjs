@@ -45,7 +45,9 @@ const result = (list, { open = [], gone = [], note = '', who, c, now, problem = 
 };
 /** A page as text; a bot check served as an ordinary page is a refusal too (`looksRight` tells the expected page). */
 async function page(url, looksRight, accept) {
-  const { body } = await getText(url, { conditional: false, timeout: 25000, headers: { accept } });
+  let body;
+  try { ({ body } = await getText(url, { conditional: false, timeout: 25000, headers: { accept } })); }
+  catch (e) { throw e?.name === 'TimeoutError' || e?.message === 'fetch failed' ? new Error('the site did not answer', { cause: e }) : e; } // in words for the Sources page
   if (!looksRight(body) && CHECKED.test(body.slice(0, 20000))) throw Object.assign(new Error('asked for a browser check'), { check: true });
   return body;
 }

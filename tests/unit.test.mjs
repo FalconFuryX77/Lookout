@@ -2603,8 +2603,8 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   now = r.rest + 1; answer = () => ok('<html><title>Sorry...</title>Our systems have detected unusual traffic from your computer network. <div id="recaptcha"></div></html>'); r = await G(g);
   check('careers sites, a bot check served as an ordinary page is a refusal: the site is left alone and the words say so', r.length === 0 && r.rest > now && /^Google asked for a browser check, so Lookout leaves it alone/.test(r.restWhy), r.restWhy);
   now = r.rest + 1; answer = good; r = await G(g); check('careers sites: once it answers again, the reads go on and the count of refusals starts over', r.length >= 20 && !r.rest && g.refusals === 0);
-  answer = () => ok('<html>new design</html>'); const changed = await fails(G(g)); answer = () => { throw new Error('fetch failed'); }; const down = await fails(G(g));
-  check('careers sites: a changed page and a dead line are errors, not empty lists', /does not understand; nothing was changed/.test(changed) && /fetch failed/.test(down), `${changed} | ${down}`);
+  answer = () => ok('<html>new design</html>'); const changed = await fails(G(g)); answer = () => { throw new TypeError('fetch failed'); }; const down = await fails(G(g)); answer = () => { throw new DOMException('timed out', 'TimeoutError'); }; const late = await fails(G(g));
+  check('careers sites: a changed page and a dead line are errors, not empty lists', /does not understand; nothing was changed/.test(changed) && down === 'the site did not answer' && late === down, `${changed} | ${down} | ${late}`);
   answer = u => (/target_level=EARLY/.test(u) ? ok('<html>new design</html>') : good(u)); r = await G({});
   check('careers sites: when a later search fails, what was read before it is kept and the failure is still told', r.length === 21 && /does not understand/.test(r.problem) && !r.rest, `${r.length} · ${r.problem}`);
 
