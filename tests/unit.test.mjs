@@ -2544,4 +2544,150 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// 10. The careers sites of Google and Microsoft (src/careers.mjs), on made-up pages shaped like theirs; no request leaves
+// the computer.
+{
+  const C = await import('../src/careers.mjs'); const { canonicalUrl } = await import('../src/util.mjs'); const { JOB_SOURCES } = await import('../src/sources.mjs');
+  const { TextReader, textRoute, SLOW_HOSTS } = await import('../src/fulltext.mjs');
+  const T0 = Date.parse('2026-12-20T06:17:23Z'), MIN = 60e3, H = 36e5, D = 864e5; const sec = ms => Math.floor(ms / 1000);
+  const real = globalThis.fetch; let asked = [], answer = () => new Response('', { status: 500 });
+  globalThis.fetch = async (url, o = {}) => { const u = String(url); asked.push({ u, ua: new Headers(o.headers).get('user-agent') || '' }); return answer(u); };
+  const ok = body => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200 });
+  const no = (status, body = 'Please try again later') => new Response(body, { status });
+  const fails = async p => { try { await p; return ''; } catch (e) { return String(e.message || e); } };
+
+  // ---- Google: one role, one page of the search, one role's own page
+  const gRow = (id, title, { places = ['Bengaluru, Karnataka, India'], at = T0, later = [], level = 2, remote = 0 } = {}) => {
+    const x = Array(21).fill(null); x[0] = id; x[1] = title; x[3] = [null, '<ul><li>Write and test code.</li></ul>']; x[4] = [null, '<h3>Minimum qualifications:</h3><ul><li>Python</li></ul>']; x[7] = 'Google';
+    x[9] = places.map(p => [p]); x[10] = [null, '<p>You will build tools other teams use.</p>']; x[12] = at ? [sec(later[0] || at), 0] : null; x[13] = at ? [sec(at), 0] : null; x[14] = at ? [sec(later[1] || at), 0] : null; x[16] = remote; x[20] = level; return x; };
+  const data = (key, d) => `<script>AF_initDataCallback({key: '${key}', hash: '1', data:${JSON.stringify(d)}, sideChannel: {}});</script>`;
+  const gList = (rows, total = rows.length) => `<html><body>${data('ds:1', [rows.length ? rows : null, null, total, 20])}</body></html>`;
+  const gRole = id => `<html><body>${data('ds:0', [gRow(id, 'A role')])}${data('ds:1', [[gRow('700000099', 'Another')], null, 1, 20])}</body></html>`;
+  const gGone = `<html><body>${data('ds:0', [])}${data('ds:1', [[gRow('700000099', 'Another')], null, 1, 20])}</body></html>`;
+  const p1 = C.googlePosting(gRow('700000001', 'Software Engineering Intern, Summer 2027', { places: ['Bengaluru, Karnataka, India', 'Hyderabad, Telangana, India'], later: [T0 + 9 * D, T0 + 3 * D], level: 5 }));
+  check('careers sites, Google: a role gives its number, places, level, kind, full text in parts and the link to its own page', p1.sourceJobId === 'google:700000001' && p1.company === 'Google' && p1.url === 'https://www.google.com/about/careers/applications/jobs/results/700000001' && p1.location === 'Bengaluru, Karnataka, India; Hyderabad, Telangana, India' && p1.typeHint === 'Internship' && p1.levelHint === 'Intern' && p1.remote === undefined
+    && /^About the job\n[\s\S]*other teams use[\s\S]*Responsibilities\n[\s\S]*test code[\s\S]*Minimum qualifications:[\s\S]*Python/.test(p1.description), JSON.stringify(p1));
+  check('careers sites, Google: the posted date is the earliest of its three times (the others move when Google refreshes a role)', p1.postedAt === new Date(sec(T0) * 1000).toISOString() && p1.precision === 'minute');
+  const p2 = C.googlePosting(gRow('700000002', 'Data Engineer', { at: 0, remote: 1, level: 0 }));
+  check('careers sites, Google: no time means no date, never a guess; no level means none; "remote" only where Google marks it', p2.postedAt === null && p2.precision === 'unknown' && p2.levelHint === '' && p2.typeHint === '' && p2.remote === true && C.googlePosting(gRow('', 'x')) === null && C.googlePosting(gRow('700000003', ' ')) === null, JSON.stringify(p2));
+  check('careers sites, Google: a search with no results is no fault; a page of another shape is refused in words', C.parseGoogleList(gList([], 0)).jobs.length === 0 && /does not understand; nothing was changed/.test(await fails((async () => C.parseGoogleList('<html>new design</html>'))())) && /does not understand/.test(await fails((async () => C.parseGoogleList(gList([['x'], ['y']])))())));
+  check('careers sites, Google: a role\'s own page says open, taken down, or cannot tell (another role, or a changed page)', C.googleOpen(gRole('700000001'), '700000001') === true && C.googleOpen(gGone, '700000001') === false && C.googleOpen(gRole('700000002'), '700000001') === null && C.googleOpen('<html>new design</html>', '700000001') === null && C.googleOpen(`${data('ds:0', [])}`, '700000001') === null);
+
+  // ---- links: the number names the role
+  const gLong = 'https://www.google.com/about/careers/applications/jobs/results/700000001-software-engineering-intern-summer-2027?location=India&sort_by=date', gOld = 'https://careers.google.com/jobs/results/700000001-software-engineering-intern/?src=Online';
+  const mLong = 'https://apply.careers.microsoft.com/careers/job/1970393550000001?domain=microsoft.com&hl=en', mShort = 'https://apply.careers.microsoft.com/careers/job/1970393550000001';
+  check('careers sites: a link with the role\'s words or a search after its number is the same link; another number, and Google\'s other pages, are not', canonicalUrl(gLong) === canonicalUrl(p1.url) && canonicalUrl(gOld) === canonicalUrl(p1.url) && canonicalUrl(mLong) === canonicalUrl(mShort) && canonicalUrl(p1.url) !== canonicalUrl(p2.url) && canonicalUrl(mShort) !== canonicalUrl(mShort.slice(0, -1) + '2')
+    && canonicalUrl('https://www.google.com/about/careers/applications/jobs/results?location=India') === 'google.com/about/careers/applications/jobs/results?location=india' && C.googleId(gLong) === '700000001' && C.googleId(gOld) === '700000001' && C.microsoftId(mLong) === '1970393550000001' && C.googleId(mLong) === null && C.microsoftId('https://careers.example/careers/job/1970393550000001') === null);
+
+  // ---- Google, pass by pass
+  const rowsFrom = (from, n, o) => Array.from({ length: n }, (_, i) => gRow(String(from + i), `Software Engineer ${from + i}`, o));
+  let now = T0; const G = (cursor, more = {}) => C.googleCareers({ cursor, pause: 0, now: () => now, ...more });
+  let india = rowsFrom(700000100, 20), pages = {};
+  answer = u => { const id = C.googleId(u); if (id) return pages[id] ?? no(404); if (/target_level=INTERN/.test(u)) return ok(gList([gRow('700000001', 'Software Engineering Intern', { level: 5 })])); if (/target_level=EARLY/.test(u)) return ok(gList(rowsFrom(700000300, 20, { level: 1 }), 27)); if (/has_remote/.test(u)) return ok(gList(rowsFrom(700000400, 3, { places: ['Remote, USA'], remote: 1 }))); return ok(gList(india, 230)); };
+  const g = {}; let r = await G(g);
+  check('careers sites, Google: the first pass asks its four searches once each, never a further page, under Lookout\'s own name', asked.length === 4 && asked.every(x => x.u.startsWith('https://www.google.com/about/careers/applications/jobs/results?') && !/[?&]page=/.test(x.u) && /^Lookout\//.test(x.ua)) && r.length === 44 && r.openIds.length === 44 && !r.goneIds.length && !r.rest && !r.problem, JSON.stringify([asked.map(x => x.u), r.length]));
+  check('careers sites, Google: the Sources page is told how much each search showed of how much there is, and why', r.note === 'Google’s rules for automated readers do not allow turning the pages of its job search, so each search gives its newest 20 roles only: India 20 of 230, internships in India 1 of 1, early career in India 20 of 27, remote anywhere 3 of 3.', r.note);
+  asked = []; now += 30 * MIN; india = [gRow('700000200', 'New role'), ...india.slice(0, 19)]; r = await G(g);
+  check('careers sites, Google: the next pass asks one search, and the new role is in it', asked.length === 1 && r.length === 20 && r.some(j => j.title === 'New role') && !/missed/.test(r.note));
+  asked = []; now += 30 * MIN; india = rowsFrom(700000500, 20); r = await G(g);
+  check('careers sites, Google: more than 20 new roles since the last read: the other searches are read at once, and the Sources page says some were missed', asked.length === 4 && /On \d+ \w+ more than 20 had gone up in India since the read before, so some were missed\./.test(r.note), r.note);
+  asked = []; now += 30 * MIN; pages = { 700000111: ok(gRole('700000111')), 700000112: ok(gGone), 700000113: ok('<html>new design</html>') };
+  r = await G(g, { due: () => ['700000111', '700000112', '700000113', '700000114', '700000500'] });
+  check('careers sites, Google: roles no search shows any more are looked at one by one: open, taken down (its page is gone, or answers 404), or left alone when the page cannot be read; one the search still shows is not asked', asked.length === 5 && r.openIds.includes('700000111') && r.goneIds.join() === '700000112,700000114' && !r.openIds.includes('700000113'), JSON.stringify([asked.length, r.goneIds]));
+
+  // ---- a refusal, a bot check, a changed page, no answer
+  const good = answer; asked = []; now += 30 * MIN; answer = () => no(429); r = await G(g);
+  check('careers sites, a refusal: nothing is taken, nothing is closed, and the site is left alone for six hours, said in words', r.length === 0 && !r.goneIds.length && r.rest === now + 6 * H && /^Google asked Lookout to slow down, so Lookout leaves it alone until \d\d:\d\d\.$/.test(r.restWhy) && asked.length === 1, r.restWhy);
+  asked = []; now += 3 * H; r = await G(g); const during = asked.length; now += 3 * H + 1; r = await G(g);
+  check('careers sites, a refusal: while the site rests it is not asked; refused again, the rest doubles, up to a day', during === 0 && asked.length === 1 && r.rest === now + 12 * H && (now = r.rest + 1) && (r = await G(g)).rest === now + 24 * H && (now = r.rest + 1) && (r = await G(g)).rest === now + 24 * H);
+  now = r.rest + 1; answer = () => ok('<html><title>Sorry...</title>Our systems have detected unusual traffic from your computer network. <div id="recaptcha"></div></html>'); r = await G(g);
+  check('careers sites, a bot check served as an ordinary page is a refusal: the site is left alone and the words say so', r.length === 0 && r.rest > now && /^Google asked for a browser check, so Lookout leaves it alone/.test(r.restWhy), r.restWhy);
+  now = r.rest + 1; answer = good; r = await G(g); check('careers sites: once it answers again, the reads go on and the count of refusals starts over', r.length >= 20 && !r.rest && g.refusals === 0);
+  answer = () => ok('<html>new design</html>'); const changed = await fails(G(g)); answer = () => { throw new Error('fetch failed'); }; const down = await fails(G(g));
+  check('careers sites: a changed page and a dead line are errors, not empty lists', /does not understand; nothing was changed/.test(changed) && /fetch failed/.test(down), `${changed} | ${down}`);
+  answer = u => (/target_level=EARLY/.test(u) ? ok('<html>new design</html>') : good(u)); r = await G({});
+  check('careers sites: when a later search fails, what was read before it is kept and the failure is still told', r.length === 21 && /does not understand/.test(r.problem) && !r.rest, `${r.length} · ${r.problem}`);
+
+  // ---- Microsoft: one role
+  const mRow = (id, name, { places = ['India, Telangana, Hyderabad'], at = T0 } = {}) => ({ id, displayJobId: `2000${id % 1000}`, name, locations: places, postedTs: at ? sec(at) : null, workLocationOption: 'onsite' });
+  const mList = (rows, count) => ok({ status: 200, data: { positions: rows, count } });
+  const mText = (id, more = {}) => ok({ status: 200, data: { id, name: 'x', locations: ['India, Telangana, Hyderabad'], jobDescription: `<b>Overview</b><br><p>You will build cloud services with a team. ${'Every week brings something new to learn. '.repeat(8)}</p>`, efcustomTextEmploymentType: ['Full-Time'], efcustomTextWorkSite: ['Fully on-site'], ...more } });
+  const M0 = 1970393550000000; const m1 = C.microsoftPosting(mRow(M0 + 1, 'Software Engineer', { places: ['India, Telangana, Hyderabad', 'India, Multiple Locations, Multiple Locations'] }));
+  check('careers sites, Microsoft: a role gives its number, its link and its places the way every other source writes them', m1.sourceJobId === `microsoft:${M0 + 1}` && m1.url === mShort && m1.location === 'Hyderabad, Telangana, India; India (multiple locations)' && m1.company === 'Microsoft' && m1.precision === 'minute' && m1.description === '' && C.microsoftPosting({ name: 'x' }) === null && C.microsoftPosting(mRow(M0, '')) === null, JSON.stringify(m1));
+  const mid = C.microsoftPosted(Date.parse('2026-12-17T18:30:00Z') / 1000);
+  check('careers sites, Microsoft: a time of midnight in India is a day, not a minute; no time is no date', mid.precision === 'date' && mid.postedAt === '2026-12-18T00:00:00.000Z' && C.microsoftPosted(null).postedAt === null && C.microsoftPosted(null).precision === 'unknown', JSON.stringify(mid));
+  const dt = C.microsoftDetail({ data: { jobDescription: '<p>Build.</p>', efcustomTextWorkSite: ['0 days / week in-office – remote'], efcustomTextEmploymentType: ['Internship'], locations: ['India, Karnataka, Bangalore'] } });
+  check('careers sites, Microsoft: the role\'s own answer adds the text, the work site in Microsoft\'s words, and "remote" only where it says so', dt.text === 'Build.\n\nWork site: 0 days / week in-office – remote' && dt.remote === true && dt.typeHint === 'Internship' && dt.location === 'Bangalore, Karnataka, India' && C.microsoftDetail({ data: { jobDescription: 'x', efcustomTextWorkSite: ['Fully on-site'] } }).remote === undefined && C.microsoftDetail(null).text === '', JSON.stringify(dt));
+
+  // ---- Microsoft, pass by pass: a list of 34 roles, 10 a page
+  let all = Array.from({ length: 34 }, (_, i) => mRow(M0 + 100 - i, i === 1 ? 'Staff Nurse' : `Software Engineer ${i}`, { at: T0 - i * H })); now = T0 + H; let onM = {};
+  answer = u => { const q = new URL(u).searchParams; const id = q.get('position_id'); if (id) return onM[id] ? onM[id]() : mText(Number(id)); const s = Number(q.get('start')); return mList(all.slice(s, s + 10), all.length); };
+  const m = {}, host = {}, seenM = new Set(); const starts = () => asked.filter(x => /pcsx\/search/.test(x.u)).map(x => new URL(x.u).searchParams.get('start')).join();
+  const MS = async (more = {}) => { asked = []; const out = await C.microsoftCareers({ cursor: m, host, pause: 0, now: () => now, wants: t => !/nurse/i.test(t), known: u => seenM.has(u), ...more }); for (const p of out) seenM.add(p.url); now += 10 * MIN; return out; };
+  r = await MS();
+  check('careers sites, Microsoft: a pass asks for one page of 10 and the text of one new role, no more; the others wait for the background reader', asked.length === 2 && starts() === '0' && r.length === 10 && r[0].description.includes('cloud services') && /Work site: Fully on-site$/.test(r[0].description) && r[0].typeHint === 'Full-Time' && r.slice(1).every(j => !j.description) && asked.every(x => /^Lookout\//.test(x.ua)), JSON.stringify(asked.map(x => x.u)));
+  check('careers sites, Microsoft: the Sources page is told how far the first read has come', r.note === 'Microsoft limits how fast its list may be read, so Lookout reads one page of 10 at a time. India: about 10 of 34 roles read so far, newest first.', r.note);
+  const walked = []; for (let i = 0; i < 4; i++) { r = await MS(); walked.push(starts()); }
+  check('careers sites, Microsoft: the next passes go down the list, two roles early each time so none slips between pages, and every fourth looks at the newest again', walked.join('|') === '8|16|24|0' && seenM.size === 34 && m.walk === null, `${walked.join('|')} · ${seenM.size}`);
+  check('careers sites, Microsoft: when the whole list is read the words change', r.note === 'Microsoft limits how fast its list may be read, so Lookout reads one page of 10 at a time. India: 34 roles. The newest are read first, and the whole list, back to 60 days ago, about once a day.', r.note);
+  r = await MS(); const quiet = starts(); all = [mRow(M0 + 201, 'Staff Nurse', { at: now }), ...all]; r = await MS();
+  check('careers sites, Microsoft: with the list read, a pass is one request; a new role left out by its title has no text asked for', quiet === '0' && asked.length === 1 && r[0].title === 'Staff Nurse');
+  all = [...Array.from({ length: 25 }, (_, i) => mRow(M0 + 330 - i, `Data Engineer ${i}`, { at: now })), ...all]; await MS(); const short = [starts()]; while (m.walk && short.length < 9) { await MS(); short.push(starts()); }
+  check('careers sites, Microsoft: a page of only new roles is followed down until known ones come', short.filter(s => s !== '0').join() === '8,16' && all.every(p => seenM.has(C.microsoftUrl(p.id))), short.join('|'));
+  now += D; await MS(); const daily = [starts()]; while (m.walk && daily.length < 20) { await MS(); daily.push(starts()); }
+  check('careers sites, Microsoft: once a day the whole list is read again', daily.filter(s => s !== '0').join() === '8,16,24,32,40,48,56', daily.join('|'));
+  all = [...all.slice(0, 20), ...all.slice(20).map(p => ({ ...p, postedTs: sec(now - 61 * D) }))]; now += D; await MS(); const kept = [starts()]; while (m.walk && kept.length < 20) { await MS(); kept.push(starts()); }
+  check('careers sites, Microsoft: the read stops at a page of roles older than the 60 days Lookout keeps', kept.filter(s => s !== '0').join() === '8,16,24', kept.join('|'));
+
+  onM = { [M0 + 401]: () => no(404, '{"message":"Position not found"}'), [M0 + 402]: () => no(404), [M0 + 403]: () => mText(M0 + 403) }; all = [mRow(M0 + 401, 'Gone at once', { at: now }), ...all]; r = await MS({ due: () => [String(M0 + 402)] }); const g1 = r.goneIds.join(); const dropped = !r.some(j => j.title === 'Gone at once') && !r.openIds.includes(String(M0 + 401));
+  r = await MS({ due: () => [String(M0 + 403)] });
+  check('careers sites, Microsoft: a role gone before its text is read is dropped; one its list no longer shows is asked for by number: 404 is taken down, an answer is open', dropped && g1 === String(M0 + 402) && r.openIds.includes(String(M0 + 403)) && !r.goneIds.length, g1);
+  onM = { [M0 + 501]: () => no(429) }; all = [mRow(M0 + 501, 'Platform Engineer', { at: now }), ...all]; r = await MS();
+  check('careers sites, Microsoft: refused in the middle of a pass, it keeps the roles already listed and leaves the site alone; the background reader of texts rests with it', r.some(j => j.title === 'Platform Engineer') && r.rest === now && host.restUntil === r.rest && /^Microsoft asked Lookout to slow down/.test(r.restWhy), r.restWhy);
+  now -= 5 * MIN; r = await MS(); const still = asked.length; now += H; host.restUntil = now + H; r = await MS();
+  check('careers sites, Microsoft: nothing is asked while it rests, whether this reader or the background one was refused', still === 0 && asked.length === 0 && r.idle === true && r.rest === host.restUntil && /when asked for a role’s text/.test(r.restWhy), r.restWhy);
+  now += 2 * H; answer = () => ok('<html><title>Just a moment...</title></html>'); r = await MS(); const bot = r.restWhy; now += 7 * H; answer = () => ok({ status: 200, data: { roles: [] } }); const other = await fails(MS());
+  check('careers sites, Microsoft: a bot check rests the site; an answer of another shape is an error', /browser check/.test(bot) && /does not understand; nothing was changed/.test(other), `${bot} | ${other}`);
+  globalThis.fetch = real;
+
+  // ---- roles their employer took down
+  now = T0 + 10 * D; const gJob = (id, n, more = {}) => ({ id, url: C.googleUrl(n), urls: [C.googleUrl(n)], sources: [{ source: 'google-careers', url: C.googleUrl(n) }], firstSeen: new Date(T0).toISOString(), ...more });
+  const jobs = [gJob('a', 700000001), gJob('b', 700000002), gJob('c', 700000003, { closedAt: new Date(T0).toISOString() }), gJob('d', 700000004, { firstSeen: new Date(now - H).toISOString() }), gJob('e', 700000005, { urls: [C.googleUrl(700000005), C.googleUrl(700000006)] }), { id: 'f', url: C.googleUrl(700000007), sources: [{ source: 'gh:somebody/list' }], firstSeen: new Date(T0).toISOString() }];
+  const cur = { seen: { 700000001: now - 2 * D, 700000002: now - 3 * D } };
+  check('careers sites, taken down: a role is looked at again when no list has shown it for a day, roles in the pipeline first, then the longest unseen; never one closed, new, or known only from another source', C.dueChecks(jobs, 'google-careers', cur, 9, { now, tracked: id => id === 'a' }).join() === '700000001,700000005,700000006,700000002' && C.dueChecks(jobs, 'google-careers', cur, 1, { now }).length === 1, C.dueChecks(jobs, 'google-careers', cur, 9, { now, tracked: id => id === 'a' }).join());
+  const s1 = C.settleChecks(jobs, 'google-careers', cur, { openIds: ['700000001', '700000003'], goneIds: ['700000002', '700000005', '700000007'] }, now); const s2 = C.settleChecks(jobs, 'google-careers', cur, { goneIds: ['700000006'] }, now + H);
+  check('careers sites, taken down: a role closes when every number it has on the site is gone, one shown again reopens, and a role from another source is not touched', s1.close.map(j => j.id).join() === 'b' && s1.reopen.map(j => j.id).join() === 'c' && s2.close.map(j => j.id).join() === 'e', JSON.stringify([s1.close.map(j => j.id), s1.reopen.map(j => j.id), s2.close.map(j => j.id)]));
+  C.settleChecks(jobs, 'google-careers', cur, {}, now + 70 * D); check('careers sites: what was seen is forgotten after the roles themselves are', !Object.keys(cur.seen).length && !Object.keys(cur.down).length);
+
+  // ---- in the store: one role however it was found, and the employer's word on a closed one
+  const { dir: cdir } = await makeData();
+  try {
+    const st = new Store(cdir); await st.load(); const S = st.state; const at = Date.now() - 5 * H; const take = (source, p) => st.ingest({ ...p, source });
+    const role = C.googlePosting(gRow('700000801', 'Software Engineer, Payments', { at, level: 1 })); const first = take('google-careers', role);
+    const viaList = take('gh:somebody/list', { title: 'Software Engineer, Payments', company: 'Google', url: `${C.googleUrl('700000801')}-software-engineer-payments?location=India`, location: 'Bengaluru, India', description: '', postedAt: new Date(at).toISOString(), precision: 'date' });
+    const viaSite = take('linkedin', { title: 'Software Engineer, Payments', company: 'Google', url: 'https://www.linkedin.com/jobs/view/4400000901', location: 'Bengaluru, Karnataka, India', description: '', postedAt: new Date(at + H).toISOString(), precision: 'minute' });
+    check('careers sites, one role: the same role from a community list (by its link) and from LinkedIn (by company, title and place) joins the employer\'s own', first.isNew && !viaList.isNew && viaList.job?.id === first.job.id && !viaSite.isNew && viaSite.job?.id === first.job.id && first.job.sources.length === 3 && first.job.url === C.googleUrl('700000801'), JSON.stringify([first.job.sources.map(s => s.source), first.job.url]));
+    check('careers sites, one role: it is an entry-level role in India, with the text it was posted with', first.job.level === 'Entry' && first.job.country === 'India' && /other teams use/.test(first.job.description) && C.fromEmployer(first.job) && !C.fromEmployer({ sources: [{ source: 'linkedin' }] }), `${first.job.level} · ${first.job.country}`);
+    st.closeJob(first.job, 'employer'); const back = take('linkedin', { title: 'Software Engineer, Payments', company: 'Google', url: 'https://www.linkedin.com/jobs/view/4400000902', location: 'Bengaluru, Karnataka, India', description: '', postedAt: new Date(at + H).toISOString(), precision: 'minute' }); const again = take('google-careers', role);
+    check('careers sites, taken down: another site\'s copy stays out, and Google showing the role again brings it back', !back.job && back.closed === true && !!again.job && !again.job.closedAt, JSON.stringify([back, again.isNew]));
+    const slow = take('microsoft-careers', { ...C.microsoftPosting(mRow(M0 + 901, 'Software Engineer II', { at })) }).job; const before = slow.remote; st.rereadText(slow, { text: `You will build cloud services with Python. ${'Every week brings something new to learn. '.repeat(9)}\n\nWork site: 0 days / week in-office – remote`, remote: true });
+    check('careers sites, Microsoft: a role whose text came later is read again, "remote" included, and keeps its place', before === false && slow.remote === true && slow.remoteBy === 'source' && slow.skills.some(s => s.name === 'Python') && slow.location === 'Hyderabad, Telangana, India', JSON.stringify([before, slow.remote, slow.skills, slow.location]));
+    // Microsoft's own separate openings with one title in one city stay apart; a copy elsewhere, which has no number, joins one of them
+    const twin = n => take('microsoft-careers', C.microsoftPosting(mRow(M0 + n, 'Cloud Network Engineer', { at }))); const t1 = twin(911), t2 = twin(912); const copy = take('linkedin', { title: 'Cloud Network Engineer', company: 'Microsoft', url: 'https://www.linkedin.com/jobs/view/4400000911', location: 'Hyderabad, Telangana, India', description: '', postedAt: new Date(at).toISOString(), precision: 'minute' });
+    check('careers sites, one role: two openings with one title in one city but different numbers stay two; a copy from another site joins one of them', t1.isNew && t2.isNew && t1.job.id !== t2.job.id && !copy.isNew && [t1.job.id, t2.job.id].includes(copy.job?.id) && !twin(911).isNew);
+    st.closeJob(t1.job, 'employer'); st.closeJob(t2.job, 'employer'); const t3 = twin(913);
+    check('careers sites, taken down: a third opening of that name is new, and is not called a re-post of the ones taken down', t3.isNew && !t3.job.repostOf, JSON.stringify([t3.isNew, t3.job?.repostOf]));
+    check('careers sites: a title of another profession is known before its text is asked for', st.skipsTitle('Staff Nurse') === true && st.skipsTitle('Software Engineer') === false);
+    st.db?.close();
+  } finally { fs.rmSync(cdir, { recursive: true, force: true }); }
+
+  // ---- the background reader of texts reads Microsoft's too, at the pace its site accepts
+  let clock = T0; const reads = []; const wait = SLOW_HOSTS[C.MICROSOFT_HOST].gap; const mk = i => ({ id: `m${i}`, title: 'Software Engineer', company: 'Microsoft', cs: true, type: 'Full-time', url: C.microsoftUrl(M0 + i), sources: [{ source: 'microsoft-careers', url: C.microsoftUrl(M0 + i) }], description: '', location: 'Hyderabad, Telangana, India', postedAt: new Date(T0 - i * H).toISOString() });
+  const rd = new TextReader({ jobs: () => [mk(1), mk(2)], now: () => clock, get: async u => { reads.push(u); return JSON.parse(await mText(1).text()); }, apply: () => { } });
+  const f1 = await rd.step(); clock += 21e3; const f2 = await rd.step(); clock += wait; const f3 = await rd.step();
+  check('careers sites, Microsoft: texts are read in the background from the role\'s own address, three minutes apart instead of 20 seconds', textRoute(mk(1))?.api === C.microsoftApi(M0 + 1) && f1?.r === 'read' && f1.via === 'microsoft' && f2 === null && f3?.r === 'read' && wait === 3 * MIN && SLOW_HOSTS[C.MICROSOFT_HOST].rest === 10 * MIN && reads.length === 2, JSON.stringify([f1, f2, f3]));
+  const src = id => JOB_SOURCES.find(s => s.id === id);
+  check('careers sites: both are sources like the others, on from the start, read every 30 and every 10 minutes, and counted as the employer\'s own word', src('google-careers')?.every === 1800 && src('microsoft-careers')?.every === 600 && C.EMPLOYER_SOURCES.has('google-careers') && C.EMPLOYER_SOURCES.has('microsoft-careers') && C.EMPLOYER_SOURCES.has('ats') && /^https:\/\/www\.google\.com\/about\/careers/.test(src('google-careers').home));
+}
+
 process.exitCode = done() ? 1 : 0;

@@ -6,6 +6,7 @@
 //   - the employer took it down and put the same role back up later
 // Being open for weeks, or the same title in several offices, is normal (a summer internship programme is
 // both), so those never earn the label on their own; how long it has been open is only added as context.
+import { fromEmployer } from './careers.mjs';
 
 // Titles of postings that are not one specific opening. "Talent Acquisition Partner" is a real job, so the
 // patterns name the pool, not the word "talent".
@@ -53,7 +54,7 @@ export function assessListing(job, { now = Date.now() } = {}) {
   if (!reasons.length) return undefined;
   // Context only: age counts where the employer's own board gives a real publish time (an "updated" date says
   // nothing), and not for internships, whose programmes stay open for months.
-  const fromBoard = (job.sources || []).some(s => s.source === 'ats');
+  const fromBoard = fromEmployer(job);
   const age = job.postedAt ? (now - Date.parse(job.postedAt)) / DAY : 0;
   if (fromBoard && job.precision === 'minute' && age >= LONG_OPEN_DAYS && job.type !== 'Internship') reasons.push(`It has been open on the employer's own site for ${weeks(age)}.`);
   return { level: strong ? 'strong' : 'some', reasons };

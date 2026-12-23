@@ -585,6 +585,7 @@ dialog label.check input{width:auto;accent-color:var(--live)}
 .list-row span{color:var(--text3);font-size:14px;line-height:1.5}
 .btn.danger{color:var(--bad)}
 .btn.primary.danger{background:var(--bad);border-color:var(--bad);color:var(--bad-ink)}
+.src-note{display:block;min-width:160px;max-width:68ch;margin-top:3px;font-size:12px;line-height:1.45;color:var(--text3);white-space:normal}
 .src-off td:not(:first-child){opacity:.5} /* the row fades; its switch (first cell) stays as crisp as every other switch */
 /* include / exclude options */
 .opt.inc .box{background:var(--text);border-color:var(--text)}

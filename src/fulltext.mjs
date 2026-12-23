@@ -15,9 +15,12 @@
 // reading (YC's pages and Wellfound are left out; see what the routes below cover).
 import { getText, htmlToText } from './util.mjs';
 import { readPosting, TEXT_READ } from './posting.mjs';
+import { MICROSOFT_HOST, microsoftApi, microsoftDetail } from './careers.mjs';
 import { mayWorkIn, REGIONS } from '../public/countries.mjs';
 
 export const READ_GAP_MS = 20e3;            // per host: three requests a minute at most
+// Microsoft's site refused 5 of 13 requests sent over a minute apart (23 Dec 2026): a wider gap, and a shorter first rest
+export const SLOW_HOSTS = { [MICROSOFT_HOST]: { gap: 3 * 60e3, rest: 10 * 60e3 } };
 export const DAILY_CAP = 1500;              // requests a day, all hosts together
 export const RETRY_DAYS = [1, 3];           // a failed read is tried again after a day, then after three; then given up
 const HOST_REST = [30 * 60e3, 6 * 36e5];    // a host that says "too many" or fails rests 30 minutes, doubling up to 6 hours
@@ -49,6 +52,8 @@ const ROUTES = [
   // check (src/ats.mjs), so roles linked there are not read
   { provider: 'workday', re: /^https?:\/\/((?:wd\d+\.)?myworkdaysite\.com)\/(?:[a-z]{2}-[A-Z]{2}\/)?recruiting\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)(\/job\/[^?#]+)/i,
     api: m => `https://${m[1].toLowerCase()}/wday/cxs/${m[2]}/${m[3]}${m[4]}` },
+  // Microsoft's own careers site (src/careers.mjs, which shares this host's rest with this reader)
+  { provider: 'microsoft', re: /^https?:\/\/apply\.careers\.microsoft\.com\/careers\/job\/(\d{6,})/i, api: m => microsoftApi(m[1]) },
 ];
 export const TEXT_PROVIDERS = [...new Set(ROUTES.map(r => r.provider))];
 const linksOf = job => [...new Set([job.url, job.applyUrl, ...(job.urls || []), ...(job.sources || []).map(s => s.url)].filter(Boolean).map(String))];
@@ -90,6 +95,7 @@ export function textFrom(provider, d) {
     return { text, location: [l.city, l.region, l.country].filter(Boolean).join(', ') };
   }
   if (provider === 'oracle') { const x = d.items?.[0] || {}; return { text: [x.ExternalDescriptionStr, x.ExternalResponsibilitiesStr, x.ExternalQualificationsStr].filter(Boolean).map(plain).join('\n\n'), location: x.PrimaryLocation || '' }; }
+  if (provider === 'microsoft') { const { text, location, remote } = microsoftDetail(d); return { text, location, remote }; }
   if (provider === 'workday') { const i = d.jobPostingInfo || {}; return { text: plain(i.jobDescription), location: i.location || '' }; }
   return { text: '' };
 }
@@ -144,7 +150,7 @@ export class TextReader {
     const s = this.state;
     return { lacking, readable, readToday: s.read || 0, requestsToday: s.requests || 0, cap: this.d.cap, paused: !!this.d.paused() };
   }
-  hostFree(host, now) { const h = this.state.hosts[host]; return !h || ((now - (h.last || 0) >= this.d.gap) && now >= (h.restUntil || 0)); }
+  hostFree(host, now) { const h = this.state.hosts[host]; return !h || ((now - (h.last || 0) >= (SLOW_HOSTS[host]?.gap || this.d.gap)) && now >= (h.restUntil || 0)); }
   /** Read at most one posting: the first in the queue whose host may be asked now. Returns what happened, or null. */
   async step() {
     if (this.busy || this.d.paused()) return null;
@@ -177,7 +183,7 @@ export class TextReader {
       if (st === 404 || st === 410) return note('gone');
       if (e?.blocked || BLOCKED.test(String(e?.message || ''))) { h.restUntil = now + HOST_REST[1]; return note('blocked'); }
       // too many requests, a server error or no answer: the host rests, the role is tried again later
-      h.fails = (h.fails || 0) + 1; h.restUntil = now + Math.min(HOST_REST[1], HOST_REST[0] * 2 ** (h.fails - 1));
+      h.fails = (h.fails || 0) + 1; h.restUntil = now + Math.min(HOST_REST[1], (SLOW_HOSTS[route.host]?.rest || HOST_REST[0]) * 2 ** (h.fails - 1));
       this.d.log(`posting text: ${route.host} ${st ? `answered ${st}` : 'did not answer'}; resting until ${new Date(h.restUntil).toISOString().slice(11, 16)} UTC`);
       return note('failed', { why: st ? `HTTP ${st}` : String(e?.message || e).slice(0, 80) });
     }

@@ -2,6 +2,7 @@
 // `every` is the poll interval in seconds, chosen to match how fast the source changes
 // and what its terms allow.
 import { linkedin } from './linkedin.mjs';
+import { googleCareers, microsoftCareers } from './careers.mjs';
 import { getText, getJson, htmlToText, feedEntries, xmlTag, xmlText, xmlLink, toIso, precisionOf, decodeEntities } from './util.mjs';
 
 const DAY = 864e5;
@@ -194,7 +195,10 @@ async function startupJobs() {
       location: xmlText(it, 'location'), description, postedAt: toIso(xmlTag(it, 'pubDate')), precision: 'minute' };
   });
 }
+// The two careers sites come straight from the employer, like a careers board (src/careers.mjs: EMPLOYER_SOURCES).
 export const JOB_SOURCES = [
+  { id: 'google-careers', name: 'Google careers', every: 1800, home: 'https://www.google.com/about/careers/applications/jobs/results?location=India&sort_by=date', trust: 'Direct from Google’s own careers site: India and remote', run: googleCareers },
+  { id: 'microsoft-careers', name: 'Microsoft careers', every: 600, home: 'https://apply.careers.microsoft.com/careers?location=India&sort_by=timestamp', trust: 'Direct from Microsoft’s own careers site: India', run: microsoftCareers },
   { id: 'linkedin', name: 'LinkedIn (public job search)', every: 240, home: 'https://www.linkedin.com/jobs/search', trust: 'Public listings, read logged out. Searches are set in Settings', run: linkedin },
   { id: 'hn-hiring', name: 'HN: Who is hiring', every: 60, home: 'https://news.ycombinator.com/submitted?id=whoishiring', trust: 'Posted by the hiring company on Hacker News', run: hnWhoIsHiring },
   { id: 'hn-jobs', name: 'HN: YC job posts', every: 60, home: 'https://news.ycombinator.com/jobs', trust: 'Posted by YC companies', run: hnJobStories },

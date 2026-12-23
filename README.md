@@ -42,7 +42,7 @@ A local, near-real-time job scanner that watches freshly funded startups, dedupl
 
 ## What it does
 
-- **Watches companies directly.** Lookout polls company careers boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Oracle, Workday on `myworkdaysite.com`) every 1–60 minutes, faster for startups that just raised money.
+- **Watches companies directly.** Lookout polls company careers boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Oracle, Workday on `myworkdaysite.com`) every 1–60 minutes, faster for startups that just raised money. It also reads Google's and Microsoft's own careers sites.
 - **Links funding to hiring.** Startups that just raised a seed or Series A round (from TechCrunch, Crunchbase, Inc42, Entrackr, YourStory, Google News and the latest YC batches) get their careers board found and watched automatically. It also reads ten investors' public portfolio pages once a day for newly backed companies ([which ones, and what their terms say](EXPERIMENTAL.md#investor-pages-that-are-on-by-default)).
 - **Says who is likely to hire soon.** The Signals page lists companies that raised money and have not posted yet, with the plain reasons. Odds are shown only once Lookout has watched enough funded companies to count them, and every prediction is written down and later marked right or wrong, so the app shows its own hit rate. It never guesses what a posting will ask for.
 - **Covers aggregators too.** It also reads HN "Who is hiring", HN YC job posts, Simplify/vanshb03 GitHub lists, InternScan, Startup.jobs, Remote OK, We Work Remotely, Himalayas, Jobicy, Arbeitnow and Remotive.
@@ -143,6 +143,7 @@ The fastest signal is the company's own careers board: a role appears there befo
 | Source | What | Checked every |
 |---|---|---|
 | Company careers boards | Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee; YC company pages only when that [experimental source](EXPERIMENTAL.md) is on | 1 min (you added it), 2 min (just raised), 3 min (posting actively), 10–30 min (quiet), 60 min (YC pages) |
+| Big employers' own careers sites | Google (India, and remote anywhere), Microsoft (India) | Google 30 min, Microsoft 10 min |
 | Funding signals | TechCrunch (Venture, Startups), Crunchbase News, Entrackr, Inc42, YourStory, Google News (seed/Series A, India), yc-oss batch and hiring data | 5 min (YC data every 6 h) |
 | Founder-posted roles | HN "Who is hiring" (new comments only), HN YC job posts | 1 min |
 | Curated GitHub lists | SimplifyJobs internships and new grad, vanshb03, India Tech Internships, plus lists Lookout discovers | 2–5 min |
@@ -157,6 +158,10 @@ The fastest signal is the company's own careers board: a role appears there befo
 - **Verified ownership only.** A board is attached to a company only when the company's own website links to it. Board names are never guessed from company names, because generic names like "elite" belong to unrelated companies.
 - **Yield tracking.** The **Sources** page shows each source's unique contribution, boards grouped by polling speed, where new sources came from, and a running discovery log. Each source has an on/off switch there.
 - **Platforms read directly:** Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Oracle Cloud recruiting, and Workday sites on `myworkdaysite.com`. Workday's main domain (`myworkdayjobs.com`) puts a browser security check in front of automated requests, so those companies are only seen when a list or job board carries their roles.
+- **Google's and Microsoft's own careers sites.** Neither uses one of those platforms, so each has its own reader and its own row on the **Sources** page, which says in words how much of the site Lookout sees:
+  - **Google:** its rules for automated readers do not allow turning the pages of its job search, so Lookout reads the newest 20 roles of each of four searches: India, internships in India, early career in India, and remote anywhere. If more than 20 roles go up in India between two reads, some are missed, and the row says so.
+  - **Microsoft:** its site often answers "try again later", so Lookout reads one page of 10 at a time. The first read of its India list, newest first, takes about half a day; after that the newest roles are read every 10 to 20 minutes and the whole list about once a day. A role's full text can arrive a while after the role itself. Microsoft's roles outside India are not read, remote ones included.
+  - When either site refuses a read, its row says **Waiting**, why, and until when. Lookout leaves it alone until then. What the two sites allow is in [EXPERIMENTAL.md](EXPERIMENTAL.md#careers-sites-that-are-on-by-default).
 
 ### Your own boards and lists (Settings → Sources)
 
@@ -313,7 +318,7 @@ The Windows app also remembers UI preferences, such as your current filters and 
 
 Job sites are full of listings that are not open roles: postings left up after the job was filled, "talent community" pages, general applications, roles taken down and put up again to look fresh. Lookout keeps them out in two ways.
 
-- **Taken down by the employer.** Lookout reads each company's own careers board every 1 to 60 minutes, and Greenhouse, Lever, Ashby, Workable, Recruitee and YC hand over every open role at once. A role missing from its board on two reads at least 20 minutes apart has been taken down: it leaves Lookout, and copies of it on community lists and job boards are kept out for 60 days. (Most of a board vanishing at once looks more like an outage, so that waits three hours.) Roles in your pipeline stay, marked **Closed**. A community list marking a role closed counts too, when Lookout has no board of its own to check.
+- **Taken down by the employer.** Lookout reads each company's own careers board every 1 to 60 minutes, and Greenhouse, Lever, Ashby, Workable, Recruitee and YC hand over every open role at once. A role missing from its board on two reads at least 20 minutes apart has been taken down: it leaves Lookout, and copies of it on community lists and job boards are kept out for 60 days. (Most of a board vanishing at once looks more like an outage, so that waits three hours.) Roles in your pipeline stay, marked **Closed**. Google and Microsoft do not hand over every open role at each read, so there a role that no list has shown for a day (two days for Microsoft) has its own page looked at, and it is closed when that page is gone. A community list marking a role closed counts too, when Lookout has no board of its own to check.
 - **No longer accepting applications on LinkedIn.** A role found only on LinkedIn has no careers board to watch, so Lookout looks at its public LinkedIn posting again: a few roles every pass (about 60 an hour, your pipeline first, every role about twice a day), and straight away when you open one it has not looked at in the last half hour. A posting that has lost its Apply and Save buttons has stopped taking applications, and the role leaves the list the same way. If LinkedIn ever changes its pages so that no posting shows Apply, Lookout decides nothing until it sees one again.
 - **Labelled and hidden.** A posting that reads like a talent pool or a general application, or one the employer took down and then posted again, is marked **May not be a real opening** with the reason, kept out of alerts, and hidden from the list. The end of the list says how many were hidden; **Show them** (or Filters → More → *Show listings that may not be a real opening*) brings them back. Being open for weeks, or the same title in several offices, is normal and never earns the label on its own.
 
@@ -386,6 +391,7 @@ server.mjs             scheduler, alerting, discovery loops, HTTP API, live upda
 src/
   sources.mjs          job source adapters (HN, GitHub lists, job boards)
   ats.mjs              careers-board detection and polling
+  careers.mjs          Google's and Microsoft's own careers sites
   funding.mjs          funding feeds, headline parser, YC batches
   discovery.mjs        board harvesting, GitHub list discovery, adaptive polling
   taxonomy.mjs         field/role, years, visa, work mode, degree, pay, term

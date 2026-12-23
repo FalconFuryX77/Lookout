@@ -4,6 +4,7 @@
 import { canonicalUrl } from './util.mjs';
 import { bestLink, linkRank } from './root.mjs';
 import { companyKey } from '../public/filters.mjs';
+import { otherOpening } from './careers.mjs';
 
 const COMPANY_NOISE = /\b(inc|incorporated|llc|l\.l\.c|ltd|limited|pvt|private|corp|corporation|co|company|gmbh|s\.a|sa|plc|bv|ag|technologies|technology|tech|labs?|software|solutions|systems|ai|hq|group|holdings|the)\b/g;
 // A careers board's name is often the company's name with a recruiting phrase after it ("Smartsheet Job Ads", "Acme
@@ -114,7 +115,8 @@ const samePlace = (a, b) => String(a.location || '').trim().toLowerCase() === St
 /**
  * Can these two postings with one fingerprint be one role (R-4.3-01, R-4.3-03)? Places must not conflict; two cohorts
  * never merge (a posting with a cohort and one without merge only when the one without lists no terms and is in the same
- * place); two different requisition numbers never merge; two stated levels that differ never merge.
+ * place); two different requisition numbers never merge, in the title or in a Google or Microsoft careers link; two
+ * stated levels that differ never merge.
  */
 export function sameRole(a, b) {
   if (locationsConflict(a, b)) return false;
@@ -126,7 +128,7 @@ export function sameRole(a, b) {
       if ((ya && yb && ya !== yb) || (sa && sb && sa !== sb) || !(ya && yb) && !(sa && sb)) return false;
     } else { const without = ca ? b : a; if (without.terms?.length || !samePlace(a, b)) return false; }
   }
-  const ra = reqOf(a.title), rb = reqOf(b.title); if (ra && rb && ra !== rb) return false;
+  const ra = reqOf(a.title), rb = reqOf(b.title); if ((ra && rb && ra !== rb) || otherOpening(a, b)) return false;
   if (LEVEL_KNOWN(a.level) && LEVEL_KNOWN(b.level) && a.level !== b.level) return false;
   return true;
 }

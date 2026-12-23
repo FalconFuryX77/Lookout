@@ -114,6 +114,10 @@ export async function makeData(dir = path.join(os.tmpdir(), `lookout-test-${proc
   const waiting = S.jobs.filter(j => ![ids.rich, ids.plain, ids.pool, ids.hostile, ...ids.tracked].includes(j.id))[12];
   S.tracking[waiting.id] = { status: 'contacted', hidden: false, note: '', at: new Date(now - 9 * 864e5).toISOString() };
   ids.waiting = waiting.id;
+  // the two careers sites as their readers leave them: one read a while ago and going on, one asked to slow down
+  const ago = m => new Date(now - m * 60e3).toISOString();
+  S.sourceStatus['google-careers'] = { ok: true, at: ago(12), runs: 9, fetched: 20, added: 1, seen: 180, unique: 44, error: '', rest: '', restWhy: '', note: 'Google’s rules for automated readers do not allow turning the pages of its job search, so each search gives its newest 20 roles only: India 20 of 230, internships in India 3 of 3.' };
+  S.sourceStatus['microsoft-careers'] = { ok: true, at: ago(3), runs: 30, fetched: 0, added: 0, seen: 300, unique: 120, error: '', rest: new Date(now + 3 * 36e5).toISOString(), restWhy: 'Microsoft asked Lookout to slow down, so Lookout leaves it alone until 18:40.', note: 'Microsoft limits how fast its list may be read, so Lookout reads one page of 10 at a time. India: 192 roles.' };
   store.touch(); await store.save(); store.db?.close();
   return { dir, ids };
 }

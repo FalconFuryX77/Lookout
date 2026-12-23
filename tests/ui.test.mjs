@@ -1285,6 +1285,25 @@ try {
     check('R-4.1-16: a posting that states no pay says "Pay: Not stated"', pay === 'Not stated', pay);
   }
 
+  // ---------------------------------------------------------------- the careers sites of Google and Microsoft on the Sources screen
+  {
+    await js(`location.hash = '#sources'; return 1;`); await waitFor(`document.querySelector('#srcTable [data-src="microsoft-careers"]')`, 15000);
+    const ROW = `const row = id => { const r = document.querySelector('#srcTable [data-src="' + id + '"]')?.closest('tr'); return r && { on: r.querySelector('input').checked, link: r.querySelector('td a')?.getAttribute('href') || '', name: r.querySelector('td a')?.textContent, state: r.querySelector('.state')?.textContent, why: r.querySelector('.state')?.title || '', note: r.querySelector('.src-note')?.textContent || '', inputs: r.querySelectorAll('input,button').length }; };`;
+    const cs = await js(`${ROW} return { g: row('google-careers'), m: row('microsoft-careers'), notes: document.querySelectorAll('#srcTable .src-note').length };`);
+    check('careers sites: each has a row on the Sources screen, on, with a link to its job search and one switch', cs.g?.on && cs.m?.on && cs.g.name === 'Google careers' && cs.m.name === 'Microsoft careers' && /^https:\/\/www\.google\.com\/about\/careers\//.test(cs.g.link) && /^https:\/\/apply\.careers\.microsoft\.com\//.test(cs.m.link) && cs.g.inputs === 1 && cs.m.inputs === 1, JSON.stringify(cs));
+    check('careers sites: the row says in words how much of the site is read, and the state is OK', cs.g?.state === 'OK' && /newest 20 roles only: India 20 of 230/.test(cs.g.note), cs.g?.note);
+    check('careers sites: a site that asked to slow down says "Waiting", why, and until when; no other source has such a line', cs.m?.state === 'Waiting' && /asked Lookout to slow down, so Lookout leaves it alone until 18:40\.$/.test(cs.m.note) && /slow down/.test(cs.m.why) && cs.notes === 2, JSON.stringify(cs.m));
+    // light, dark and a phone's width: the line stays inside its cell and can be read
+    const fits = async () => js(`return [...document.querySelectorAll('#srcTable .src-note')].map(n => { const a = n.getBoundingClientRect(), b = n.closest('td').getBoundingClientRect(); return a.width > 80 && a.height > 10 && a.left >= b.left - 1 && a.right <= b.right + 1 && a.bottom <= b.bottom + 1; });`);
+    const wide = await fits(); await br.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }); await sleep(500);
+    const slim = await fits(); const over = await js(`return document.documentElement.scrollWidth - innerWidth;`); await br.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(300);
+    check('careers sites: the line stays inside its cell on a wide window and at a phone\'s width, and the page does not scroll sideways', wide.length === 2 && wide.every(Boolean) && slim.length === 2 && slim.every(Boolean) && over <= 0, JSON.stringify([wide, slim, over]));
+    await js(`document.querySelector('#srcTable [data-src="google-careers"]').click(); return 1;`); await waitFor(`document.querySelector('#srcTable [data-src="google-careers"]')?.checked === false && !document.querySelector('#srcTable [data-src="google-careers"]').closest('tr').querySelector('.src-note')`, 10000);
+    const off = await js(`${ROW} return row('google-careers');`);
+    check('careers sites: switched off, the row says nothing about reading', off?.on === false && off.note === '' && (await api(B, '/api/meta')).data.settings.offSources.includes('google-careers'), JSON.stringify(off));
+    await js(`document.querySelector('#srcTable [data-src="google-careers"]').click(); return 1;`); await sleep(600);
+  }
+
   // ---------------------------------------------------------------- safety, at the end so every screen has been shown
   check('nothing ran from hostile data on any screen', await js(`return window.__pwned === undefined;`), String(await js(`return window.__pwned;`)));
   const csp = (await fetch(B + '/')).headers.get('content-security-policy') || '';

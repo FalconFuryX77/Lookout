@@ -1,0 +1,293 @@
+// The careers sites of two big employers that run their own systems: Google and Microsoft. No careers platform Lookout
+// reads elsewhere (src/ats.mjs) carries their roles, so each has its own reader and its own row on the Sources page.
+//
+// What each site allows was read on 23 December 2026 (EXPERIMENTAL.md, "Careers sites that are on by default"):
+//   Google     its robots.txt lets the job search be read but not its further pages ("page="), and its terms ask
+//              automated readers to follow that file. So each search gives its newest 20 roles, no more, and the Sources
+//              page says so with the numbers.
+//   Microsoft  its robots.txt allows the careers pages and the address they load the list from. That address refuses
+//              ("Please try again later") when asked often: 5 of 13 requests sent over a minute apart were refused. So
+//              one page of 10 is read at a time, and a refusal is answered by leaving the site alone for a while.
+// Every request carries Lookout's own name. Nothing is signed in to, and a bot check is the answer: it is reported and
+// the site is left alone, never worked around.
+//
+// Neither list shows every open role on each read, so a role missing from it says nothing. Instead a stored role that no
+// list has shown for a day has its own page looked at (dueChecks), and it is closed when that page no longer has it.
+import { getText, htmlToText, precisionOf, sleep, toIso } from './util.mjs';
+
+/** Sources that are the employer's own word: its careers board (ats) or its own careers site. */
+export const EMPLOYER_SOURCES = new Set(['ats', 'google-careers', 'microsoft-careers']);
+/** Was this role read from its employer's own list? */
+export const fromEmployer = job => (job?.sources || []).some(s => EMPLOYER_SOURCES.has(s.source));
+
+const DAY = 864e5;
+const KEEP_DAYS = 60;                         // Lookout keeps roles for 60 days (store.mjs), so older pages are not read
+const clock = t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const n = x => Number(x || 0).toLocaleString('en-US');
+const CHECKED = /captcha|unusual traffic|Just a moment|cf-chl|Security Check|verify you are human|Request Rejected|Access denied/i;
+
+// ---------------------------------------------------------------- a site that says "slow down"
+/** Is this answer a refusal (too many requests, not allowed, a bot check), and not a fault of the network? */
+const refused = e => e?.check || [401, 403, 429].includes(e?.status);
+/** Does this answer say the role is not there any more? */
+const isGone = e => e?.status === 404 || e?.status === 410;
+/** Leave a site alone: `first` ms after the first refusal, doubling with each one that follows, up to `most`. */
+function rest(c, e, { first, most }, now) {
+  c.refusals = (c.refusals || 0) + 1;
+  c.pauseUntil = now + Math.min(most, first * 2 ** Math.min(c.refusals - 1, 10));
+  c.why = e.check ? 'asked for a browser check' : e.status === 429 ? 'asked Lookout to slow down' : `refused the read (HTTP ${e.status})`;
+}
+const restWords = (who, c) => `${who} ${c.why}, so Lookout leaves it alone until ${clock(c.pauseUntil)}.`;
+/** What a pass gives back: the postings, plus what the scanner needs to close roles and to word the Sources page. */
+const result = (list, { open = [], gone = [], note = '', who, c, now, problem = '' }) => {
+  const resting = c.pauseUntil > now;
+  return Object.assign(list, { openIds: [...new Set(open)], goneIds: [...new Set(gone)], note, rest: resting ? c.pauseUntil : 0, restWhy: resting ? restWords(who, c) : '', problem });
+};
+/** A page as text; a bot check served as an ordinary page is a refusal too (`looksRight` tells the expected page). */
+async function page(url, looksRight, accept) {
+  const { body } = await getText(url, { conditional: false, timeout: 25000, headers: { accept } });
+  if (!looksRight(body) && CHECKED.test(body.slice(0, 20000))) throw Object.assign(new Error('asked for a browser check'), { check: true });
+  return body;
+}
+
+// ---------------------------------------------------------------- Google
+const G_ROLES = 'https://www.google.com/about/careers/applications/jobs/results';
+export const googleUrl = id => `${G_ROLES}/${id}`;
+/** The number of a Google role in its link, with or without the words after it; null for any other link. */
+export const googleId = url => String(url || '').match(/^https?:\/\/(?:www\.)?(?:google\.com\/about\/careers\/applications|careers\.google\.com)\/jobs\/results\/(\d{6,})/i)?.[1] || null;
+// The first is read on every pass: any new role in India shows up there. The others reach roles older than its newest
+// 20, and roles outside India, and change slowly: every WIDE_EVERY passes, and at once when the first one overflowed.
+export const GOOGLE_SEARCHES = [
+  { key: 'india', name: 'India', q: 'location=India&sort_by=date' },
+  { key: 'intern', name: 'internships in India', q: 'location=India&target_level=INTERN_AND_APPRENTICE&sort_by=date' },
+  { key: 'early', name: 'early career in India', q: 'location=India&target_level=EARLY&sort_by=date' },
+  { key: 'remote', name: 'remote anywhere', q: 'has_remote=true&sort_by=date' },
+];
+const WIDE_EVERY = 6, G_PAUSE = 4000, G_CHECKS = 2;
+const G_REST = { first: 6 * 36e5, most: 24 * 36e5 };
+// The level Google shows on each role ("Early", "Mid", "Advanced", "Director+", "Intern & Apprentice"), in words the
+// level reader knows. A role without one gets none.
+const G_LEVEL = { 1: 'Entry level', 2: 'Mid level', 3: 'Senior', 4: 'Director', 5: 'Intern' };
+
+/** One of the data blocks Google's pages carry; undefined when the page has no such block or it cannot be read. */
+function block(html, key) {
+  const at = html.indexOf(`key: '${key}'`); if (at < 0) return undefined;
+  const from = html.indexOf('data:', at), to = html.indexOf(', sideChannel', from); if (from < 0 || to < 0) return undefined;
+  try { return JSON.parse(html.slice(from + 5, to)); } catch { return undefined; }
+}
+const looksGoogle = html => html.includes("key: 'ds:1'");
+const seconds = t => (Array.isArray(t) && Number(t[0]) > 0 ? Number(t[0]) : null);
+
+/** One role of Google's list as a posting, or null when it lacks its number or title. */
+export function googlePosting(x) {
+  if (!Array.isArray(x) || !/^\d{6,}$/.test(String(x[0] || '')) || !String(x[1] || '').trim()) return null;
+  const html = v => (Array.isArray(v) ? htmlToText(v[1] || '') : '');
+  const part = (head, v) => { const t = html(v); return t ? `${head}\n${t}` : ''; };
+  // Three times, without names: the first is when the role went up; the other two move when Google refreshes it (seen
+  // on 14 of 102 roles). The earliest is the posting date, as with a Greenhouse board's first_published.
+  const times = [x[12], x[13], x[14]].map(seconds).filter(Boolean); const posted = times.length ? Math.min(...times) : null;
+  return {
+    sourceJobId: `google:${x[0]}`, title: String(x[1]).trim(), company: String(x[7] || 'Google'), url: googleUrl(x[0]),
+    location: (Array.isArray(x[9]) ? x[9] : []).map(l => (Array.isArray(l) ? l[0] : '')).filter(Boolean).join('; '),
+    remote: x[16] === 1 ? true : undefined, typeHint: x[20] === 5 ? 'Internship' : '', levelHint: G_LEVEL[x[20]] || '',
+    description: [part('About the job', x[10]), part('Responsibilities', x[3]), html(x[4]), html(x[18]), html(x[15])].filter(Boolean).join('\n\n'),
+    postedAt: toIso(posted), precision: precisionOf(posted),
+  };
+}
+/** A page of Google's search: { jobs, total, size }. Throws when the page is not the one expected. */
+export function parseGoogleList(html) {
+  const d = block(html, 'ds:1');
+  if (!Array.isArray(d) || (d[0] !== null && d[0] !== undefined && !Array.isArray(d[0])) || !Number.isFinite(d[2] ?? 0)) throw new Error('Google sent a page Lookout does not understand; nothing was changed');
+  const rows = d[0] || []; const jobs = rows.map(googlePosting).filter(Boolean);
+  if (rows.length && !jobs.length) throw new Error('Google sent a page Lookout does not understand; nothing was changed');
+  return { jobs, total: Number(d[2]) || 0, size: Number(d[3]) || 20 };
+}
+/** Is the role on its own page? true = open, false = taken down (the page is the plain job search), null = cannot tell. */
+export function googleOpen(html, id) {
+  const d = block(html, 'ds:0'), list = block(html, 'ds:1');
+  if (!Array.isArray(d) || !Array.isArray(list)) return null;
+  if (d.length === 0) return Array.isArray(list[0]) && list[0].length ? false : null; // believed only on a page that is otherwise whole
+  return String(d[0]?.[0] || '') === String(id) ? true : null;
+}
+/** The Sources page's words for what these searches show and what they cannot. */
+export function googleNote(c) {
+  const rows = GOOGLE_SEARCHES.filter(s => c.shown?.[s.key]).map(s => `${s.name} ${n(c.shown[s.key][0])} of ${n(c.shown[s.key][1])}`);
+  if (!rows.length) return '';
+  const missed = c.missedAt && Date.now() - c.missedAt < 14 * DAY ? ` On ${new Date(c.missedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} more than 20 had gone up in India since the read before, so some were missed.` : '';
+  return `Google’s rules for automated readers do not allow turning the pages of its job search, so each search gives its newest 20 roles only: ${rows.join(', ')}.${missed}`;
+}
+
+export async function googleCareers({ cursor: c = {}, due = () => [], pause = G_PAUSE, now = Date.now } = {}) {
+  const who = 'Google'; const out = new Map(), open = [], gone = []; let problem = '';
+  const done = () => result([...out.values()], { open, gone, note: googleNote(c), who, c, now: now(), problem });
+  if (c.pauseUntil > now()) return Object.assign(done(), { idle: true }); // still resting: nothing was asked
+  c.pass = (c.pass || 0) + 1; c.shown ||= {};
+  const read = async s => {
+    const r = parseGoogleList(await page(`${G_ROLES}?${s.q}`, looksGoogle, 'text/html'));
+    for (const j of r.jobs) { const had = out.get(j.url); if (!had) out.set(j.url, j); open.push(googleId(j.url)); }
+    c.shown[s.key] = [r.jobs.length, Math.max(r.total, r.jobs.length)]; return r;
+  };
+  try {
+    const first = await read(GOOGLE_SEARCHES[0]); const ids = first.jobs.map(j => googleId(j.url));
+    const overflow = !!c.last?.length && first.total > first.jobs.length && ids.length > 0 && !ids.some(id => c.last.includes(id));
+    if (overflow) c.missedAt = now();
+    if (ids.length) c.last = ids;
+    if (overflow || c.pass % WIDE_EVERY === 1) for (const s of GOOGLE_SEARCHES.slice(1)) { await sleep(pause); await read(s); }
+    const listed = new Set(open);
+    for (const id of due(G_CHECKS).filter(x => !listed.has(x))) {
+      await sleep(pause);
+      let is; try { is = googleOpen(await page(googleUrl(id), looksGoogle, 'text/html'), id); } catch (e) { if (!isGone(e)) throw e; is = false; }
+      if (is === true) open.push(id); else if (is === false) gone.push(id);
+    }
+    c.refusals = 0;
+  } catch (e) {
+    if (refused(e)) rest(c, e, G_REST, now());
+    else if (!out.size) throw e; else problem = String(e.message || e); // what was read before it failed is kept
+  }
+  return done();
+}
+
+// ---------------------------------------------------------------- Microsoft
+const M_SITE = 'https://apply.careers.microsoft.com';
+export const MICROSOFT_HOST = 'apply.careers.microsoft.com';
+export const microsoftUrl = id => `${M_SITE}/careers/job/${id}`;
+export const microsoftId = url => String(url || '').match(/^https?:\/\/apply\.careers\.microsoft\.com\/careers\/job\/(\d{6,})/i)?.[1] || null;
+/** The address that gives one role's text (the full-text reader asks it too, src/fulltext.mjs). */
+export const microsoftApi = id => `${M_SITE}/api/pcsx/position_details?position_id=${id}&domain=microsoft.com&hl=en`;
+const microsoftList = start => `${M_SITE}/api/pcsx/search?domain=microsoft.com&query=&location=India&start=${start}&sort_by=timestamp`;
+const M_SIZE = 10;
+const M_STEP = 8;                            // the next page starts two roles early: a role taken down meanwhile moves the rest up
+const M_PAUSE = 20e3, M_TEXTS = 1, M_CHECKS = 1, M_IDS = 1500; // three requests a pass at most (a pass every ten minutes)
+const M_REST = { first: 10 * 60e3, most: 6 * 36e5 };
+const looksJson = s => s.trimStart().startsWith('{');
+async function microsoftJson(url) {
+  const body = await page(url, looksJson, 'application/json');
+  let d; try { d = JSON.parse(body); } catch { throw new Error('Microsoft sent an answer Lookout does not understand; nothing was changed'); }
+  return d;
+}
+/** "India, Telangana, Hyderabad" -> "Hyderabad, Telangana, India", as every other source writes a place. */
+export function microsoftPlace(s = '') {
+  const parts = String(s).split(',').map(x => x.trim()).filter(Boolean); const real = parts.filter(x => !/^multiple locations$/i.test(x));
+  return `${[...new Set(real)].reverse().join(', ')}${real.length && real.length < parts.length ? ' (multiple locations)' : ''}`;
+}
+/** When a role went up. Midnight in India or UTC is a day written as a time, so it counts as a day (R-4.1-18). */
+export function microsoftPosted(ts) {
+  const s = Number(ts); if (!(s > 0)) return { postedAt: null, precision: 'unknown' };
+  if (s % 86400 === 66600) return { postedAt: `${new Date((s + 19800) * 1000).toISOString().slice(0, 10)}T00:00:00.000Z`, precision: 'date' }; // 18:30 UTC: midnight in India
+  return { postedAt: toIso(s), precision: precisionOf(s) };
+}
+/** One role of Microsoft's list as a posting (without its text), or null when it lacks its number or title. */
+export function microsoftPosting(p) {
+  if (!p || !/^\d{6,}$/.test(String(p.id || '')) || !String(p.name || '').trim()) return null;
+  return {
+    sourceJobId: `microsoft:${p.id}`, title: String(p.name).trim(), company: 'Microsoft', url: microsoftUrl(p.id),
+    location: [...new Set((p.locations || []).map(microsoftPlace).filter(Boolean))].join('; '),
+    remote: p.workLocationOption === 'remote' ? true : undefined, description: '', ...microsoftPosted(p.postedTs),
+  };
+}
+/** What one role's own answer adds: its text (with the work site its page names beside it) and how it is employed. */
+export function microsoftDetail(d) {
+  const x = d?.data || {}; const list = v => (Array.isArray(v) ? v.join(', ') : String(v || ''));
+  const text = htmlToText(x.jobDescription || ''), site = list(x.efcustomTextWorkSite);
+  return { text: text && site ? `${text}\n\nWork site: ${site}` : text, remote: /\bremote\b/i.test(site) || undefined, typeHint: list(x.efcustomTextEmploymentType), location: (x.locations || []).map(microsoftPlace).filter(Boolean).join('; ') };
+}
+/** The Sources page's words for how far the slow read has come. */
+export function microsoftNote(c) {
+  if (!c.count) return '';
+  const how = 'Microsoft limits how fast its list may be read, so Lookout reads one page of 10 at a time.';
+  const w = c.walk;
+  if (!c.fullAt && w) return `${how} India: about ${n(Math.min(w.next - M_STEP + M_SIZE, c.count))} of ${n(c.count)} roles read so far, newest first.`;
+  return `${how} India: ${n(c.count)} roles. The newest are read first, and the whole list, back to ${KEEP_DAYS} days ago, about once a day.`;
+}
+
+/**
+ * One page of the list a pass, newest first. Once a day every other pass (three in four the first time) carries on down
+ * the list (`walk`) until its end or roles older than Lookout keeps, which finds anything missed and shows what is still
+ * open; a shorter walk follows when the last role on the newest page was new. `wants(title)` says whether a role's text
+ * is worth asking for: one new role's is read in the pass, and the others keep their place in the full-text reader's
+ * queue. `host` is that reader's note on this site ({ last, restUntil }): a refusal to one rests both.
+ */
+export async function microsoftCareers({ cursor: c = {}, known = () => false, due = () => [], wants = () => true, host = {}, pause = M_PAUSE, now = Date.now } = {}) {
+  const who = 'Microsoft'; const out = [], open = [], gone = []; let problem = '';
+  const done = () => result(out, { open, gone, note: microsoftNote(c), who, c, now: now(), problem });
+  if (host.restUntil > now() && !(c.pauseUntil >= host.restUntil)) { c.pauseUntil = host.restUntil; c.why = 'did not answer or refused when asked for a role’s text'; }
+  if (c.pauseUntil > now()) return Object.assign(done(), { idle: true }); // still resting: nothing was asked
+  const ask = async url => { host.last = now(); return microsoftJson(url); };
+  c.pass = (c.pass || 0) + 1; c.ids ||= [];
+  const walking = !!c.walk && (c.fullAt ? c.pass % 2 === 0 : c.pass % 4 !== 1); const start = walking ? c.walk.next : 0;
+  try {
+    const d = (await ask(microsoftList(start)))?.data;
+    if (!Array.isArray(d?.positions) || !Number.isFinite(d.count)) throw new Error('Microsoft sent an answer Lookout does not understand; nothing was changed');
+    c.refusals = 0; c.count = d.count;
+    const page = d.positions.map(microsoftPosting).filter(Boolean); const ids = page.map(p => microsoftId(p.url)); open.push(...ids); out.push(...page);
+    const had = new Set(c.ids); const fresh = ids.filter(id => !had.has(id));
+    const more = start + d.positions.length < d.count && d.positions.length > 0;
+    const old = page.length > 0 && page.every(p => p.postedAt && now() - Date.parse(p.postedAt) > KEEP_DAYS * DAY);
+    const end = !more || old, unseen = ids.length > 0 && !had.has(ids.at(-1)); // the page's last role is new: more may follow
+    if (walking) { if (end || (!c.walk.all && !unseen)) { if (end) c.fullAt = now(); c.walk = null; } else c.walk.next = start + M_STEP; }
+    else if (end) c.fullAt = now();
+    else if (!c.walk?.all && now() - (c.fullAt || 0) > DAY) c.walk = { next: M_STEP, all: true };
+    else if (!c.walk && unseen) c.walk = { next: M_STEP };
+    c.ids = [...fresh, ...c.ids].slice(0, M_IDS);
+    for (const p of page.filter(p => !known(p.url) && wants(p.title)).slice(0, M_TEXTS)) {
+      await sleep(pause);
+      let got; try { got = microsoftDetail(await ask(microsoftApi(microsoftId(p.url)))); }
+      catch (e) { if (refused(e)) throw e; if (isGone(e)) { out.splice(out.indexOf(p), 1); open.splice(open.indexOf(microsoftId(p.url)), 1); } continue; } // taken down since the list was read
+      p.description = got.text; if (got.typeHint) p.typeHint = got.typeHint; if (got.remote) p.remote = true;
+    }
+    const listed = new Set(open);
+    for (const id of due(M_CHECKS).filter(x => !listed.has(x))) {
+      await sleep(pause);
+      const is = await microsoftOpen(id, ask); if (is === true) open.push(id); else if (is === false) gone.push(id);
+    }
+  } catch (e) {
+    if (refused(e)) { rest(c, e, M_REST, now()); host.restUntil = c.pauseUntil; }
+    else if (!out.length) throw e; else problem = String(e.message || e);
+  }
+  return done();
+}
+/** Is the role on Microsoft's site? true = open, false = taken down, null = cannot tell. */
+async function microsoftOpen(id, ask) {
+  let d; try { d = await ask(microsoftApi(id)); } catch (e) { if (isGone(e)) return false; throw e; }
+  return String(d?.data?.id || '') === String(id) ? true : null;
+}
+
+// ---------------------------------------------------------------- roles their employer took down
+// A role no list has shown for this long has its own page looked at. Microsoft's whole list takes a while to read.
+export const CHECK_AFTER = { 'google-careers': DAY, 'microsoft-careers': 2 * DAY };
+const ID_OF = { 'google-careers': googleId, 'microsoft-careers': microsoftId };
+/** The numbers a role has on this site, from its links (a copy on a list can bring a second one, so it may be several). */
+const idsOf = (job, source) => [...new Set([job.url, job.applyUrl, ...(job.urls || [])].map(ID_OF[source] || (() => null)).filter(Boolean))];
+/** Do two postings carry different numbers of one careers site? Then they are two openings, however alike their titles. */
+export const otherOpening = (a, b) => Object.keys(ID_OF).some(site => { const A = idsOf(a, site), B = idsOf(b, site); return A.length > 0 && B.length > 0 && !A.some(id => B.includes(id)); });
+const isFrom = (job, source) => (job.sources || []).some(s => s.source === source);
+/** Up to `count` roles of this source to look at again, the ones in a pipeline first and then the longest unseen. */
+export function dueChecks(jobs, source, c, count, { tracked = () => false, now = Date.now() } = {}) {
+  const seen = c.seen || {}, down = c.down || {}; const list = [];
+  for (const j of jobs) {
+    if (j.closedAt || !isFrom(j, source)) continue;
+    for (const id of idsOf(j, source)) {
+      if (down[id]) continue;
+      const last = Math.max(seen[id] || 0, Date.parse(j.firstSeen) || 0); if (now - last < (CHECK_AFTER[source] || DAY)) continue;
+      list.push([tracked(j.id) ? last - 90 * DAY : last, id]);
+    }
+  }
+  return list.sort((a, b) => a[0] - b[0]).slice(0, count).map(x => x[1]);
+}
+/**
+ * Record what a pass saw and say what follows: { close, reopen }, lists of stored roles. A role is closed when every
+ * number it has on this site is gone, so one of two joined postings going away closes nothing.
+ */
+export function settleChecks(jobs, source, c, { openIds = [], goneIds = [] } = {}, now = Date.now()) {
+  const seen = c.seen ||= {}, down = c.down ||= {};
+  for (const id of openIds) { seen[id] = now; delete down[id]; }
+  for (const id of goneIds) down[id] = now;
+  const close = [], reopen = []; const opened = new Set(openIds), went = new Set(goneIds);
+  if (opened.size || went.size) for (const j of jobs) {
+    if (!isFrom(j, source)) continue; const ids = idsOf(j, source);
+    if (j.closedAt) { if (ids.some(id => opened.has(id))) reopen.push(j); }
+    else if (ids.some(id => went.has(id)) && ids.every(id => down[id])) close.push(j);
+  }
+  for (const m of [seen, down]) for (const id of Object.keys(m)) if (now - m[id] > (KEEP_DAYS + 5) * DAY) delete m[id];
+  return { close, reopen };
+}

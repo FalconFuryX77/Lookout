@@ -85,6 +85,13 @@ Its [robots.txt](https://www.peakxv.com/robots.txt) on the same day said "AI cra
 
 First Round's [terms](https://firstround.com/terms) say "You may not 'crawl,' 'scrape,' or 'spider' any portion of the Site (through use of manual or automated means)", and its robots.txt asks AI agents by name not to read the site. Lookout has no module for it.
 
+### Not built: Meta and TCS
+
+Checked on 23 December 2026.
+
+- **Meta:** its [robots.txt](https://www.metacareers.com/robots.txt) begins "Collection of data on Facebook through automated means is prohibited unless you have express written permission from Facebook", and its Automated Data Collection Terms (effective 7 October 2024) say "You will not engage in Automated Data Collection without first obtaining Meta’s express written permission".
+- **TCS:** its careers portal (`ibegin.tcsapps.com`) answered every request that carried Lookout's own name with "Request Rejected". That is a refusal, so Lookout stopped there.
+
 ## Investor pages that are on by default
 
 Lookout also reads ten investors' public portfolio pages once a day, to notice newly backed companies: South Park Commons, Andreessen Horowitz, Sequoia Capital, Accel, Index Ventures, Greylock, Union Square Ventures, SV Angel, Khosla Ventures and Founders Fund. These are **not** experimental: when their terms and robots.txt were read on 7 December 2026, none forbade automated reading (several have no terms of use at all). That is not the same as permission in writing, so here is what was found that comes closest:
@@ -96,6 +103,15 @@ Lookout also reads ten investors' public portfolio pages once a day, to notice n
 - **Founders Fund**: its robots.txt asks for 10 seconds between requests; Lookout makes one request a day.
 
 Lookout keeps only a company's name and, where the page gives it, the company's own website. It keeps no descriptions, logos or people, and republishes nothing. This reading stops when **Find new boards and lists on my own** is switched off. Any of these firms can ask for its page to be dropped or moved behind a switch, the same way as below.
+
+## Careers sites that are on by default
+
+Lookout reads the public careers sites of Google and Microsoft, with no sign-in. These are **not** experimental: when their terms and robots.txt were read on 23 December 2026, neither forbade what Lookout does. That is not the same as permission in writing, so here is what was found:
+
+- **Google:** its [terms](https://policies.google.com/terms) (effective 30 July 2026) forbid "using automated means to access content from any of our services in violation of the machine-readable instructions on our web pages (for example, robots.txt files …)". Its [robots.txt](https://www.google.com/robots.txt) allows the job search but not its further pages (addresses with `page=`). So Lookout reads only the first page of each search, 20 roles, and never asks for another.
+- **Microsoft:** the [robots.txt](https://apply.careers.microsoft.com/robots.txt) of its careers site allows `/careers` and `/api/pcsx`, the address the site loads its own list from. Its [terms of use](https://www.microsoft.com/en-us/legal/terms-of-use) (last updated 7 February 2022) allow personal, non-commercial use, and mention scraping only for its AI services. They also say not to obtain anything "through any means not intentionally made available through the Services". The site limits how often it may be asked.
+
+The limits built in: Google is asked once every 30 minutes for one search (four searches every third hour), plus at most two single roles. Microsoft is asked at most three times every 10 minutes, and the texts of its roles are read three minutes apart. Every request carries Lookout's own name. A refusal or a bot check is the answer: Lookout leaves the site alone (Google for 6 hours, Microsoft for 10 minutes, longer each time it is refused again) and says so on the Sources page. Either site has its own switch there.
 
 ## Why they exist anyway
 

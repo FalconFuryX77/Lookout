@@ -18,6 +18,7 @@ import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.
 import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
 import { AlertPacer, DEFAULT_DAILY, dailyLimit } from './src/pacing.mjs';
 import { unitKey } from './src/dedupe.mjs';
+import { EMPLOYER_SOURCES, MICROSOFT_HOST, fromEmployer, dueChecks, settleChecks } from './src/careers.mjs';
 import { LINKEDIN_ALERT_MAX_MIN, checkPosting, linkedinId } from './src/linkedin.mjs';
 import { readDoc, parseResume, SKILL_BOUND } from './src/resume.mjs';
 import { entriesFor } from './public/person.mjs';
@@ -687,7 +688,7 @@ async function ingestAll(sourceId, postings, backfill = false) {
     if (p.companyMeta?.yc) store.upsertCompany(job.company, { yc: p.companyMeta.yc, ycSlug: p.companyMeta.ycSlug, ycRecent: true });
     if (p.companyUrl && !NOT_COMPANY_SITES.test(p.companyUrl)) { const c = store.company(job.company); if (!c?.website) store.upsertCompany(job.company, { website: p.companyUrl }); }
     for (const h of harvestBoards(`${p.url} ${p.applyUrl || ''} ${sourceId === 'hn-hiring' ? p.description || '' : ''}`)) {
-      if (sourceId === 'ats') break; // a board's own links point back to itself
+      if (EMPLOYER_SOURCES.has(sourceId)) break; // an employer's own links point back to itself
       addBoard(h.provider, h.board, job.company, srcLabel(sourceId));
       const c = store.company(job.company); if (c && !c.ats) { c.ats = h; c.atsVia = 'harvest'; c.atsCheckedAt = new Date().toISOString(); }
     }
@@ -838,9 +839,19 @@ async function runSource(src) {
   const started = Date.now(); const bootstrapping = !st.runs;
   try {
     let postings;
-    try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, known: u => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.gone.has(c) || store.offScope.has(c); }, due: linkedinDue }); }
+    try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, known: u => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.gone.has(c) || store.offScope.has(c); },
+      due: EMPLOYER_SOURCES.has(src.id) ? n => dueChecks(S.jobs, src.id, st.cursor, n, { tracked: id => store.tracked(id) }) : linkedinDue,
+      wants: title => !store.skipsTitle(title), host: src.id === 'microsoft-careers' ? hostNote(MICROSOFT_HOST) : undefined }); }
     catch (e) { if (!e.notModified) throw e; postings = []; } // feed unchanged since last check
     const fresh = await directLinks(await resolveRoots(await ingestAll(src.id, postings, bootstrapping)));
+    // Google and Microsoft: what the pass saw open, and the roles whose own page is gone.
+    if (postings.openIds) {
+      const { close, reopen } = settleChecks(S.jobs, src.id, st.cursor, postings); const out = { removed: [], updated: [] };
+      for (const j of reopen) if (store.reopen(j)) out.updated.push(j);
+      for (const j of close) { const r = store.closeJob(j, 'employer'); if (r === 'removed') out.removed.push(j.id); else if (r === 'marked') out.updated.push(j); }
+      announceClosed(out, src.id);
+      Object.assign(st, { note: postings.note, rest: postings.rest ? new Date(postings.rest).toISOString() : '', restWhy: postings.restWhy });
+    }
     // A list marking a role closed is believed only when Lookout has no employer board of its own to check;
     // LinkedIn saying a posting stopped taking applications, only for roles found on LinkedIn alone.
     if (postings.checked?.length) noteLinkedInChecked(postings.checked);
@@ -848,12 +859,13 @@ async function runSource(src) {
       const out = { removed: [], updated: [] }; const by = postings.closedBy || 'list';
       for (const u of postings.closed) {
         const id = store.dedupe.byUrl.get(canonicalUrl(u)); const j = id && store.byId.get(id);
-        if (!j || (by === 'linkedin' ? !onlyLinkedIn(j) : j.sources.some(s => s.source === 'ats'))) continue;
+        if (!j || (by === 'linkedin' ? !onlyLinkedIn(j) : fromEmployer(j))) continue;
         const r = store.closeJob(j, by); if (r === 'removed') out.removed.push(j.id); else if (r === 'marked') out.updated.push(j);
       }
       announceClosed(out, src.id, by);
     }
-    Object.assign(st, { ok: true, at: new Date().toISOString(), ms: Date.now() - started, fetched: postings.length, added: fresh.length, error: '' });
+    Object.assign(st, { ok: !postings.problem, at: postings.idle && st.at ? st.at : new Date().toISOString(), ms: Date.now() - started, fetched: postings.length, added: fresh.length, error: postings.problem || '' });
+    if (postings.problem || (postings.restWhy && !postings.idle)) log(`${src.id}: ${postings.problem || postings.restWhy}`);
     if (postings.length) { st.dataRuns = (st.dataRuns || 0) + 1; st.seen = (st.seen || 0) + postings.length; st.unique = (st.unique || 0) + fresh.length; }
     if (src.dynamic) { const d = S.dynamicSources.find(x => x.id === src.id); if (d && !d.imported && st.dataRuns >= 2 && !st.unique) { d.disabled = true; (S.rejectedRepos ||= []).push(d.repo.toLowerCase()); S.discoveryLog.unshift({ at: new Date().toISOString(), kind: 'retired', text: d.name, via: 'no unique jobs' }); log(`retired ${d.name}: everything it lists is already covered`); } }
     st.runs = (st.runs || 0) + 1; st.totalAdded = (st.totalAdded || 0) + fresh.length;
@@ -863,7 +875,7 @@ async function runSource(src) {
     Object.assign(st, { ok: false, at: new Date().toISOString(), ms: Date.now() - started, error: String(e.message || e).slice(0, 200) });
     log(`${src.id}: ${st.error}`);
   } finally {
-    running.delete(src.id); nextAt[src.id] = Date.now() + paced(src.every * 1000); store.touch();
+    running.delete(src.id); nextAt[src.id] = Math.max(Date.now() + paced(src.every * 1000), Date.parse(st.rest || '') || 0); store.touch();
     broadcast('status', { id: src.id, ...publicStatus(src.id) });
   }
 }
@@ -1240,7 +1252,7 @@ async function findRoot(j, { probe = true } = {}) {
 async function resolveRoots(fresh, opts) {
   const out = [];
   for (const j of fresh) {
-    if (j.sources.some(s => s.source === 'ats')) { out.push(j); continue; }
+    if (fromEmployer(j)) { out.push(j); continue; }
     let r = null; try { r = await findRoot(j, opts); } catch { /* leave the posting as it is */ }
     if (r?.rootJob) {
       const justFound = Date.now() - Date.parse(r.rootJob.firstSeen) < 2 * 6e4;
@@ -1300,6 +1312,8 @@ if (!OFFLINE) setTimeout(() => { for (const j of S.jobs) if (hasShort(j) && !(j.
 // public interface, has that posting's text read in the background, a few requests a minute per host, at most
 // DAILY_CAP a day; the role is then read again like any new posting. Settings, Sources has the count and a pause.
 S.textReading ||= {};
+/** The full-text reader's note on one site ({ last, restUntil }), shared with a careers reader that asks the same site. */
+function hostNote(host) { return (S.textReading.hosts ||= {})[host] ||= {}; }
 function textBoardOf(company, provider) { try { const b = S.boards[boardByCo.get(normCompany(company))]; return b?.provider === provider ? b.board : ''; } catch { return ''; } }
 const textPending = new Map(); let textFlush = null;
 const textReader = new TextReader({
@@ -1481,7 +1495,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 
 function sourcesMeta() {
   return [
-    ...allSources().map(s => ({ id: s.id, name: s.name, every: Math.round(paced(s.every * 1000) / 1000), home: s.home, trust: s.trust, kind: 'jobs', dynamic: !!s.dynamic, off: S.settings.offSources.includes(s.id) || !sourceAllowed(s.id), ...(EXP_SOURCES.has(s.id) ? { experimental: true } : {}), ...publicStatus(s.id) })),
+    ...allSources().map(s => ({ id: s.id, name: s.name, every: Math.round(paced(s.every * 1000) / 1000), home: s.home, trust: s.trust, kind: 'jobs', dynamic: !!s.dynamic, ...(EMPLOYER_SOURCES.has(s.id) ? { direct: true } : {}), off: S.settings.offSources.includes(s.id) || !sourceAllowed(s.id), ...(EXP_SOURCES.has(s.id) ? { experimental: true } : {}), ...publicStatus(s.id) })),
     { id: 'ats', name: 'Company career pages (ATS)', every: 30, home: '', trust: 'Direct from each company’s own Greenhouse / Lever / Ashby / Workable / SmartRecruiters / Recruitee / YC / Oracle / Workday board, polled more often when it is busy (see Settings → Sources for the pace)', kind: 'jobs', ...publicStatus('ats') },
     { id: 'investors', name: 'Investor portfolio pages', every: 86400, home: '', trust: `Companies newly added to the public portfolio pages of ${INVESTORS.filter(v => investorAllowed(v, S.settings.experimental)).map(v => v.name).join(', ')}. Each page is read once a day; only the company name and website are kept`, kind: 'funding', ...publicStatus('investors') },
     { id: 'funding', name: 'Funding news + YC batches', every: 300, home: '', trust: FUNDING_FEEDS.map(f => f.name).join(', ') + ', yc-oss', kind: 'funding', ...publicStatus('funding') },

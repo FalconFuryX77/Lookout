@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Deduper, mergeInto, normCompany, cleanCompany, fingerprint, locationsConflict, sameRole, oldNormCompany } from './dedupe.mjs';
 import { setCompanyAliases, companyWords, DESCRIPTORS } from '../public/filters.mjs';
 import { detectInText } from './ats.mjs';
+import { EMPLOYER_SOURCES } from './careers.mjs';
 import { bestLink, linkRank } from './root.mjs';
 import { enrich, inferCountry, inferType, relevel, extractSalary, extractPay, extractEmails, cleanSalary, requirementLines, readSkills } from './enrich.mjs';
 import { hash, domainOf, canonicalUrl, honestPrecision } from './util.mjs';
@@ -364,6 +365,9 @@ export class Store {
     this.state.companies[key] = c; this.touch(); return c;
   }
 
+  /** Would a role be left out by its title alone, with the fields kept now? */
+  skipsTitle(title) { return this.state.settings.scope === 'computing' && titleRulesOut(title) && !this.wantedTitle(title); }
+
   /**
    * Ingest one normalized posting. Returns { job, isNew } — isNew=false when it merged into
    * an existing record from another (or the same) source.
@@ -378,19 +382,19 @@ export class Store {
       return { job: j, isNew: false };
     } }
     // The employer's own board shows a link it had taken down: it was only hidden for a while (an edit, a pause).
-    if (raw.source === 'ats' && raw.url) { const id = this.closedByUrl.get(canonicalUrl(raw.url)); if (id) { this.unclose(id); this.gone.delete(canonicalUrl(raw.url)); } }
+    if (EMPLOYER_SOURCES.has(raw.source) && raw.url) { const id = this.closedByUrl.get(canonicalUrl(raw.url)); if (id) { this.unclose(id); this.gone.delete(canonicalUrl(raw.url)); } }
     // Too old to matter, or already pruned once (prevents re-adding the same postings every poll).
     if (!keep && raw.postedAt && Date.now() - Date.parse(raw.postedAt) > MAX_AGE_DAYS * 864e5) return { job: null, isNew: false };
     if (!keep && raw.url && this.gone.has(canonicalUrl(raw.url))) return { job: null, isNew: false };
     if (!keep && raw.url && this.offScope.has(canonicalUrl(raw.url))) return { job: null, isNew: false, offScope: true };
     // Plainly another profession by its title ("Sales Representative", "Staff Nurse"): skipped without reading the
     // posting, which is most of the work of taking in a new board. Same answer the full check would give.
-    if (!keep && raw.url && this.state.settings.scope === 'computing' && titleRulesOut(raw.title) && !this.wantedTitle(raw.title) && !this.dedupe.byUrl.has(canonicalUrl(raw.url))) { this.offScope.add(canonicalUrl(raw.url), raw.title, raw.company); return { job: null, isNew: false, offScope: true }; }
+    if (!keep && raw.url && this.skipsTitle(raw.title) && !this.dedupe.byUrl.has(canonicalUrl(raw.url))) { this.offScope.add(canonicalUrl(raw.url), raw.title, raw.company); return { job: null, isNew: false, offScope: true }; }
     const p = enrich(raw);
     p.precision = honestPrecision(p.postedAt, p.precision || 'unknown');
     // A role its employer took down: another site's copy of it stays out, and the employer posting it again is noted.
     const tomb = !keep && this.closedMatch(p);
-    if (tomb && p.source !== 'ats') return { job: null, isNew: false, closed: true };
+    if (tomb && !EMPLOYER_SOURCES.has(p.source)) return { job: null, isNew: false, closed: true };
     if (tomb) p.repostOf = tomb.closedAt;
     // Another sighting of a role already kept joins it, whatever this copy says on its own (a list's copy often
     // has only a title, which can be too little to tell its field).
@@ -434,12 +438,13 @@ export class Store {
    * the place when the role had none. Like a new sighting (ingest), a role the full posting shows is not computing work
    * leaves the lists unless it is in someone's pipeline. Returns { job, removed }.
    */
-  rereadText(job, { text = '', location = '' } = {}) {
+  rereadText(job, { text = '', location = '', remote } = {}) {
     if (!job || !this.byId.has(job.id)) return { job: null, removed: false };
     // (a list's own "Category:" label is dropped: with the posting's words there, the list's guess at its field is not evidence)
     const stub = String(job.description || '').split('\n').filter(l => !/^\s*category:/i.test(l)).join('\n').trim(); const body = String(text).trim();
     job.description = (stub && !body.includes(stub) ? `${body}\n\n${stub}` : body).slice(0, 12000);
     if (!String(job.location || '').trim() && location) { job.location = String(location).slice(0, 300); job.country = inferCountry(job.location); }
+    if (remote === true && !job.remote) { job.remote = true; job.remoteBy = 'source'; } // the employer's own page says so
     job.skills = readSkills(job); job.requirements = requirementLines(job.description);
     job.salary = cleanSalary(job.salary || extractPay(job.description, { company: job.company, intern: job.type === 'Internship' })?.s || '', job.type);
     job.emails = [...new Set([...(job.emails || []), ...extractEmails(job.description)])];
