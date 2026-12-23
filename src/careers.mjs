@@ -1,5 +1,6 @@
-// The careers sites of big employers that run their own systems: Google, Microsoft and Amazon. No careers platform
-// Lookout reads elsewhere (src/ats.mjs) carries their roles, so each has its own reader and its own row on the Sources page.
+// The careers sites of big employers that run their own systems: Google, Microsoft, Amazon and Apple. No careers
+// platform Lookout reads elsewhere (src/ats.mjs) carries their roles, so each has its own reader and its own row on the
+// Sources page.
 //
 // What each site allows was read on 23 December 2026 (EXPERIMENTAL.md):
 //   Google     its robots.txt lets the job search be read but not its further pages ("page="), and its terms ask
@@ -9,8 +10,9 @@
 //              about half the time ("Please try again later": 14 of 26 reads that day, one or ten minutes apart alike),
 //              and mostly answers when asked once more a minute and a half later (4 of 5). So one page of 10 is asked for
 //              at a time, a refused page once more, and a second refusal is answered by leaving the site alone a while.
-//   Amazon     its terms forbid automated reading, so it is an experimental source: off until the person switches it on
-//              in Settings. While it is off nothing at all is asked of it (EXPERIMENTAL_CAREERS, src/netguard.mjs).
+//   Amazon, Apple   their terms forbid automated reading, so each is an experimental source: off until the person
+//              switches it on in Settings. While it is off nothing at all is asked of it (EXPERIMENTAL_CAREERS,
+//              src/netguard.mjs).
 // Every request carries Lookout's own name. Nothing is signed in to, and a bot check is the answer: it is reported and
 // the site is left alone, never worked around.
 //
@@ -19,13 +21,14 @@
 import { getText, htmlToText, precisionOf, sleep, toIso } from './util.mjs';
 
 /** Sources that are the employer's own word: its careers board (ats) or its own careers site. */
-export const EMPLOYER_SOURCES = new Set(['ats', 'google-careers', 'microsoft-careers', 'amazon-careers']);
+export const EMPLOYER_SOURCES = new Set(['ats', 'google-careers', 'microsoft-careers', 'amazon-careers', 'apple-careers']);
 /** Was this role read from its employer's own list? */
 export const fromEmployer = job => (job?.sources || []).some(s => EMPLOYER_SOURCES.has(s.source));
 
 /** Careers sites whose terms forbid automated reading, by the switch that lets them be read (the source's own id). */
 export const EXPERIMENTAL_CAREERS = {
   'amazon-careers': { name: 'Amazon careers', hosts: /(^|\.)(amazon\.jobs|atoz\.amazon|atoz\.amazon\.work)$/ },
+  'apple-careers': { name: 'Apple careers', hosts: /^jobs\.apple\.com$/ },
 };
 /** Why this host may not be asked now ("" when it may), given the experimental switches: every request goes by it. */
 export function closedSite(host, experimental = {}) {
@@ -345,11 +348,105 @@ export async function amazonCareers({ cursor: c = {}, due = () => [], pause = A_
   return done();
 }
 
+// ---------------------------------------------------------------- Apple (experimental)
+// Its pages carry their data inside them: the list 20 roles a page with only the start of each text, a role's own page
+// with all of it.
+const P_SITE = 'https://jobs.apple.com/en-in';
+export const APPLE_HOST = 'jobs.apple.com';
+export const appleId = url => String(url || '').match(/^https?:\/\/jobs\.apple\.com\/[a-z]{2}-[a-z]{2,4}\/details\/(\d{6,})/i)?.[1] || null;
+/** A role's page. The site's own links add the place's code and the title; the number alone is sent on to that page. */
+export const appleUrl = (id, ref = '', slug = '') => `${P_SITE}/details/${/^\d+-\d+$/.test(ref) ? ref : id}${/^[\w-]+$/.test(slug) ? `/${slug}` : ''}`;
+const appleList = p => `${P_SITE}/search?location=india-INDC&sort=newest&page=${p}`;
+const P_SIZE = 20, P_WALK = 2, P_TEXTS = 3, P_CHECKS = 1, P_PAUSE = 20e3; // up to seven requests a pass (a pass every 30 minutes)
+const P_REST = { first: 6 * 36e5, most: 24 * 36e5 };
+const P_DATA = 'window.__staticRouterHydrationData = JSON.parse(';
+/** The data one of Apple's pages carries (a JSON text inside a quoted one), or null. */
+export function appleData(html) {
+  const from = String(html).indexOf(P_DATA) + P_DATA.length; if (from < P_DATA.length || html[from] !== '"') return null;
+  let p = from + 1; while (p < html.length && html[p] !== '"') p += html[p] === '\\' ? 2 : 1;
+  try { return JSON.parse(JSON.parse(html.slice(from, p + 1)))?.loaderData || null; } catch { return null; }
+}
+const applePage = async url => appleData(await page(url, s => s.includes(P_DATA), 'text/html')) || {};
+/** One role's own page as data (the full-text reader asks for it too, src/fulltext.mjs). */
+export async function appleRole(url) {
+  const x = (await applePage(url)).jobDetails?.jobsData;
+  if (!x?.positionId) throw new Error('Apple sent an answer Lookout does not understand; nothing was changed');
+  return x;
+}
+const applePlaces = list => [...new Set((list || []).map(l => [...new Set([l?.city || l?.name, l?.stateProvince, l?.countryName].filter(Boolean))].join(', ')).filter(Boolean))].join('; ');
+const applePosted = v => { const at = v && !Number.isNaN(Date.parse(v)) ? toIso(v) : null; return { postedAt: at, precision: at ? precisionOf(v) : 'unknown' }; };
+/**
+ * One role of Apple's list as a posting (without its text), or null when it lacks its number or title. On the roles Apple
+ * keeps open all year ("managed pipeline") the list writes the moment it was asked as the date: no date, then.
+ */
+export function applePosting(r) {
+  const id = String(r?.positionId || ''); if (!/^\d{6,}$/.test(id) || !String(r.postingTitle || '').trim()) return null;
+  return {
+    sourceJobId: `apple:${id}`, title: String(r.postingTitle).trim(), company: 'Apple', url: appleUrl(id, r.reqId, r.transformedPostingTitle),
+    location: applePlaces(r.locations), remote: r.homeOffice === true ? true : undefined, description: '',
+    ...applePosted(r.managedPipelineRole ? null : r.postDateInGMT),
+  };
+}
+/** What a role's own page adds: the whole text, and the real date of a role that is open all year. */
+export function appleDetail(x) {
+  const part = (head, v) => { const t = htmlToText(v || ''); return t ? `${head}\n${t}` : ''; };
+  let dates = []; if (x?.managedPipelineRole) try { dates = Object.values(JSON.parse(x.postingPostLocationData)).flatMap(o => Object.values(o)).map(o => o.postingDate).filter(v => !Number.isNaN(Date.parse(v))).sort((a, b) => Date.parse(a) - Date.parse(b)); } catch { }
+  return {
+    text: [part('Summary', x?.jobSummary), part('Description', x?.description), part('Responsibilities', x?.responsibilities), part('Minimum Qualifications', x?.minimumQualifications), part('Preferred Qualifications', x?.preferredQualifications)].filter(Boolean).join('\n\n'),
+    location: applePlaces(x?.locations), remote: x?.homeOffice === true || undefined, ...applePosted(x?.managedPipelineRole ? dates[0] : x?.postDateInGMT),
+  };
+}
+/** The Sources page's words for how much of Apple's list has been read. */
+export function appleNote(c) {
+  if (!c.count) return '';
+  if (!c.fullAt) return `India: about ${n(Math.min(((c.walk?.next || 2) - 1) * P_SIZE, c.count))} of ${n(c.count)} roles read so far, newest first.`;
+  return `India: ${n(c.count)} roles. The first ${P_SIZE}, mostly the newest, are read each time; the whole list, back to ${KEEP_DAYS} days ago, was last read on ${dayOf(c.fullAt)}.`;
+}
+/**
+ * The first page of the list each pass, and once a day the rest of it (`walk`), two pages a pass, to its end or to roles
+ * older than Lookout keeps. New roles worth it (`wants`) have their text read, a few a pass; the others keep their place in
+ * the full-text reader's queue. `host` is that reader's note on this site: a refusal to one rests both.
+ */
+export async function appleCareers({ cursor: c = {}, known = () => false, due = () => [], wants = () => true, host = {}, pause = P_PAUSE, now = Date.now } = {}) {
+  const who = 'Apple'; const out = new Map(), open = [], gone = []; let problem = '', asked = 0;
+  const done = () => result([...out.values()], { open, gone, note: appleNote(c), who, c, now: now(), problem });
+  if (host.restUntil > now() && !(c.pauseUntil >= host.restUntil)) { c.pauseUntil = host.restUntil; c.why = 'did not answer or refused when asked for a role’s text'; }
+  if (c.pauseUntil > now()) return Object.assign(done(), { idle: true }); // still resting: nothing was asked
+  const ask = async (get, url) => { if (asked++) await sleep(pause); host.last = now(); return get(url); };
+  const read = async p => {
+    let d; try { d = (await ask(applePage, appleList(p))).search; } catch (e) { throw isGone(e) ? Object.assign(new Error('Apple no longer gives its list at the address Lookout reads'), { moved: true }) : e; }
+    const rows = Array.isArray(d?.searchResults) ? d.searchResults : null, page = (rows || []).map(applePosting).filter(Boolean);
+    if (!rows || !Number.isFinite(d.totalRecords) || (rows.length && !page.length)) throw new Error('Apple sent an answer Lookout does not understand; nothing was changed');
+    for (const j of page) { const had = out.get(appleId(j.url)); if (had) had.location = [...new Set([...had.location.split('; '), ...j.location.split('; ')].filter(Boolean))].join('; '); else out.set(appleId(j.url), j); open.push(appleId(j.url)); }
+    c.count = d.totalRecords; const dated = page.filter(j => j.postedAt); // was that the end, or as far back as Lookout keeps roles?
+    return !rows.length || (p - 1) * P_SIZE + rows.length >= d.totalRecords || (dated.length > 0 && dated.every(j => now() - Date.parse(j.postedAt) > KEEP_DAYS * DAY));
+  };
+  try {
+    if (await read(1)) { c.fullAt = now(); c.walk = null; }
+    else if (!c.walk && now() - (c.fullAt || 0) > DAY) c.walk = { next: 2 };
+    for (let i = 0; c.walk && i < P_WALK; i++) { if (await read(c.walk.next)) { c.fullAt = now(); c.walk = null; } else c.walk.next++; }
+    for (const [id, j] of [...out].filter(([, j]) => !known(j.url) && wants(j.title)).slice(0, P_TEXTS)) {
+      let got; try { got = appleDetail(await ask(appleRole, j.url)); }
+      catch (e) { if (refused(e)) throw e; if (isGone(e)) { out.delete(id); open.splice(0, open.length, ...open.filter(x => x !== id)); } continue; } // taken down since the list was read
+      j.description = got.text; if (got.remote) j.remote = true; if (!j.postedAt && got.postedAt) Object.assign(j, { postedAt: got.postedAt, precision: got.precision });
+    }
+    const listed = new Set(open);
+    for (const id of due(P_CHECKS).filter(x => !listed.has(x))) {
+      try { if (String((await ask(appleRole, appleUrl(id))).positionId) === id) open.push(id); } catch (e) { if (!isGone(e)) throw e; gone.push(id); }
+    }
+    c.refusals = 0;
+  } catch (e) {
+    if (refused(e)) { rest(c, e, P_REST, now()); host.restUntil = c.pauseUntil; }
+    else if (!out.size) throw e; else problem = String(e.message || e);
+  }
+  return done();
+}
+
 // ---------------------------------------------------------------- roles their employer took down
 // A role no list has shown for this long is asked after by its number. Microsoft's whole list takes a while to read, and
-// Amazon's takes a few hours once a day.
-export const CHECK_AFTER = { 'google-careers': DAY, 'microsoft-careers': 2 * DAY, 'amazon-careers': 1.25 * DAY };
-const ID_OF = { 'google-careers': googleId, 'microsoft-careers': microsoftId, 'amazon-careers': amazonId };
+// Amazon's and Apple's take a few hours once a day.
+export const CHECK_AFTER = { 'google-careers': DAY, 'microsoft-careers': 2 * DAY, 'amazon-careers': 1.25 * DAY, 'apple-careers': 1.25 * DAY };
+const ID_OF = { 'google-careers': googleId, 'microsoft-careers': microsoftId, 'amazon-careers': amazonId, 'apple-careers': appleId };
 /** The numbers a role has on this site, from its links (a copy on a list can bring a second one, so it may be several). */
 const idsOf = (job, source) => [...new Set([job.url, job.applyUrl, ...(job.urls || [])].map(ID_OF[source] || (() => null)).filter(Boolean))];
 /** Do two postings carry different numbers of one careers site? Then they are two openings, however alike their titles. */

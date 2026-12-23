@@ -18,7 +18,7 @@ import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.
 import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
 import { AlertPacer, DEFAULT_DAILY, dailyLimit } from './src/pacing.mjs';
 import { unitKey } from './src/dedupe.mjs';
-import { EMPLOYER_SOURCES, EXPERIMENTAL_CAREERS, MICROSOFT_HOST, closedSite, fromEmployer, dueChecks, settleChecks } from './src/careers.mjs';
+import { APPLE_HOST, EMPLOYER_SOURCES, EXPERIMENTAL_CAREERS, MICROSOFT_HOST, closedSite, fromEmployer, dueChecks, settleChecks } from './src/careers.mjs';
 import { LINKEDIN_ALERT_MAX_MIN, checkPosting, linkedinId } from './src/linkedin.mjs';
 import { readDoc, parseResume, SKILL_BOUND } from './src/resume.mjs';
 import { entriesFor } from './public/person.mjs';
@@ -581,7 +581,7 @@ function view(job) {
   v.countries = [...new Set((v.pf.pl || []).map(p => p.c).filter(Boolean))];
   v.skillsMaybe = (job.skills || []).filter(s => s && typeof s === 'object' && s.sure === false && s.group !== 'Listed').map(s => s.name);
   // no posting text yet, but Lookout will read it from the employer's careers board (src/fulltext.mjs)
-  if (!v.pf.rd && !job.closedAt && job.cs !== false && S.settings.textPause !== true && textDue(job.textFetch) && textRoute(job, { boardOf: textBoardOf })) v.textWait = true;
+  if (!v.pf.rd && !job.closedAt && job.cs !== false && S.settings.textPause !== true && textDue(job.textFetch) && textRoute(job, { boardOf: textBoardOf, allowed: textAllowed })) v.textWait = true;
   return v;
 }
 // The window's list, one cached JSON row per role, rebuilt only when the role or its company changes, so the whole
@@ -844,7 +844,7 @@ async function runSource(src) {
     let postings;
     try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, known: u => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.gone.has(c) || store.offScope.has(c); },
       due: EMPLOYER_SOURCES.has(src.id) ? n => dueChecks(S.jobs, src.id, st.cursor, n, { tracked: id => store.tracked(id) }) : linkedinDue,
-      wants: title => !store.skipsTitle(title), host: src.id === 'microsoft-careers' ? hostNote(MICROSOFT_HOST) : undefined }); }
+      wants: title => !store.skipsTitle(title), host: { 'microsoft-careers': hostNote(MICROSOFT_HOST), 'apple-careers': hostNote(APPLE_HOST) }[src.id] }); }
     catch (e) { if (!e.notModified) throw e; postings = []; } // feed unchanged since last check
     const fresh = await directLinks(await resolveRoots(await ingestAll(src.id, postings, bootstrapping)));
     // The employers' careers sites: what the pass saw open, and the roles their site no longer has.
@@ -1321,11 +1321,12 @@ S.textReading ||= {};
 /** The full-text reader's note on one site ({ last, restUntil }), shared with a careers reader that asks the same site. */
 function hostNote(host) { return (S.textReading.hosts ||= {})[host] ||= {}; }
 function textBoardOf(company, provider) { try { const b = S.boards[boardByCo.get(normCompany(company))]; return b?.provider === provider ? b.board : ''; } catch { return ''; } }
+function textAllowed(host) { return !closedSite(host, S.settings.experimental); } // an experimental careers site only while it is switched on
 const textPending = new Map(); let textFlush = null;
 const textReader = new TextReader({
   jobs: () => S.jobs, state: S.textReading, log, paused: () => S.settings.textPause === true,
   work: () => personNow()?.work || [],
-  boardOf: (company, provider) => textBoardOf(company, provider),
+  boardOf: (company, provider) => textBoardOf(company, provider), allowed: textAllowed,
   get: getPostingJson,
   note: j => { store.touch(); if (store.byId.has(j.id)) textPending.set(j.id, j); },
   apply: (j, got) => {

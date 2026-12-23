@@ -12,15 +12,17 @@
 //   - a note on each role tried ({ at, r, n, via }) so nothing is retried in a loop: a read, a gone posting, a short
 //     text or a bot check is never tried again; a failure is tried again after a day, then three, then given up.
 // No sign-in, no bot-check workaround, no headless browser, and nothing from a site whose terms forbid automated
-// reading (YC's pages and Wellfound are left out; see what the routes below cover).
+// reading (YC's pages and Wellfound are left out; see what the routes below cover), except Apple's careers site while the
+// person has that experimental source switched on (`allowed`).
 import { getText, htmlToText } from './util.mjs';
 import { readPosting, TEXT_READ } from './posting.mjs';
-import { MICROSOFT_HOST, microsoftApi, microsoftDetail } from './careers.mjs';
+import { APPLE_HOST, MICROSOFT_HOST, appleDetail, appleRole, microsoftApi, microsoftDetail } from './careers.mjs';
 import { mayWorkIn, REGIONS } from '../public/countries.mjs';
 
 export const READ_GAP_MS = 20e3;            // per host: three requests a minute at most
-// Microsoft's site often says "try again later" (src/careers.mjs): a wider gap, and a shorter first rest
-export const SLOW_HOSTS = { [MICROSOFT_HOST]: { gap: 3 * 60e3, rest: 10 * 60e3 } };
+// Microsoft's site often says "try again later" (src/careers.mjs): a wider gap, and a shorter first rest. Apple's is an
+// experimental source: a wider gap, and a long rest at the first refusal.
+export const SLOW_HOSTS = { [MICROSOFT_HOST]: { gap: 3 * 60e3, rest: 10 * 60e3 }, [APPLE_HOST]: { gap: 60e3, rest: 6 * 36e5 } };
 export const DAILY_CAP = 1500;              // requests a day, all hosts together
 export const RETRY_DAYS = [1, 3];           // a failed read is tried again after a day, then after three; then given up
 const HOST_REST = [30 * 60e3, 6 * 36e5];    // a host that says "too many" or fails rests 30 minutes, doubling up to 6 hours
@@ -54,6 +56,8 @@ const ROUTES = [
     api: m => `https://${m[1].toLowerCase()}/wday/cxs/${m[2]}/${m[3]}${m[4]}` },
   // Microsoft's own careers site (src/careers.mjs, which shares this host's rest with this reader)
   { provider: 'microsoft', re: /^https?:\/\/apply\.careers\.microsoft\.com\/careers\/job\/(\d{6,})/i, api: m => microsoftApi(m[1]) },
+  // Apple's own careers site: the role's page itself (its data is inside it), only while that experimental source is on
+  { provider: 'apple', re: /^https?:\/\/jobs\.apple\.com\/[a-z]{2}-[a-z]{2,4}\/details\/\d{6,}/i, api: m => m.input.split(/[?#]/)[0] },
 ];
 export const TEXT_PROVIDERS = [...new Set(ROUTES.map(r => r.provider))];
 const linksOf = job => [...new Set([job.url, job.applyUrl, ...(job.urls || []), ...(job.sources || []).map(s => s.url)].filter(Boolean).map(String))];
@@ -61,13 +65,14 @@ const linksOf = job => [...new Set([job.url, job.applyUrl, ...(job.urls || []), 
 /**
  * Where one role's posting text can be read: { provider, api, host, link, board, pick, m }, or null. `boardOf(company,
  * provider)` may name a company's Greenhouse board, for a link on the company's own site that carries "gh_jid".
+ * `allowed(host)` says whether a site may be asked now (an experimental source that is off may not).
  */
-export function textRoute(job, { boardOf } = {}) {
+export function textRoute(job, { boardOf, allowed = () => true } = {}) {
   const links = linksOf(job);
   for (const link of links) for (const r of ROUTES) {
     const m = link.match(r.re); if (!m) continue;
-    const api = r.api(m);
-    return { provider: r.provider, api, host: new URL(api).hostname, link, board: !!r.board, pick: r.pick, m };
+    const api = r.api(m), host = new URL(api).hostname.toLowerCase(); if (!allowed(host)) continue;
+    return { provider: r.provider, api, host, link, board: !!r.board, pick: r.pick, m };
   }
   if (boardOf) for (const link of links) {
     const id = link.match(/[?&]gh_jid=(\d+)/)?.[1]; const b = id && boardOf(job.company, 'greenhouse');
@@ -96,6 +101,7 @@ export function textFrom(provider, d) {
   }
   if (provider === 'oracle') { const x = d.items?.[0] || {}; return { text: [x.ExternalDescriptionStr, x.ExternalResponsibilitiesStr, x.ExternalQualificationsStr].filter(Boolean).map(plain).join('\n\n'), location: x.PrimaryLocation || '' }; }
   if (provider === 'microsoft') { const { text, location, remote } = microsoftDetail(d); return { text, location, remote }; }
+  if (provider === 'apple') { const { text, location, remote } = appleDetail(d); return { text, location, remote }; }
   if (provider === 'workday') { const i = d.jobPostingInfo || {}; return { text: plain(i.jobDescription), location: i.location || '' }; }
   return { text: '' };
 }
@@ -122,13 +128,13 @@ export function due(note, now = Date.now()) {
 
 /**
  * The background reader. deps: { jobs() the stored roles, work() the countries the person may work in ([] for none),
- * boardOf(company, provider), get(url) the request (returns the parsed JSON; throws with .status on an HTTP error),
+ * boardOf(company, provider), allowed(host) whether a site may be asked now, get(url) the request (returns the parsed JSON; throws with .status on an HTTP error),
  * apply(job, { text, location, via }) stores the text and reads the role again, note(job) after any change to a role's
  * note, state the saved counters ({ day, requests, read, hosts }), paused() the person's pause switch, now(), log() }.
  */
 export class TextReader {
   constructor(deps) {
-    this.d = { now: Date.now, log: () => { }, paused: () => false, work: () => [], boardOf: () => '', note: () => { }, gap: READ_GAP_MS, cap: DAILY_CAP, ...deps };
+    this.d = { now: Date.now, log: () => { }, paused: () => false, work: () => [], boardOf: () => '', allowed: () => true, note: () => { }, gap: READ_GAP_MS, cap: DAILY_CAP, ...deps };
     this.d.state ||= {}; this.boards = new Map(); this.list = null; this.builtAt = 0; this.busy = false;
   }
   get state() { const s = this.d.state; const day = new Date(this.d.now()).toISOString().slice(0, 10); if (s.day !== day) { s.day = day; s.requests = 0; s.read = 0; } s.hosts ||= {}; return s; }
@@ -137,7 +143,7 @@ export class TextReader {
     const now = this.d.now(); const work = this.d.work() || []; const out = [];
     for (const j of this.d.jobs()) {
       if (j.closedAt || j.cs === false || !due(j.textFetch, now) || !lacksText(j)) continue;
-      const route = textRoute(j, { boardOf: this.d.boardOf }); if (!route) continue;
+      const route = textRoute(j, this.d); if (!route) continue;
       const t = Date.parse(j.postedAt || j.firstSeen || 0) || 0;
       out.push({ j, route, key: [placeRank(j, work), isEarly(j) ? 0 : 1, -t] });
     }
@@ -146,7 +152,7 @@ export class TextReader {
   /** Counts for Settings: roles without text, how many of those a route can read, how many were read today. */
   counts() {
     let lacking = 0, readable = 0;
-    for (const j of this.d.jobs()) { if (j.closedAt || j.cs === false || !lacksText(j)) continue; lacking++; if (textRoute(j, { boardOf: this.d.boardOf }) && due(j.textFetch, this.d.now())) readable++; }
+    for (const j of this.d.jobs()) { if (j.closedAt || j.cs === false || !lacksText(j)) continue; lacking++; if (textRoute(j, this.d) && due(j.textFetch, this.d.now())) readable++; }
     const s = this.state;
     return { lacking, readable, readToday: s.read || 0, requestsToday: s.requests || 0, cap: this.d.cap, paused: !!this.d.paused() };
   }
@@ -160,7 +166,7 @@ export class TextReader {
     const i = this.list.findIndex(c => this.hostFree(c.route.host, now) || (c.route.board && this.fresh(c.route.api, now)));
     if (i < 0) return null;
     const { j, route } = this.list.splice(i, 1)[0];
-    if (j.closedAt || !lacksText(j) || !due(j.textFetch, now)) return null; // changed since the queue was built
+    if (j.closedAt || !lacksText(j) || !due(j.textFetch, now) || !this.d.allowed(route.host)) return null; // changed since the queue was built
     this.busy = true;
     try { return await this.read(j, route); } finally { this.busy = false; }
   }
@@ -199,6 +205,7 @@ export class TextReader {
 
 /** The request the reader makes in the app: Lookout's own name, JSON, the guarded fetch (via util's getText). */
 export async function getPostingJson(url) {
+  if (new URL(url).hostname === APPLE_HOST) { try { return await appleRole(url); } catch (e) { if (e.check) e.blocked = true; throw e; } } // a page with its data inside
   const { body } = await getText(url, { conditional: false, timeout: 20000, headers: { accept: 'application/json' } });
   const t = String(body || '').trimStart();
   if (!t.startsWith('{') && !t.startsWith('[')) { const e = new Error(BLOCKED.test(t.slice(0, 4000)) ? 'asked for a browser check; not read' : 'did not answer with the posting'); if (BLOCKED.test(t.slice(0, 4000))) e.blocked = true; else e.status = 0; throw e; }
