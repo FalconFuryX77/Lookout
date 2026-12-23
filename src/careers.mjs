@@ -24,6 +24,7 @@ const DAY = 864e5;
 const KEEP_DAYS = 60;                         // Lookout keeps roles for 60 days (store.mjs), so older pages are not read
 const clock = t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const n = x => Number(x || 0).toLocaleString('en-US');
+const dayOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const CHECKED = /captcha|unusual traffic|Just a moment|cf-chl|Security Check|verify you are human|Request Rejected|Access denied/i;
 
 // ---------------------------------------------------------------- a site that says "slow down"
@@ -115,7 +116,7 @@ export function googleOpen(html, id) {
 export function googleNote(c) {
   const rows = GOOGLE_SEARCHES.filter(s => c.shown?.[s.key]).map(s => `${s.name} ${n(c.shown[s.key][0])} of ${n(c.shown[s.key][1])}`);
   if (!rows.length) return '';
-  const missed = c.missedAt && Date.now() - c.missedAt < 14 * DAY ? ` On ${new Date(c.missedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} more than 20 had gone up in India since the read before, so some were missed.` : '';
+  const missed = c.missedAt && Date.now() - c.missedAt < 14 * DAY ? ` On ${dayOf(c.missedAt)} more than 20 had gone up in India since the read before, so some were missed.` : '';
   return `Google’s rules for automated readers do not allow turning the pages of its job search, so each search gives its newest 20 roles only: ${rows.join(', ')}.${missed}`;
 }
 
@@ -198,8 +199,8 @@ export function microsoftNote(c) {
   if (!c.count) return '';
   const how = 'Microsoft limits how fast its list may be read, so Lookout reads one page of 10 at a time.';
   const w = c.walk;
-  if (!c.fullAt && w) return `${how} India: about ${n(Math.min(w.next - M_STEP + M_SIZE, c.count))} of ${n(c.count)} roles read so far, newest first.`;
-  return `${how} India: ${n(c.count)} roles. The newest are read first, and the whole list, back to ${KEEP_DAYS} days ago, about once a day.`;
+  if (!c.fullAt) return `${how} India: about ${n(Math.min((w?.next || M_STEP) - M_STEP + M_SIZE, c.count))} of ${n(c.count)} roles read so far, newest first.`;
+  return `${how} India: ${n(c.count)} roles. The newest are read first; the whole list, back to ${KEEP_DAYS} days ago, was last read on ${dayOf(c.fullAt)}.`;
 }
 
 /**
