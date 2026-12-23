@@ -35,8 +35,11 @@ export const STEP_SAID = {
   daily: 'A review runs once a day, with whatever has built up.',
   auto: 'A review runs each time about 100 roles worth reviewing have built up: at least once a day, at most four times.',
 };
-// The numbers, in one place (decided 2026-12-11; the brief's size was measured on real postings)
-export const N = { BATCH: 100, PART: 20, TEXT_MIN: TEXT_READ, TEXT_CAP: 1500, SUPPORT: 5, REVIEWS: 2, EXPIRE_DAYS: 14, FLIP: 0.02, AUTO_MAX: 4, AUTO_GAP_H: 2, QUOTE_MIN: 4, QUOTE_MAX: 300, KEEP_REVIEWS: 200, REVIEWED_DAYS: 30, BATCH_HOURS: 24, FIRST_DAYS: 14 };
+// The numbers, in one place (decided 2026-12-11; the brief's size was measured on real postings). PART_CHARS: the most
+// characters one part of the brief may have as the connector sends it. Claude Code moves a tool result of more than
+// 50,000 characters into a file, which a review run cannot open: until 2026-12-23 a part was always 20 roles, so the
+// first one (with the instructions) went over it and whole reviews failed, or left those 20 roles unread.
+export const N = { BATCH: 100, PART: 20, PART_CHARS: 36000, TEXT_MIN: TEXT_READ, TEXT_CAP: 1500, SUPPORT: 5, REVIEWS: 2, EXPIRE_DAYS: 14, FLIP: 0.02, AUTO_MAX: 4, AUTO_GAP_H: 2, QUOTE_MIN: 4, QUOTE_MAX: 300, KEEP_REVIEWS: 200, REVIEWED_DAYS: 30, BATCH_HOURS: 24, FIRST_DAYS: 14 };
 const DAY = 864e5;
 export const LISTS = ['computing', 'notComputing', 'physical', 'skillSpelling', 'newSkill', 'ambiguous', 'alsoLookFor', 'neverShow', 'rule'];
 const TITLE_LISTS = new Set(['computing', 'notComputing', 'physical']);
@@ -313,7 +316,7 @@ export function tuningService(d) {
   const { S } = d; const now = d.now || Date.now; const iso = (t = now()) => new Date(t).toISOString();
   const T0 = S.tuning ||= {};
   T0.step = STEPS.includes(T0.step) ? T0.step : 'auto';
-  T0.cands ||= {}; T0.dev ||= []; T0.reviews ||= []; T0.reviewed ||= {}; T0.seen ||= null;
+  T0.cands ||= {}; T0.dev ||= []; T0.reviews ||= []; T0.reviewed ||= {}; T0.again ||= {}; T0.seen ||= null;
   T0.stats = { reviews: 0, proposed: 0, discarded: 0, held: 0, applied: 0, undone: 0, ...(T0.stats || {}) };
   const tu = () => S.tuning;
   let batch = null; // { id, at, items: [{ job, picked, r }] } (the texts are made again from the roles)
@@ -344,7 +347,9 @@ export function tuningService(d) {
   function pool() {
     const s = since(); const cut = now() - N.REVIEWED_DAYS * DAY;
     for (const [id, t] of Object.entries(tu().reviewed)) if (Date.parse(t) < cut) delete tu().reviewed[id];
-    return S.jobs.filter(j => Date.parse(j.firstSeen || 0) >= s && !tu().reviewed[j.id] && reviewable(j));
+    // again: roles a review left without a verdict, which come back once in the next one (save)
+    for (const [id, t] of Object.entries(tu().again)) if (Date.parse(t) < cut) delete tu().again[id];
+    return S.jobs.filter(j => (Date.parse(j.firstSeen || 0) >= s || tu().again[j.id]) && !tu().reviewed[j.id] && reviewable(j));
   }
   /** How many roles worth reviewing have built up since the last review. */
   const builtUp = () => { const p = pool(); const a = actedSince(since()); return p.length + [...a.keys()].filter(id => !p.some(j => j.id === id)).length; };
@@ -385,14 +390,26 @@ export function tuningService(d) {
       kindsOfWork: P.kinds, kindsRemoved: P.removedKinds, limits: { yearsAboveTheirs: P.yearsAbove, wantRemote: P.wantRemote, alsoOtherCountries: P.abroad, internshipsAnyway: P.internsAnyway, hideUnpaid: P.hideUnpaid, titleWordsHidden: P.hideTitles },
       keywords: { alsoLookFor: y.also, neverShow: y.never }, ownRules: y.rules.map(r => ({ name: r.name, on: r.on, match: r.match, if: r.if, unless: r.unless, then: r.then })), lookoutsRulesSwitchedOff: P.off };
   }
+  const headOut = () => ({ instructions: TUNING_SYSTEM, answerFormat: TUNING_ANSWER, ruleFormat: 'A rule is { name, match: "all" or "any", if: [{ fact, op, value }], unless: [...], then: [{ do }] }, as in the person\'s own rules (profile.ownRules). Never an Apply for me action.',
+      misreadFacts: MISREAD, kindsOfWork: KIND_NAMES, skillGroups: SKILL_GROUP_NAMES(), ambiguousSkills: AMBIGUOUS_SKILLS(), profile: profileOut() });
+  /** The batch's roles, cut into parts of at most N.PART roles and N.PART_CHARS characters as sent. Kept with the batch, so the parts stay the same between calls. */
+  function partsOf(b) {
+    if (b.parts) return b.parts;
+    const size = x => JSON.stringify(x, null, 1).length;
+    const parts = [[]]; let used = size(headOut()); // the first part also carries the instructions, the answer format and the profile
+    for (const it of b.items) {
+      const n = size(roleOut(it)) * 1.03; // (a role is indented a little deeper inside the brief)
+      const last = parts[parts.length - 1];
+      if (last.length && (last.length >= N.PART || used + n > N.PART_CHARS)) { parts.push([it]); used = n; } else { last.push(it); used += n; }
+    }
+    b.parts = parts; return parts;
+  }
   function brief(a = {}) {
-    const b = currentBatch(true); const parts = Math.max(1, Math.ceil(b.items.length / N.PART));
+    const b = currentBatch(true); const cut = partsOf(b); const parts = cut.length;
     const part = Math.min(parts, Math.max(1, Math.floor(Number(a.part) || 1)));
-    const roles = b.items.slice((part - 1) * N.PART, part * N.PART).map(roleOut);
-    const head = part === 1 ? { instructions: TUNING_SYSTEM, answerFormat: TUNING_ANSWER, ruleFormat: 'A rule is { name, match: "all" or "any", if: [{ fact, op, value }], unless: [...], then: [{ do }] }, as in the person\'s own rules (profile.ownRules). Never an Apply for me action.',
-      misreadFacts: MISREAD, kindsOfWork: KIND_NAMES, skillGroups: SKILL_GROUP_NAMES(), ambiguousSkills: AMBIGUOUS_SKILLS(), profile: profileOut() } : {};
-    return { batch: b.id, part, parts, rolesInBatch: b.items.length, ...head, roles,
-      next: part < parts ? `Call get_tuning_brief with part ${part + 1} for the next ${Math.min(N.PART, b.items.length - part * N.PART)} roles.` : `That was the last part. Then call save_tuning_review once, with batch "${b.id}" and your whole answer.`,
+    const roles = cut[part - 1].map(roleOut);
+    return { batch: b.id, part, parts, rolesInBatch: b.items.length, ...(part === 1 ? headOut() : {}), roles,
+      next: part < parts ? `Call get_tuning_brief with part ${part + 1} for the next ${cut[part].length} role${cut[part].length === 1 ? '' : 's'}.` : `That was the last part. Then call save_tuning_review once, with batch "${b.id}" and your whole answer.`,
       note: b.items.length ? undefined : 'No roles worth reviewing have built up since the last review: there is nothing to review now.' };
   }
 
@@ -541,9 +558,10 @@ export function tuningService(d) {
       return ok;
     };
     // the verdicts
-    const right = new Set(); let wrong = 0, notInBatch = 0;
+    const right = new Set(); const judged = new Set(); let wrong = 0, notInBatch = 0;
     for (const [i, v] of a.roles.entries()) {
       const x = byId.get(v.id); if (!x) { notInBatch++; continue; }
+      judged.add(v.id);
       if (v.right) { right.add(v.id); continue; }
       if (!quoteFound(v.quote, textsOf(x))) { problems.push(`roles[${i}]: the quote for "${x.job.title}" is not in its posting; left out.`); discarded++; continue; }
       wrong++;
@@ -575,14 +593,17 @@ export function tuningService(d) {
     }
     T.dev = T.dev.slice(0, 300);
     const by = clientName(who);
-    T.reviews.unshift({ id: reviewId, at, by, roles: b.items.length, right: right.size, wrong, changes: (a.changes || []).length, kept: proposed.length, discarded, runId: T.running?.runId || null });
+    T.reviews.unshift({ id: reviewId, at, by, roles: b.items.length, judged: judged.size, right: right.size, wrong, changes: (a.changes || []).length, kept: proposed.length, discarded, runId: T.running?.runId || null });
     T.reviews = T.reviews.slice(0, N.KEEP_REVIEWS);
     T.stats.reviews++; T.stats.discarded += discarded;
-    for (const x of b.items) T.reviewed[x.job.id] = at;
+    // a role with no verdict was not reviewed: it comes back in the next batch, once, so none is lost and none goes round for ever
+    const missed = b.items.filter(x => !judged.has(x.job.id));
+    for (const x of b.items) { const id = x.job.id; if (judged.has(id) || T.again[id]) { T.reviewed[id] = at; delete T.again[id]; } else T.again[id] = at; }
+    if (missed.length) problems.push(`${missed.length} role${missed.length === 1 ? ' has' : 's have'} no verdict in this answer.`);
     T.lastReviewAt = at; T.seen = snapshot(); delete T.batch; batch = null;
     const ev2 = evaluate();
-    touch(); d.log(`tuning: a review by ${by} of ${b.items.length} roles: ${right.size} right, ${wrong} not; ${proposed.length} change${proposed.length === 1 ? '' : 's'} counted, ${discarded} claim${discarded === 1 ? '' : 's'} left out for a quote not found or a role not in the batch; applied ${ev2.applied.length}, held ${ev2.held.length}`);
-    return { saved: true, batch: b.id, roles: b.items.length, right: right.size, notRight: wrong, changesCounted: proposed, leftOut: problems.length ? problems : undefined,
+    touch(); d.log(`tuning: a review by ${by} of ${judged.size} of ${b.items.length} roles: ${right.size} right, ${wrong} not; ${proposed.length} change${proposed.length === 1 ? '' : 's'} counted, ${discarded} claim${discarded === 1 ? '' : 's'} left out for a quote not found or a role not in the batch; applied ${ev2.applied.length}, held ${ev2.held.length}`);
+    return { saved: true, batch: b.id, roles: b.items.length, judged: judged.size, right: right.size, notRight: wrong, changesCounted: proposed, leftOut: problems.length ? problems : undefined,
       appliedNow: ev2.applied.length ? ev2.applied.map(key => changeWords(T.cands[key].change)) : undefined, keptAsSuggestions: ev2.held.length ? ev2.held.map(key => changeWords(T.cands[key].change)) : undefined,
       shown: 'Lookout counts each change across reviews and applies it only when enough different roles support it. The person sees the review in Settings, Keeping the rules sharp.' };
   }

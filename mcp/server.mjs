@@ -33,7 +33,11 @@ const KEY = String(process.env.LOOKOUT_AGENT_KEY || '').trim();
 // A run Lookout starts (src/runagent.mjs) names the only tools its task needs. Every other tool, and the playbooks, are
 // then left out of what the agent is shown, so its program does not read them in at every start (and is not paid for).
 const ONLY = String(process.env.LOOKOUT_TOOLS || '').split(',').map(s => s.trim()).filter(Boolean);
-const TOOLS_SHOWN = ONLY.length ? TOOLS.filter(t => ONLY.includes(t.name)) : TOOLS;
+// Claude Code moves a tool result of more than 50,000 characters into a file. A run has no tool that opens files, so its
+// tools ask for more room (https://code.claude.com/docs/en/mcp, "Raise the limit for a specific tool"). A person's own
+// conversation can open the file, so there the usual limit stays.
+const RUN_RESULT_CHARS = 200000;
+const TOOLS_SHOWN = ONLY.length ? TOOLS.filter(t => ONLY.includes(t.name)).map(t => ({ ...t, _meta: { ...t._meta, 'anthropic/maxResultSizeChars': RUN_RESULT_CHARS } })) : TOOLS;
 const START = lookoutCommand(ROOT, 'start');   // with the Node running this server, so it works from the download too
 const log = (...a) => process.stderr.write(`[lookout-mcp] ${a.join(' ')}\n`);
 

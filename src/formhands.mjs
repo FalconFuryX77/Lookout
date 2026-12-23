@@ -26,6 +26,7 @@ import { ACTIVE } from './applysend.mjs';
 import { AgentError } from './agent.mjs';
 import { applyPrompt } from './rolerun.mjs';
 import { cleanDetails, looksSecret } from '../extension/records.js';
+import { scrub } from './fit.mjs';
 
 export const FORM_TOOLS = ['form_brief', 'form_read', 'form_fill', 'form_attach_cv', 'form_press', 'form_wait', 'form_finish', 'form_open'];
 export const HANDS_LIMITS = { commandMs: 45e3, fillMs: 100e3, pressMs: 45e3, waitMaxMs: 120e3, pollMaxS: 25, queueMs: Infinity, finishMs: 15e3 };
@@ -277,7 +278,7 @@ export function formHandsService(d) {
       role: j ? { id: j.id, title: j.title, company: j.company, place: j.location || 'not stated', posting: String(j.description || '').slice(0, 8000) } : null,
       package: pkg ? { answers: pkg.answers, coverLetter: pkg.coverLetter || '', note: 'Prepared earlier by an agent, from the posting: use an answer only where the form asks the same question.' } : null,
       cvFile: s.cv ? `${s.cv.name} (form_attach_cv puts it in the CV box)` : 'none: leave a CV file box for the person',
-      cvText: src?.text ? String(src.text).slice(0, 12000) : 'No résumé text kept: use get_profile.',
+      cvText: src?.text ? (d.S.settings.agentContact === false ? scrub(src.text, op.profile || {}) : String(src.text)).slice(0, 12000) : 'No résumé text kept: use get_profile.',
       savedAnswers: s.details || {}, savedAnswersNote: 'The person\'s own saved answers in the browser extension (My details).',
       alsoCall: ['get_profile', 'get_contact_details'], rules: ANSWER_RULES };
   };

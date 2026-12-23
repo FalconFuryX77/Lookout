@@ -1655,6 +1655,30 @@ try {
     { heading: 'Experience', groups: [{ title: 'Software Engineering Intern', from: 'experience:0', detail: 'Quillfeather Labs', dates: 'May 2025 - Jul 2025' }], lines: [{ text: 'Built a Python service loading 2 million rows a day into PostgreSQL', from: 'experience:0', group: 'Software Engineering Intern' }] },
     { heading: 'Education', lines: [{ text: 'B.Tech Computer Science, Example Institute, 2023-2027', from: 'education:0' }] },
     { heading: 'Awards', lines: [{ text: 'Not on the profile at all, a prize', from: 'projects:0' }] }];
+  // the résumé the person imported counts beside the profile (the person's words: "from my profile and from the original
+  // resume"): each entry's own part for that entry only, and a part that is no entry under "resume"
+  {
+    const R = ['Ada Madeup', '+44 7700 900123 | ada.madeup@example.com', 'PROJECTS', 'Tide pool | Website 2026', 'Go, React', '• Cut tide look-ups from 900 ms to 40 ms by caching harbour tables on the phone.', '• Drew charts offline for 12 harbours.',
+      'Lanternfish: Night Dive Planner | Website 2025', 'Rust, SQLite', '• Planned 75 night dives with a decompression model in Rust.', 'Campus Market 2026', '• Moved checkout to a queue, so 300 students could order at once.',
+      'INTERNSHIP', 'Software Engineering Intern, Quillfeather Labs May 2025 – Jul 2025', '• Wrote replay tests that caught 14 loader faults before release.', 'PUBLICATIONS', 'Counting Limpets With Small Models | Paper 2026', '• Evaluated 3 models on 9,000 shoreline photographs.'].join('\n');
+    const ents = CV.profileEntries(P); const parts = CV.resumeParts(R, ents);
+    check('cv, résumé: cut into each entry\'s own part (a name set differently is still found) and the parts that are no entry of the profile', /900 ms to 40 ms/.test(parts.of.get('projects:0')) && !/Rust/.test(parts.of.get('projects:0')) && /queue/.test(parts.of.get('projects:1')) && /14 loader faults/.test(parts.of.get('experience:0'))
+      && parts.loose.map(x => x.title.split(/[:|]/)[0].trim()).join() === 'Lanternfish,Counting Limpets With Small Models' && ![...parts.of.values(), ...parts.loose.map(x => x.text)].some(t => /7700|example\.com/.test(t)), JSON.stringify([[...parts.of], parts.loose.map(x => x.title)]));
+    const two = CV.resumeParts(['EXPERIENCE', 'Quillfeather Labs, London', 'Software Engineering Intern   May 2025 - Jul 2025', '• Wrote replay tests.', 'Northwind Harbour, Leeds', 'Barista   Jun 2023 - Aug 2024', '• Opened the shop alone.'].join('\n'), ents);
+    check('cv, résumé: a job whose employer and title stand on two lines is found, and the next job is not taken for its part', /replay tests/.test(two.of.get('experience:0')) && !/Barista|shop/.test(two.of.get('experience:0')) && two.loose.length === 1 && /shop alone/.test(two.loose[0].text), JSON.stringify([[...two.of], two.loose]));
+    const line = (text, from, opt = { resume: R }) => CV.checkCv({ sections: [{ heading: 'Projects', lines: [{ text, from }] }] }, P, opt).sections[0].lines[0];
+    const good = line('Cut tide look-ups from 900 ms to 40 ms by caching harbour tables', 'projects:0');
+    check('cv, résumé: a line that holds in its entry\'s part of the résumé is traced and says so; without the résumé it is not', good.status === 'traced' && good.from === 'projects:0' && /^From your résumé: Projects, Tidepool/.test(good.why) && line('Cut tide look-ups from 900 ms to 40 ms by caching harbour tables', 'projects:0', {}).status === 'flagged', good.why);
+    check('cv, résumé: another project\'s facts, a changed number and a made-up result are still flagged', line('Cut tide look-ups from 900 ms to 40 ms by caching harbour tables', 'projects:1').status === 'flagged' && line('Cut tide look-ups from 900 ms to 20 ms by caching harbour tables', 'projects:0').status === 'flagged' && line('Won a national award for harbour safety research', 'projects:0').status === 'flagged' && line('Planned 75 night dives with a decompression model in Rust', 'projects:0').status === 'flagged');
+    check('cv: skills may not be called coursework or a certificate', line('Coursework: Python, SQL', 'skills').status === 'flagged' && line('Coursework: Python, SQL, Docker', 'education:0').status === 'flagged' && line('Languages: Python, SQL', 'skills').status === 'traced');
+    const pub = line('Evaluated 3 models on 9,000 shoreline photographs', 'resume');
+    check('cv, résumé: a part that is no entry is named "resume", and must hold in one part', pub.status === 'traced' && pub.from === 'resume' && /Counting Limpets/.test(pub.why) && line('Evaluated 3 models with a decompression model in Rust on 9,000 night dives', 'resume').status === 'flagged', pub.why);
+    const secs = [{ heading: 'Projects', groups: [{ title: 'Tidepool', from: 'projects:0', detail: 'Go, React', dates: '2026' }, { title: 'Campus Market', from: 'projects:1', dates: '2026' }], lines: [{ text: 'Built with Go, React', from: 'projects:0', group: 'Tidepool' }, { text: 'Moved checkout to a queue, so 300 students could order at once', from: 'projects:1', group: 'Campus Market' }] },
+      { heading: 'Experience', groups: [{ title: 'Software Engineering Intern', from: 'experience:0', detail: 'Quillfeather Labs', dates: 'May 2025 - Jul 2025' }], lines: [{ text: 'Software Engineering Intern, Quillfeather Labs (2 months)', from: 'experience:0', group: 'Software Engineering Intern' }] },
+      { heading: 'Publications', groups: [{ title: 'Counting Limpets With Small Models', from: 'resume', dates: '2026' }], lines: [{ text: 'Evaluated 3 models on 9,000 shoreline photographs', from: 'resume', group: 'Counting Limpets With Small Models' }] }];
+    const st = CV.cvStructure({ sections: secs }, P, CV.checkCv({ sections: secs }, P, { resume: R }).sections, { resume: R }); const page = CV.cvPage({ sections: st.sections }, { contact: { name: 'Ada Madeup' } });
+    check('cv: a line that only repeats its entry\'s heading is left out and said; the entry itself still prints, and so does one from the résumé', st.sections[0].lines.length === 1 && st.sections[1].lines.length === 0 && st.problems.filter(x => /only repeated the entry/.test(x)).length === 2 && !/Built with Go/.test(page) && /<b>Software Engineering Intern<\/b>, Quillfeather Labs/.test(page) && /<b>Counting Limpets With Small Models<\/b>/.test(page), JSON.stringify([st.problems, st.sections.map(s => s.lines.length)]));
+  }
   const save = (extra = {}, secs = SECS) => { const r = CV.checkCv({ sections: secs }, P); return { r, st: CV.cvStructure({ sections: secs, ...extra }, P, r.sections) }; };
   const ok = save();
   check('cv: a labelled skills line ("Languages: Python, SQL, Go") traces to the profile, and each section gets its kind', ok.r.sections[0].lines.every(l => l.status === 'traced') && ok.r.sections.map(s => s.kind).join() === 'skills,projects,experience,education,other', JSON.stringify(ok.r.sections.map(s => [s.kind, s.lines.map(l => l.status)])));
@@ -2084,7 +2108,7 @@ ${headP('Technical Skills')}${para('Languages: Rust, TypeScript, SQL')}
   const b1 = svc.brief({ part: 1 }); const b1all = [b1]; for (let p = 2; p <= b1.parts; p++) b1all.push(svc.brief({ part: p }));
   const roles1 = b1all.flatMap(x => x.roles); const ids1 = new Set(roles1.map(r => r.id));
   const briefText = JSON.stringify(b1all);
-  check('tuning, brief: in parts of 20, the first with the instructions, the answer format and the profile; each role with its facts, outcome, reasons and own text', b1.parts === Math.ceil(roles1.length / 20) && b1.roles.length === 20 && /never decide a role yourself/.test(b1.instructions) && b1.answerFormat === TU.TUNING_ANSWER && b1.profile.skills.length === 12 && b1.profile.graduationYear === 2027
+  check('tuning, brief: in parts of at most 20, the first with the instructions, the answer format and the profile; each role with its facts, outcome, reasons and own text', b1.parts >= Math.ceil(roles1.length / 20) && b1all.every(x => x.roles.length >= 1 && x.roles.length <= 20) && roles1.length === ids1.size && /never decide a role yourself/.test(b1.instructions) && b1.answerFormat === TU.TUNING_ANSWER && b1.profile.skills.length === 12 && b1.profile.graduationYear === 2027
     && !b1all[1].instructions && roles1.every(r => r.id && r.title && r.outcome && Array.isArray(r.why) && r.text.length >= 100 && r.computing && r.picked) && /Call get_tuning_brief with part 2/.test(b1.next), JSON.stringify(Object.keys(b1)));
   check('tuning, brief: only roles with 300 characters of their own text; and never the person\'s name, email, phone or links', !ids1.has(jobs[jobs.length - 1].id) && ids1.size === jobs.length - 1 && !/Rowan|Tuneby|rowan@|98765|rowan\.example|github\.com\/rowan/i.test(briefText), b1.profile.headline);
   // a review that is not in the format is refused whole
@@ -2153,6 +2177,24 @@ ${headP('Technical Skills')}${para('Languages: Rust, TypeScript, SQL')}
   const pAfter = svc.plan();
   check('tuning, when: after a run today, Daily and Saver wait until tomorrow; Automatic waits for more roles', !pAfter.due && (S.tuning.step = 'daily', !svc.plan().due) && (S.tuning.step = 'auto', true), pAfter.line);
   check('tuning, the run: no web or built-in tools, only its two Lookout tools, on Sonnet', (() => { const a = RA.claudeArgs({ mcpConfig: 'c.json', purpose: 'tuning' }); const i = a.indexOf('--tools'); const al = a.slice(a.indexOf('--allowedTools') + 1); return a[i + 1] === '' && al.join() === 'mcp__lookout__get_tuning_brief,mcp__lookout__save_tuning_review' && a[a.indexOf('--model') + 1] === 'sonnet' && !a.some(x => /WebSearch|WebFetch/.test(x)); })());
+  // full-length postings: every part stays short enough for Claude Code to show whole (it moves an answer of more than
+  // 50,000 characters into a file a review run cannot open), and a role left without a verdict is not lost
+  {
+    const long = 'You will own services from design to production, write tests, review code and talk to the people who use them every week, with care. ';
+    const S2 = { ...S, tracking: {}, agentRuns: [], agentChanges: [], tuning: undefined, jobs: Array.from({ length: 130 }, (_, i) => { const j = mk(`Platform Developer ${i}`, 'Python and SQL, with Docker.'); return { ...j, description: `${j.description}\nResponsibilities:\n${Array.from({ length: 24 }, (_, k) => `- ${k + 1}. ${long}`).join('\n')}` }; }) };
+    const engine2 = new FitEngine({ state: S2, profiles, now: () => clock });
+    const svc2 = TU.tuningService({ S: S2, store: { touch() { } }, engine: engine2, yrs, agentSet: () => agentSet, openProfile: () => profiles()[0], runner, ctxFor: () => ({}), log() { }, broadcast() { }, vocabBase: () => ({}), readOverlay: () => TU.blankOverlay(), writeOverlay() { }, applyOverlay() { }, now: () => clock });
+    const all = () => { const f = svc2.brief({ part: 1 }); const x = [f]; for (let p = 2; p <= f.parts; p++) x.push(svc2.brief({ part: p })); return x; };
+    const p1 = all(); const p2 = all(); const ids = p1.flatMap(x => x.roles.map(r => r.id));
+    const sent = p1.map(x => JSON.stringify(x, null, 1).length);
+    check('tuning, brief: with full-length postings every part is under 40,000 characters as sent, holds every role once, and is the same on a second call', p1[0].rolesInBatch === 100 && ids.length === 100 && new Set(ids).size === 100 && sent.every(n => n < 40000) && p1.length > 5 && p1.length <= 20 && JSON.stringify(p1) === JSON.stringify(p2) && p1.flatMap(x => x.roles).some(r => /Lookout cut/.test(r.text)), JSON.stringify(sent));
+    const left = ids.slice(0, 20); const s1 = svc2.save({ batch: p1[0].batch, roles: ids.slice(20).map(id => ({ id, right: true })) }, { title: 'Test agent' });
+    clock += 36e5; const n1 = all(); const ids2 = n1.flatMap(x => x.roles.map(r => r.id));
+    check('tuning, save: roles with no verdict are said to be missing and not counted as reviewed; they come back in the next batch', s1.judged === 80 && s1.leftOut.some(x => /20 roles have no verdict/.test(x)) && S2.tuning.reviews[0].judged === 80 && left.every(id => ids2.includes(id)) && !ids.slice(20).some(id => ids2.includes(id)), JSON.stringify([s1.judged, ids2.length]));
+    svc2.save({ batch: n1[0].batch, roles: ids2.filter(id => !left.includes(id)).map(id => ({ id, right: true })) }, { title: 'Test agent' });
+    clock += 36e5; const ids3 = all().flatMap(x => x.roles.map(r => r.id));
+    check('tuning, save: a role left out twice does not go round for ever', !left.some(id => ids3.includes(id)) && !Object.keys(S2.tuning.again).length, ids3.length);
+  }
   K.setVocab({}); SK.setSkillOverlay({});
 }
 

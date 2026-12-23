@@ -18,7 +18,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { checkCv, cvHtml, cvCounts, profileEntries, entryLabel, printCv, CV_SECTIONS } from './cv.mjs';
+import { checkCv, cvHtml, cvCounts, profileEntries, entryLabel, printCv, resumeParts, CV_SECTIONS } from './cv.mjs';
 import { cvStructure, cvPage, CV_FIT, isEarlyCareer, cvContact } from './cv.mjs';
 import { describeLayout } from './cvtemplate.mjs';
 import { checkLayout, fillLayout, parseHtml, FIELDS, LABELS } from './cvlayout.mjs';
@@ -276,9 +276,10 @@ export function agentApi(d) {
   };
   T.save_cv = async (a, op, who) => {
     const j = job(a.role_id);
-    const r = checkCv({ sections: a.sections }, op.profile || {});
+    const resume = (await d.cvSource?.get(op.id).catch(() => null))?.text || ''; // the résumé the person imported counts beside the profile
+    const r = checkCv({ sections: a.sections }, op.profile || {}, { resume });
     if (r.errors?.length && !r.sections?.length) fail(`Nothing was saved: ${r.errors.join('; ')}.`);
-    const st = cvStructure(a, op.profile || {}, r.sections);
+    const st = cvStructure(a, op.profile || {}, r.sections, { resume });
     if (st.reject.length) fail(`Nothing was saved: ${st.reject.join('; ')}.`);
     if (st.problems.length) r.errors = [...(r.errors || []), ...st.problems];
     // what the person chose for this role (Agent decides, Agent assists, You decide)
@@ -301,7 +302,7 @@ export function agentApi(d) {
     return { saved: 'cv', role: j.id, lines: n.lines, traced: n.lines - n.flagged, flagged, problems: r.errors?.length ? r.errors : undefined,
       slots: { lines: cv.sections.flatMap(s => s.lines.map(l => ({ id: l.id, section: s.heading, text: l.text, printed: l.status !== 'flagged' }))), entries: cv.sections.flatMap(s => (s.groups || []).map(g => ({ id: g.id, section: s.heading, title: g.title, parts: ['title', ...['detail', 'dates', 'link'].filter(k => g[k])] }))), fields: FIELDS },
       layout: layout ? `your layout is saved: ${layout.placed} line(s) placed${layout.notPlaced.length ? `; not placed, so not printed: ${layout.notPlaced.join(', ')}` : ''}` : 'Lookout\'s own layout (send layout to lay the CV out yourself)',
-      note: flagged.length ? `${flagged.length} line(s) could not be traced to the profile and are marked "Not found on your profile: remove or confirm". They stay out of every PDF until the person confirms them. Do not invent experience; save the CV again without them if they are not on the profile.` : 'Every line was traced to the profile.' };
+      note: flagged.length ? `${flagged.length} line(s) could not be traced to the profile and are marked "Not found on your profile: remove or confirm". They stay out of every PDF until the person confirms them. Do not invent experience; save the CV again without them if they are on neither the profile nor the résumé.` : 'Every line was traced to the profile or the résumé.' };
   };
   T.save_cover_letter = (a, op, who) => {
     const j = job(a.role_id); const text = str(a.text, 6000);
@@ -453,8 +454,12 @@ export function agentApi(d) {
     const j = job(a.role_id); const p = op.profile || {}; const pk = picksOf(op, j.id);
     const v = d.engine.judgeNow(op, j); const tpl = await d.cvTemplate?.get(op.id).catch(() => null); const src = await d.cvSource?.get(op.id).catch(() => null);
     const item = x => ({ id: x.id, text: x.text });
+    // the résumé the person imported, cut into each entry's part and the parts that are no entry (src/cv.mjs resumeParts);
+    // without contact details when the person does not let the agent use them
+    const mine = s => (S.settings.agentContact ? s : scrub(s, { ...p, email: p.email, phone: p.phone }));
+    const cut = src?.text ? resumeParts(src.text, profileEntries(p)) : null; const inResume = id => (cut?.of.get(id) ? { inResume: mine(cut.of.get(id)) } : {});
     // the profile's structured entries (public/person.mjs) with the ids the picks and every CV line use, and whether each is picked
-    const entry = x => { const { id, text, on, links, ...rest } = x; return { id, text, read: entryRead(rest, p), ...(links ? { links } : {}), ...(pk.mode === 'agent' ? {} : { picked: on }) }; };
+    const entry = x => { const { id, text, on, links, ...rest } = x; return { id, text, read: entryRead(rest, p), ...inResume(id), ...(links ? { links } : {}), ...(pk.mode === 'agent' ? {} : { picked: on }) }; };
     return {
       role: { id: j.id, title: j.title, company: j.company, place: place(j), level: j.level || 'not stated', experience: experience(j), skills: (j.skills || []).map(s => s.name || s), requirements: j.requirements || [], description: j.description || '(Lookout has no text for this posting: open the application link.)', applicationLink: j.applyUrl || j.url,
         // the role's outcome for this profile (public/outcome.mjs, with the person's own rules), as get_role says it
@@ -465,14 +470,15 @@ export function agentApi(d) {
         notPicked: { projects: pk.items.projects.filter(x => !x.on).map(item), experience: pk.items.experience.filter(x => !x.on).map(item), education: pk.items.education.filter(x => !x.on).map(item) } },
       profile: profileOut(op),
       entries: { experience: pk.items.experience.map(entry), education: pk.items.education.map(entry), projects: pk.items.projects.map(entry),
-        note: 'The profile\'s entries as Lookout\'s rules read them: each id is the one a CV line names in save_cv (from) and the one the picks use; text is the profile\'s own line, read is what was read from it.' },
+        note: 'The profile\'s entries as Lookout\'s rules read them: each id is the one a CV line names in save_cv (from) and the one the picks use; text is the profile\'s own line, read is what was read from it, inResume is this entry\'s part of the résumé the person imported: what was done there, in their own words. A line may use both.' },
+      ...(cut?.loose.length ? { onlyInResume: { note: 'Parts of the résumé that are no entry of the profile (a publication, a certification, another project). A line or an entry from one of them names from "resume".', parts: cut.loose.map(x => ({ section: x.heading, text: mine(x.text) })) } } : {}),
       projects: pk.items.projects.map(x => ({ id: x.id, text: x.text, name: x.name, stack: x.stack || 'not stated', links: x.links, fromLinkScan: scanFor(p, x.text, x.links) })),
       linkScan: p.scan ? { at: p.scan.at || null, pagesRead: (p.scan.sites?.pages || []).slice(0, 20).map(s => ({ url: s.url, title: s.title || '' })), notes: p.scan.notes || [] } : 'Lookout has not scanned the person\'s links.',
       header: S.settings.agentContact ? (c => ({ name: c.name, email: c.email || 'not shown', phone: c.phone || 'not shown', location: c.place || 'not shown', linkedin: c.linkedin || 'not shown', github: c.github || 'not shown', site: c.portfolio || 'not shown' }))(cvContact(p)) : 'Not available: the person turned off letting you use their contact details. Lookout leaves the header out of your PDF.',
       template: tpl ? { set: true, file: tpl.file, next: 'Call get_cv_template, then lay the CV out to match it (save_cv with layout).' } : { set: false, note: 'No template: Lookout\'s own layout is used. Send no layout.' },
-      sourceResume: src ? { file: src.file, path: src.path, importedAt: src.at, text: src.text, note: 'The résumé the profile was filled from. The profile is still the source of every fact: a line must trace to a profile entry.' } : p.resume ? 'No source file saved; re-import to keep one.' : 'No résumé was imported for this profile.',
+      sourceResume: src ? { file: src.file, path: src.path, importedAt: src.at, text: mine(src.text), note: 'The résumé the profile was filled from, in the person\'s own words. A CV line may state what it or the profile states about the entry it names, and nothing else.' } : p.resume ? 'No source file saved; re-import to keep one.' : 'No résumé was imported for this profile.',
       howToWork: 'Do the whole job now, in one go, and never ask the person a question. If something you need is missing, leave it out and list it in the note you save with the CV (save_cv note).',
-      steps: ['Read the role and the picks above.', ...(tpl ? ['Call get_cv_template and look at its page pictures.'] : []), 'Call save_cv with the sections, every line naming its profile entry, and a note: what you emphasised, what you left out and why, and anything missing.', ...(tpl ? ['Call save_cv again with layout, using the slot ids it lists.'] : []), 'Call render_cv_pdf and check the pictures it returns.'] };
+      steps: ['Read the role and the picks above.', ...(tpl ? ['Call get_cv_template and look at its page pictures.'] : []), 'Call save_cv with the sections, every line naming its profile entry (or "resume"), saying what was done there and with what result, and a note: what you emphasised, what you left out and why, and anything missing.', ...(tpl ? ['Call save_cv again with layout, using the slot ids it lists.'] : []), 'Call render_cv_pdf and check the pictures it returns.'] };
   };
 
   // tools another part of Lookout answers (src/reputation.mjs: reputation_requests, get_reputation_brief, save_reputation)

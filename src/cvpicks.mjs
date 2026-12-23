@@ -108,6 +108,8 @@ export function checkPicks(pk, sections = [], note = '') {
   const left = KINDS.flatMap(k => pk.picked[k]).filter(id => !used.has(id));
   if (pk.mode === 'you') {
     const extra = [...used].filter(id => KINDS.some(k => id.startsWith(`${k}:`)) && !pickedIds.has(id));
+    const other = sections.flatMap(s => (['projects', 'experience', 'education'].includes(s.kind) ? s.lines.filter(l => l.from === 'resume') : []));
+    if (other.length) reject.push(`the person chose You decide, and did not pick: ${other.slice(0, 3).map(l => `"${clean(l.text).slice(0, 60)}"`).join(', ')} (from the résumé, not among the picks)`);
     if (left.length) reject.push(`the person chose You decide, and these picked items are missing: ${left.map(named).join(', ')}`);
     if (extra.length) reject.push(`the person chose You decide, and did not pick: ${extra.map(named).join(', ')}`);
     const offSkills = pk.skillsOff.filter(sk => sections.some(s => s.lines.some(l => l.from === 'skills' && new RegExp(`(^|[^\\w+#.])${sk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\w+#])`, 'i').test(l.text))));

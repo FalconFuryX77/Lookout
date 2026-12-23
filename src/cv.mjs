@@ -21,6 +21,7 @@ const NUMBER_WORDS = new Set('one two three four five six seven eight nine ten e
 const tokens = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').match(/[a-z0-9][a-z0-9+#.]*/g)?.map(t => t.replace(/\.+$/, '')).filter(Boolean) || [];
 const isNumber = t => /\d/.test(t) || NUMBER_WORDS.has(t);
 const stem = t => (t.length > 5 ? t.slice(0, 5) : t);
+const CLAIMS = /\b(?:coursework|certifi\w+|award\w*|scholarships?|patent\w*)\b/gi;
 
 /**
  * The profile's entries a CV line may come from, each with its id ("experience:0", "skills", "headline"). Education,
@@ -37,10 +38,73 @@ export function profileEntries(p = {}, say = t => t) {
   return out;
 }
 const clip = (s, n) => { const t = String(s).replace(/\s+/g, ' ').trim(); if (t.length <= n) return t; const cut = t.slice(0, n); return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), n * 0.6)).replace(/[\s,;:·(-]+$/, '')}…`; };
+/**
+ * The person's own résumé (the file they imported, src/cvpicks.mjs), cut into the part that belongs to each entry of
+ * the profile and the parts that belong to none (a publication, a certification, a project not on the profile). The
+ * profile keeps one line per job and project; the résumé has what was done there, in the person's own words, and a CV
+ * may use both. Returns { of: Map(entry id -> its text), loose: [{ heading, kind, title, text }] }.
+ */
+export function resumeParts(text, entries = []) {
+  const of = new Map(); const loose = [];
+  const key = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9+#]/g, '');
+  const BULLET = /^\s*[•●▪◦‣∙·*–—-]\s+/;
+  // what names an entry in the résumé: a project's name; a job's title and its employer; a degree's school
+  const names = entries.filter(e => ['education', 'experience', 'projects'].includes(e.section)).map(e => {
+    const f = e.facts || {}; const project = String(f.name || e.text).split(/\s+[|·]\s+|\s+\((?:19|20)\d\d/)[0];
+    const need = e.section === 'projects' ? [project] : e.section === 'experience' ? String(f.title || e.text).split(/\s*[(:]/)[0].split(/\s*(?:,|\s@\s|\s[-|—–]\s|\bat\b)\s*/).filter(x => !/^[\d\s–-]*$/.test(x)).slice(0, 2) : [f.school];
+    return { id: e.id, section: e.section, need: need.map(key).filter(k => k.length >= 2) };
+  }).filter(n => n.need.length && n.need.join('').length >= 4);
+  let heading = '', kind = '', cur = null, afterBullet = false;
+  const add = line => { if (!cur) { cur = { heading, kind, title: BULLET.test(line) ? '' : line, text: '' }; loose.push(cur); } if (typeof cur === 'string') of.set(cur, `${of.get(cur) || ''}${of.has(cur) ? '\n' : ''}${line}`); else cur.text += `${cur.text ? '\n' : ''}${line}`; };
+  const rows = String(text || '').split(/\r?\n/).filter(r => r.trim());
+  for (const [i, raw] of rows.entries()) {
+    const line = raw.replace(/\s+/g, ' ').trim();
+    const bullet = BULLET.test(raw); const h = bullet ? null : headingOf(line);
+    if (h) { heading = line; kind = h; cur = null; afterBullet = false; continue; }
+    if (!heading) continue; // the name and contact lines above the first section
+    if (!bullet) {
+      // (a job's title and employer may stand on two lines)
+      const next = rows[i + 1] && !BULLET.test(rows[i + 1]) ? rows[i + 1].replace(/\s+/g, ' ') : ''; const k = key(line); const k2 = k + key(next);
+      const hit = line.length <= 200 && names.find(n => (!SECTION_KINDS.includes(kind) || kind === 'other' || kind === n.section) && n.need.some(x => k.includes(x)) && n.need.every(x => k2.includes(x)));
+      if (hit) cur = hit.id;
+      // a new heading of its own after an entry's bullets: another project or job, one the profile does not hold
+      else if (afterBullet && /^[A-Z0-9]/.test(line) && /\b(?:19|20)\d\d\b|\s[|–—]\s/.test(`${line} ${next}`)) cur = null;
+    }
+    add(line); afterBullet = bullet;
+  }
+  // skills come from the profile's own list, checked one by one
+  return { of, loose: loose.filter(x => x.kind !== 'skills') };
+}
+/** The CV id a line gives when it comes from a part of the résumé that is no entry of the profile. */
+export const RESUME_ID = 'resume';
+/** The checks of one CV: what a line may come from, and whether it holds. { byId, entries, find(text, from) } */
+function sources(profile = {}, resume = '') {
+  const entries = profileEntries(profile); const byId = new Map(entries.map(e => [e.id, e])); const skills = profile.skills || [];
+  const parts = resume ? resumeParts(resume, entries) : { of: new Map(), loose: [] };
+  const both = e => (parts.of.has(e.id) ? { ...e, text: `${e.text}\n${parts.of.get(e.id)}` } : e);
+  const loose = parts.loose.map(p => ({ id: RESUME_ID, section: RESUME_ID, text: p.text, label: p.title ? clip(p.title, 80) : p.heading }));
+  /** { entry, label, resume } the text comes from, or null. An entry's own résumé part counts for that entry only. */
+  function find(text, from) {
+    const cited = byId.get(from);
+    if (cited && traceLine(text, cited, skills).ok) return { entry: cited, label: entryLabel(cited) };
+    if (cited && cited.section !== 'skills' && traceLine(text, both(cited), skills).ok) return { entry: cited, label: entryLabel(cited), resume: true };
+    if (from === RESUME_ID) {
+      const l = loose.find(x => traceLine(text, x, skills).ok); if (l) return { entry: l, label: l.label, resume: true };
+      const e = entries.find(x => parts.of.has(x.id) && traceLine(text, both(x), skills).ok); if (e) return { entry: e, label: entryLabel(e), resume: true };
+    }
+    // the agent may have cited the wrong entry: any entry of the profile that holds the line will do, and is named instead
+    const other = entries.find(e => e !== cited && traceLine(text, e, skills).ok);
+    return other ? { entry: other, label: entryLabel(other), moved: !!cited } : null;
+  }
+  return { entries, byId, both, find };
+}
 export const entryLabel = e => `${SECTION_NAME[e.section] || e.section}${e.id.includes(':') ? `, ${clip(e.text, 90)}` : ''}`;
 
 /** Does `line` say only what `entry` (plus the profile's skills) says? { ok, missing: [words], numbers: [numbers not found] } */
 export function traceLine(line, entry, skills = []) {
+  // a skill on the profile is not a course taken, a certificate or a prize: a line says so only where its source does
+  const claimed = (String(line).match(CLAIMS) || []).filter(w => !tokens(entry.text).some(t => stem(t) === stem(w.toLowerCase())));
+  if (claimed.length) return { ok: false, missing: claimed.map(w => w.toLowerCase()), numbers: [] };
   if (entry.section === 'skills') {
     const have = new Set(skills.map(s => String(s).toLowerCase().trim()));
     const items = String(line).replace(SKILL_LABEL, '').split(/[,;·•|]|\band\b/).map(s => s.toLowerCase().replace(/^[\s.:-]+|[\s.:-]+$/g, '')).filter(Boolean);
@@ -59,11 +123,11 @@ export function traceLine(line, entry, skills = []) {
 }
 
 /**
- * Check a CV the agent sent. `cv` = { sections: [{ heading, lines: [{ text, from }] }] }. Returns the CV as Lookout
- * keeps it: every line with { text, from, status: 'traced' | 'flagged', source (the entry's label), why }.
+ * Check a CV the agent sent. `cv` = { sections: [{ heading, lines: [{ text, from }] }] }. `resume`: the text of the
+ * résumé the person imported, whose words count beside the profile's (resumeParts). Returns the CV as Lookout keeps it: every line with { text, from, status: 'traced' | 'flagged', source (the entry's label), why }.
  */
-export function checkCv(cv, profile = {}) {
-  const entries = profileEntries(profile); const byId = new Map(entries.map(e => [e.id, e]));
+export function checkCv(cv, profile = {}, { resume = '' } = {}) {
+  const src = sources(profile, resume); const { byId } = src;
   const errors = []; const sections = [];
   if (!cv || !Array.isArray(cv.sections) || !cv.sections.length) return { errors: ['sections is a list of { heading, lines }'] };
   if (cv.sections.length > 12) errors.push('at most 12 sections');
@@ -77,15 +141,12 @@ export function checkCv(cv, profile = {}) {
       if (!text) continue;
       const lid = { id: `${si + 1}.${li + 1}` }; // the line's slot in an agent's layout (src/cvlayout.mjs)
       const from = String(l?.from || '').trim();
-      const cited = byId.get(from);
-      let hit = cited && traceLine(text, cited, profile.skills || []).ok ? cited : null;
-      // the agent may have cited the wrong entry: any entry that holds the line will do, and is named instead
-      if (!hit) hit = entries.find(e => e !== cited && traceLine(text, e, profile.skills || []).ok) || null;
+      const cited = byId.get(from); const hit = src.find(text, from);
       const grp = { ...lid, ...lineGroup(l) };
-      if (hit) lines.push({ text, from: hit.id, status: 'traced', source: entryLabel(hit), why: `From your profile: ${entryLabel(hit)}${cited && hit !== cited ? ` (the agent named ${from})` : ''}`, ...grp });
+      if (hit) lines.push({ text, from: hit.entry.id, status: 'traced', source: hit.resume ? `Your résumé: ${hit.label}` : hit.label, why: `From your ${hit.resume ? 'résumé' : 'profile'}: ${hit.label}${hit.moved ? ` (the agent named ${from})` : ''}`, ...grp });
       else {
-        const t = cited ? traceLine(text, cited, profile.skills || []) : null;
-        const what = !cited ? (from ? `it names "${from}", which is not an entry of your profile` : 'it names no entry of your profile')
+        const t = cited ? traceLine(text, src.both(cited), profile.skills || []) : null;
+        const what = from === RESUME_ID ? 'your résumé does not say this in any one part' : !cited ? (from ? `it names "${from}", which is not an entry of your profile` : 'it names no entry of your profile')
           : `that entry does not say ${[...t.numbers, ...t.missing].slice(0, 6).map(w => `"${w}"`).join(', ') || 'this'}`;
         lines.push({ text, from: cited ? from : '', status: 'flagged', source: '', why: `Not found on your profile: remove or confirm (${what}).`, ...grp });
       }
@@ -221,10 +282,10 @@ export function isEarlyCareer(p = {}) { const y = Number(p.yearsExp) || 0; const
  * The structure of a CV the agent sent, after checkCv: its header links, its entries and their links. Returns
  * { reject: [reasons nothing may be saved], problems: [what was left out, and why], header: kinds or null (by rule), sections }.
  * Rejected: more than three header links, a header link that is not the person's LinkedIn, GitHub or own site, a link
- * written into a line, and any link given twice. An entry whose title is not on the profile, or a link that is not, is
- * left out and said.
+ * written into a line, and any link given twice. An entry whose title is not on the profile (or the résumé), or a link
+ * that is not, is left out and said; so is a line that only repeats its entry's own heading.
  */
-export function cvStructure(a = {}, profile = {}, sections = []) {
+export function cvStructure(a = {}, profile = {}, sections = [], { resume = '' } = {}) {
   const reject = [], problems = [];
   let header = null;
   if (a.header_links !== undefined && a.header_links !== null) {
@@ -238,13 +299,13 @@ export function cvStructure(a = {}, profile = {}, sections = []) {
       else header.push(k);
     }
   }
-  const entries = profileEntries(profile); const byId = new Map(entries.map(e => [e.id, e])); const have = profileLinks(profile); const skills = profile.skills || [];
+  const src = sources(profile, resume); const have = profileLinks(profile);
   const out = sections.map(s => {
     for (const l of s.lines) if (URL_ANY.test(l.text) || URL_BARE.test(l.text)) reject.push(`a line holds a link ("${one(l.text, 80)}"): a project's link goes on its entry (groups[].link), and the person's own links in the header`);
     const groups = [];
     for (const g of s.groups || []) {
-      const text = [g.title, g.detail, g.dates].filter(Boolean).join(' '); const cited = byId.get(g.from);
-      const hit = (cited && traceLine(text, cited, skills).ok ? cited : null) || entries.find(e => e.section !== 'skills' && traceLine(text, e, skills).ok);
+      const text = [g.title, g.detail, g.dates].filter(Boolean).join(' ');
+      const found = src.find(text, g.from); const hit = found && found.entry.section !== 'skills' ? found.entry : null;
       if (!hit) { problems.push(`The entry "${g.title}" in ${s.heading} is not on the profile, so its lines are shown without it.`); continue; }
       if (groups.some(x => x.title.toLowerCase() === g.title.toLowerCase())) { problems.push(`The entry "${g.title}" is named twice in ${s.heading}; the first is kept.`); continue; }
       let link = g.link;
@@ -256,8 +317,13 @@ export function cvStructure(a = {}, profile = {}, sections = []) {
       if (!l.group || titles.has(l.group.toLowerCase())) return l;
       const { group, ...rest } = l; problems.push(`The line "${one(l.text, 60)}" names the entry "${group}", which is not among ${s.heading}'s entries; it is shown on its own.`); return rest;
     });
+    // the entry's heading is printed anyway: a line that says only that again tells the reader nothing
+    const says = new Map(groups.map(g => [g.title.toLowerCase(), new Set(tokens([g.title, g.detail, g.dates].join(' ')))]));
+    const repeats = l => { const h = l.group && l.status !== 'flagged' && says.get(l.group.toLowerCase()); if (!h) return false; const w = tokens(l.text).filter(t => !STOP.has(t) && !PLAIN_VERBS.has(t) && !/^(stack|tech|technologies|months?|years?)$/.test(t) && !(/^\d$/.test(t) && /\bmonths?\b/i.test(l.text))); return w.every(t => h.has(t)); };
+    const told = lines.filter(l => !repeats(l));
+    if (told.length < lines.length) problems.push(`${lines.length - told.length} line${lines.length - told.length === 1 ? '' : 's'} in ${s.heading} only repeated the entry's own title, employer, stack or dates, which are printed as its heading; left out. Say what was done there, from the entry or its part of the résumé.`);
     const { groups: _g, ...rest } = s;
-    return { ...rest, lines, ...(groups.length ? { groups } : {}) };
+    return { ...rest, lines: told, ...(groups.length ? { groups } : {}) };
   });
   const used = new Map();
   const seen = (u, where) => { const k = linkKey(u); if (!k) return; if (used.has(k)) reject.push(`the link ${linkText(u)} is given twice (${used.get(k)} and ${where}): a link goes in one place`); else used.set(k, where); };
@@ -290,7 +356,7 @@ const DROPPABLE = new Set(['experience', 'projects', 'other']);
 export function cvPage(cv, { contact = null, headline = '', role = null, early = true, template = null } = {}) {
   const t = template || null;
   const look = { heading: { ...DEFAULT_LOOK.heading, ...(t?.heading || {}) }, bullet: t?.bullet in BULLETS ? t.bullet : DEFAULT_LOOK.bullet, font: t?.font in FONTS ? t.font : DEFAULT_LOOK.font };
-  const kept = (cv?.sections || []).map(s => ({ ...s, kind: s.kind || sectionKind(s.heading), lines: (s.lines || []).filter(l => l.status === 'traced' || l.status === 'confirmed') })).filter(s => s.lines.length);
+  const kept = (cv?.sections || []).map(s => ({ ...s, kind: s.kind || sectionKind(s.heading), lines: (s.lines || []).filter(l => l.status === 'traced' || l.status === 'confirmed') })).filter(s => s.lines.length || s.groups?.length);
   const sections = orderSections(kept, { early, template: t });
   const nameFor = s => { const m = s.kind !== 'other' && (t?.sections || []).find(x => x.kind === s.kind); return m ? m.name : s.heading; };
   const kinds = (cv?.header || (Array.isArray(t?.headerLinks) ? t.headerLinks.filter(k => HEADER_LINKS.includes(k)) : HEADER_LINKS)).slice(0, 3);

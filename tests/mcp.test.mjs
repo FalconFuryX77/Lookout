@@ -449,7 +449,7 @@ try {
   const tb = await A.call('get_tuning_brief', { part: 1 });
   const tbAll = [tb.data]; for (let p = 2; p <= (tb.data?.parts || 0); p++) tbAll.push((await A.call('get_tuning_brief', { part: p })).data);
   const tRoles = tbAll.flatMap(x => x?.roles || []);
-  check('get_tuning_brief: a batch in parts of 20, the first with the instructions, the answer format and the profile, each role with its facts, outcome, reasons and own text', !tb.err && tb.data.batch && tb.data.parts === Math.ceil(tb.data.rolesInBatch / 20) && tb.data.roles.length === Math.min(20, tb.data.rolesInBatch) && tb.data.rolesInBatch > 0 && /never decide a role yourself/.test(tb.data.instructions) && tb.data.answerFormat?.properties?.roles && tb.data.profile?.skills?.length === 6
+  check('get_tuning_brief: a batch in parts of at most 20, the first with the instructions, the answer format and the profile, each role with its facts, outcome, reasons and own text', !tb.err && tb.data.batch && tb.data.parts >= Math.ceil(tb.data.rolesInBatch / 20) && tbAll.every(x => x.roles.length >= 1 && x.roles.length <= 20 && JSON.stringify(x, null, 1).length < 45000) && tb.data.rolesInBatch > 0 && /never decide a role yourself/.test(tb.data.instructions) && tb.data.answerFormat?.properties?.roles && tb.data.profile?.skills?.length === 6
     && tRoles.length === tb.data.rolesInBatch && tRoles.every(r => r.id && r.title && r.outcome && Array.isArray(r.why) && r.text && r.picked) && !tbAll[1]?.instructions, JSON.stringify({ ...tb.data, roles: tb.data?.roles?.length, instructions: undefined, answerFormat: undefined, profile: undefined }).slice(0, 300));
   check('...and never the person\'s name, email, phone or links', !SECRET_BITS.some(s => JSON.stringify(tbAll).includes(s)));
   const tExtra = await A.call('save_tuning_review', { batch: tb.data.batch, roles: [], score: 3 });
@@ -459,6 +459,7 @@ try {
   const T1 = mcp({ LOOKOUT_AGENT_KEY: KEY, LOOKOUT_TOOLS: 'get_tuning_brief,save_tuning_review' }); await T1.rpc('initialize', INIT);
   const tlist = await T1.rpc('tools/list', {}); const tfy = await T1.call('for_you'); const tweb = await T1.call('change_setting', { name: 'scope', value: 'all' });
   check('a tuning run\'s connector lists only its two tools, and refuses every other (no settings, no roles, no web)', (tlist.result?.tools || []).map(t => t.name).join() === 'get_tuning_brief,save_tuning_review' && tfy.r.error?.code === -32602 && tweb.r.error?.code === -32602, JSON.stringify((tlist.result?.tools || []).map(t => t.name)));
+  check('a run\'s tools ask Claude Code to show long results whole (it has no tool that opens files); a person\'s own conversation keeps the usual limit', (tlist.result?.tools || []).every(t => t._meta?.['anthropic/maxResultSizeChars'] === 200000) && ((await A.rpc('tools/list', {})).result?.tools || []).every(t => !t._meta));
   await T1.close();
   const tv0 = (await api(B, '/api/tuning')).data;
   check('the Settings card: Automatic at first, and with Let Lookout start your agent off it waits and says so', tv0.step === 'auto' && tv0.state === 'waiting' && /Let Lookout start your agent is off/.test(tv0.line) && tv0.steps.map(s => s.label).join() === 'Off,Saver,Daily,Automatic', JSON.stringify([tv0.step, tv0.state, tv0.line]));
