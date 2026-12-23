@@ -71,7 +71,7 @@ Written 2026-12-08 from the in-app Guide (Settings → Guide) and the Settings s
 ## Sources
 
 - **All sources**: every careers board and job list Lookout reads, how often, and what it found.
-- **Google careers** and **Microsoft careers**: the two employers' own careers sites, on from the start, each with a line saying how much of the site is read. Google: the newest 20 roles of four searches (India, internships in India, early career in India, remote anywhere), because its rules do not allow turning pages. Microsoft: India, one page of 10 at a time, the whole list about once a day. **Waiting** means the site asked Lookout to slow down or refused; the line says until when.
+- **Google careers** and **Microsoft careers**: the two employers' own careers sites, on from the start, each with a line saying how much of the site is read. Google: the newest 20 roles of four searches (India, internships in India, early career in India, remote anywhere), because its rules do not allow turning pages. Microsoft: India, one page of 10 at a time, the whole list every day or two. **Waiting** means the site asked Lookout to slow down or refused; the line says until when.
 - **Watch a company**: add a careers page yourself.
 
 ## Settings

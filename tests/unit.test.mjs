@@ -2646,6 +2646,8 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   check('careers sites, Microsoft: refused in the middle of a pass, it keeps the roles already listed and leaves the site alone; the background reader of texts rests with it', r.some(j => j.title === 'Platform Engineer') && r.rest === now && host.restUntil === r.rest && /^Microsoft asked Lookout to slow down/.test(r.restWhy), r.restWhy);
   now -= 5 * MIN; r = await MS(); const still = asked.length; now += H; host.restUntil = now + H; r = await MS();
   check('careers sites, Microsoft: nothing is asked while it rests, whether this reader or the background one was refused', still === 0 && asked.length === 0 && r.idle === true && r.rest === host.restUntil && /when asked for a role’s text/.test(r.restWhy), r.restWhy);
+  { const c = {}, waits = []; answer = () => no(429); for (let i = 0; i < 12; i++) { const x = await C.microsoftCareers({ cursor: c, pause: 0, now: () => now }); waits.push((x.rest - now) / MIN); now = x.rest + 1; }
+    check('careers sites, Microsoft: it refuses often, so three refusals in a row rest it ten minutes each; from the fourth the rest doubles, up to six hours', waits.join() === '10,10,10,20,40,80,160,320,360,360,360,360', waits.join()); }
   now += 2 * H; answer = () => ok('<html><title>Just a moment...</title></html>'); r = await MS(); const bot = r.restWhy; now += 7 * H; answer = () => ok({ status: 200, data: { roles: [] } }); const other = await fails(MS());
   check('careers sites, Microsoft: a bot check rests the site; an answer of another shape is an error', /browser check/.test(bot) && /does not understand; nothing was changed/.test(other), `${bot} | ${other}`);
   globalThis.fetch = real;

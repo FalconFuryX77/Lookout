@@ -6,8 +6,8 @@
 //              automated readers to follow that file. So each search gives its newest 20 roles, no more, and the Sources
 //              page says so with the numbers.
 //   Microsoft  its robots.txt allows the careers pages and the address they load the list from. That address refuses
-//              ("Please try again later") when asked often: 5 of 13 requests sent over a minute apart were refused. So
-//              one page of 10 is read at a time, and a refusal is answered by leaving the site alone for a while.
+//              about half the time ("Please try again later": 10 of 19 reads that day, one or ten minutes apart alike),
+//              so one page of 10 is asked for at a time, and a refusal is answered by leaving the site alone for a while.
 // Every request carries Lookout's own name. Nothing is signed in to, and a bot check is the answer: it is reported and
 // the site is left alone, never worked around.
 //
@@ -32,10 +32,10 @@ const CHECKED = /captcha|unusual traffic|Just a moment|cf-chl|Security Check|ver
 const refused = e => e?.check || [401, 403, 429].includes(e?.status);
 /** Does this answer say the role is not there any more? */
 const isGone = e => e?.status === 404 || e?.status === 410;
-/** Leave a site alone: `first` ms after the first refusal, doubling with each one that follows, up to `most`. */
-function rest(c, e, { first, most }, now) {
+/** Leave a site alone for `first` ms after a refusal, doubling once more than `same` came in a row, up to `most`. */
+function rest(c, e, { first, most, same = 1 }, now) {
   c.refusals = (c.refusals || 0) + 1;
-  c.pauseUntil = now + Math.min(most, first * 2 ** Math.min(c.refusals - 1, 10));
+  c.pauseUntil = now + Math.min(most, first * 2 ** Math.min(Math.max(0, c.refusals - same), 10));
   c.why = e.check ? 'asked for a browser check' : e.status === 429 ? 'asked Lookout to slow down' : `refused the read (HTTP ${e.status})`;
 }
 const restWords = (who, c) => `${who} ${c.why}, so Lookout leaves it alone until ${clock(c.pauseUntil)}.`;
@@ -161,7 +161,7 @@ const microsoftList = start => `${M_SITE}/api/pcsx/search?domain=microsoft.com&q
 const M_SIZE = 10;
 const M_STEP = 8;                            // the next page starts two roles early: a role taken down meanwhile moves the rest up
 const M_PAUSE = 20e3, M_TEXTS = 1, M_CHECKS = 1, M_IDS = 1500; // three requests a pass at most (a pass every ten minutes)
-const M_REST = { first: 10 * 60e3, most: 6 * 36e5 };
+const M_REST = { first: 10 * 60e3, most: 6 * 36e5, same: 3 };
 const looksJson = s => s.trimStart().startsWith('{');
 async function microsoftJson(url) {
   const body = await page(url, looksJson, 'application/json');

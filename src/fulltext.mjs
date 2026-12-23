@@ -19,7 +19,7 @@ import { MICROSOFT_HOST, microsoftApi, microsoftDetail } from './careers.mjs';
 import { mayWorkIn, REGIONS } from '../public/countries.mjs';
 
 export const READ_GAP_MS = 20e3;            // per host: three requests a minute at most
-// Microsoft's site refused 5 of 13 requests sent over a minute apart (23 Dec 2026): a wider gap, and a shorter first rest
+// Microsoft's site often says "try again later" (src/careers.mjs): a wider gap, and a shorter first rest
 export const SLOW_HOSTS = { [MICROSOFT_HOST]: { gap: 3 * 60e3, rest: 10 * 60e3 } };
 export const DAILY_CAP = 1500;              // requests a day, all hosts together
 export const RETRY_DAYS = [1, 3];           // a failed read is tried again after a day, then after three; then given up
