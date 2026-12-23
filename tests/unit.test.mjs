@@ -1,7 +1,7 @@
 // Logic checks that need no window: take-down detection, closures in the store, "may not be real" labels,
 // LinkedIn's open/closed reading and its pass (on made-up LinkedIn pages; no request leaves the computer).
 import fs from 'node:fs';
-import { recorder } from './lib.mjs';
+import { recorder, startServer, removeDir, testPort, api } from './lib.mjs';
 import { makeData } from './fixture.mjs';
 import { diffListing, CLOSE_AFTER, CLOSE_AFTER_BULK } from '../src/listing.mjs';
 import { Store } from '../src/store.mjs';
@@ -2544,8 +2544,8 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// 10. The careers sites of Google and Microsoft (src/careers.mjs), on made-up pages shaped like theirs; no request leaves
-// the computer.
+// 10. The careers sites of Google, Microsoft and Amazon (src/careers.mjs), on made-up pages shaped like theirs; no request
+// leaves the computer.
 {
   const C = await import('../src/careers.mjs'); const { canonicalUrl } = await import('../src/util.mjs'); const { JOB_SOURCES } = await import('../src/sources.mjs');
   const { TextReader, textRoute, SLOW_HOSTS } = await import('../src/fulltext.mjs');
@@ -2660,7 +2660,43 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
     check('careers sites, Microsoft: it refuses often, so three refusals in a row rest it ten minutes each; from the fourth the rest doubles, up to six hours', waits.join() === '10,10,10,20,40,80,160,320,360,360,360,360', waits.join()); }
   now += 2 * H; answer = () => ok('<html><title>Just a moment...</title></html>'); r = await MS(); const bot = r.restWhy; now += 7 * H; answer = () => ok({ status: 200, data: { roles: [] } }); const other = await fails(MS());
   check('careers sites, Microsoft: a bot check rests the site; an answer of another shape is an error', /browser check/.test(bot) && /does not understand; nothing was changed/.test(other), `${bot} | ${other}`);
+
+  // ---- Amazon: one role, its links
+  const aPlace = (city, state, type = 'ONSITE') => JSON.stringify({ city, normalizedCityName: city, normalizedStateName: state, normalizedCountryName: 'India', normalizedCountryCode: 'IND', type });
+  const aRow = (id, title, { places = [aPlace('Bengaluru', 'Karnataka')], date = 'December 20, 2026', kind = 'full-time' } = {}) => ({ id_icims: String(id), title, company_name: 'ADCI - Karnataka', description: 'You will build tools other teams use.<br/><br/>Every week brings something new.', basic_qualifications: '- Knowledge of Python<br/>- Knowledge of algorithms', preferred_qualifications: '- Cloud experience', locations: places, normalized_location: 'Bengaluru, Karnataka, IND', posted_date: date, updated_time: '2 days', job_schedule_type: kind, is_intern: null, job_path: `/en/jobs/${id}/x` });
+  const a1 = C.amazonPosting(aRow(10600001, 'SDE I Intern', { places: [aPlace('Bengaluru', 'Karnataka'), aPlace('New Delhi', 'Delhi'), aPlace('Bengaluru', 'Karnataka')], date: 'December  3, 2026' }));
+  check('careers sites, Amazon: a role gives its number, every place once, its text in parts, and the page Amazon sends people to', a1.sourceJobId === 'amazon:10600001' && a1.company === 'Amazon' && a1.url === 'https://atoz.amazon/en-us/jobs/job/10600001' && a1.location === 'Bengaluru, Karnataka, India; New Delhi, Delhi, India' && a1.remote === undefined
+    && /^You will build tools other teams use\.[\s\S]*Basic qualifications\n- Knowledge of Python\n- Knowledge of algorithms\n\nPreferred qualifications\n- Cloud experience$/.test(a1.description), JSON.stringify(a1));
+  check('careers sites, Amazon: the posted date is a day, that same day on any computer; none stated is none, never a guess', a1.postedAt === '2026-12-03T00:00:00.000Z' && a1.precision === 'date' && C.amazonPosting(aRow(10600002, 'x', { date: '' })).postedAt === null && C.amazonPosting(aRow(10600002, 'x', { date: null })).precision === 'unknown' && C.amazonPosting(aRow('', 'x')) === null && C.amazonPosting(aRow(10600002, ' ')) === null, `${a1.postedAt} ${a1.precision}`);
+  check('careers sites, Amazon: "remote" only when every place of the role is one Amazon marks as virtual', C.amazonPosting(aRow(10600003, 'x', { places: [aPlace('Hyderabad', 'Telangana', 'VIRTUAL')] })).remote === true && C.amazonPosting(aRow(10600003, 'x', { places: [aPlace('Hyderabad', 'Telangana', 'VIRTUAL'), aPlace('Pune', 'Maharashtra')] })).remote === undefined && C.amazonPosting(aRow(10600003, 'x', { places: ['not json'] })).location === 'Bengaluru, Karnataka, IND');
+  check('careers sites, Amazon: the old address, the new one, and either in another language are one link; another number is not', ['https://www.amazon.jobs/en/jobs/10600001/sde-i-intern', 'https://amazon.jobs/jobs/10600001', 'https://www.amazon.jobs/en-gb/jobs/10600001/x?cmpid=1', 'https://atoz.amazon/de-de/jobs/job/10600001#origurl=x'].every(u => canonicalUrl(u) === canonicalUrl(a1.url) && C.amazonId(u) === '10600001') && canonicalUrl('https://www.amazon.jobs/en/jobs/10600002/x') !== canonicalUrl(a1.url) && C.amazonId('https://www.amazon.jobs/en/search?x=10600001') === null && C.amazonId(p1.url) === null);
+
+  // ---- Amazon, pass by pass: a list of 520 roles, 100 a page
+  let allA = Array.from({ length: 520 }, (_, i) => aRow(10700000 + i, `Software Development Engineer ${i}`)); now = T0; const az = {}; let odd = null;
+  answer = u => { const q = new URL(u).searchParams; const ids = q.getAll('job_id_icims[]'); if (odd) return odd(u); const rows = ids.length ? allA.filter(j => ids.includes(j.id_icims)) : allA; const s = Number(q.get('offset') || 0); return ok({ error: null, hits: rows.length, jobs: rows.slice(s, s + Number(q.get('result_limit'))) }); };
+  const AZ = async (more = {}) => { asked = []; const out = await C.amazonCareers({ cursor: az, pause: 0, now: () => now, ...more }); now += 30 * MIN; return out; }; const offs = () => asked.map(x => new URL(x.u).searchParams.get('offset') ?? 'ids').join();
+  r = await AZ();
+  check('careers sites, Amazon: a pass asks for the first page and, on the first read, four more, each five roles early, under Lookout\'s own name', offs() === '0,95,190,285,380' && r.length === 480 && asked.every(x => x.u.startsWith('https://www.amazon.jobs/en/search.json?normalized_country_code[]=IND&') && /^Lookout\//.test(x.ua)) && r.note === 'India: about 480 of 520 roles read so far.', `${offs()} · ${r.length} · ${r.note}`);
+  r = await AZ(); const second = offs(), whole = r.note; r = await AZ();
+  check('careers sites, Amazon: the next pass reaches the end of the list; after that a pass is one request until the next day', second === '0,475' && whole === 'India: 520 roles. The first 100, mostly the newest, are read each time; the whole list was last read on 20 Dec.' && offs() === '0' && az.walk === null, `${second} · ${whole} · ${offs()}`);
+  now += D; r = await AZ(); check('careers sites, Amazon: once a day the whole list is read again', offs() === '0,95,190,285,380'); await AZ();
+  allA = allA.filter(j => !['10700300', '10700301'].includes(j.id_icims)); r = await AZ({ due: () => ['10700300', '10700301', '10700400', '10700005'] });
+  check('careers sites, Amazon: roles its list no longer shows are asked after by number in one request, with one known to be open: what is missing was taken down', offs() === '0,ids' && r.goneIds.join() === '10700300,10700301' && r.openIds.includes('10700400') && !/10700005/.test(asked[1].u) && /10700000/.test(asked[1].u), JSON.stringify([offs(), r.goneIds]));
+  const page0 = u => ok({ error: null, hits: 90, jobs: /job_id_icims/.test(u) ? [] : allA.slice(0, 90) }), others = u => ok({ error: null, hits: 90, jobs: allA.slice(0, 90) }); odd = page0; const e1 = (await AZ({ due: () => ['10700400'] })).goneIds.length; odd = others; const e2 = (await AZ({ due: () => ['10700400'] })).goneIds.length; odd = null;
+  check('careers sites, Amazon: an answer without the role known to be open, or with roles nobody asked for, closes nothing', e1 === 0 && e2 === 0);
+  odd = () => no(403); r = await AZ(); const r403 = r.rest - (now - 30 * MIN); r = await AZ(); const quietA = asked.length; now += 7 * H; odd = () => ok('<!doctype html><title>Amazon A to Z</title>'); r = await AZ(); const movedA = r.restWhy; now = r.rest + 1; odd = () => no(404); r = await AZ(); now = r.rest + 1;
+  check('careers sites, Amazon: refused, it is left alone for six hours; so it is when the list is no longer at its address, said in words', r403 === 6 * H && quietA === 0 && /^Amazon no longer gives its list at the address Lookout reads, so Lookout leaves it alone until \d\d:\d\d\.$/.test(movedA) && r.restWhy.startsWith('Amazon no longer gives'), `${r403 / H} · ${movedA}`);
+  odd = () => ok({ error: null, hits: 5, jobs: [{ name: 'x' }] }); const oddA = await fails(AZ()); odd = () => ok({ error: 'too many', jobs: [], hits: 0 }); const oddB = await fails(AZ()); odd = null;
+  check('careers sites, Amazon: an answer of another shape is an error, not an empty list', /does not understand; nothing was changed/.test(oddA) && /does not understand/.test(oddB));
   globalThis.fetch = real;
+
+  // ---- an experimental careers site is closed while its switch is off, whoever asks
+  { const { guardFetch } = await import('../src/netguard.mjs'); const went = []; let exp = {}; const lookup = async () => [{ address: '93.184.216.34' }];
+    const f = guardFetch(async u => { went.push(String(u)); return /short\.example/.test(u) ? new Response(null, { status: 302, headers: { location: 'https://www.amazon.jobs/en/jobs/10600001/x' } }) : new Response('ok'); }, { lookup, closed: h => C.closedSite(h, exp) });
+    const list = ['https://www.amazon.jobs/en/search.json', 'https://amazon.jobs/', 'https://account.amazon.jobs/jobs/1/apply', 'https://atoz.amazon/en-us/jobs/job/1', 'https://ATOZ.amazon./x', 'https://short.example/a']; const said = []; for (const u of list) said.push(await fails(f(u))); said.push(await fails(f(list[0], { redirect: 'manual' })));
+    const first = went.join(); exp = { 'amazon-careers': 'yes' }; const yes = await fails(f(list[0])); exp = { 'amazon-careers': true }; const onNow = await fails(f(list[0])); exp = {}; await fails(f(list[0]));
+    check('experimental careers sites: while the switch is off, no address of the site is asked, not even through a link that leads there; "on" must be exactly true', first === 'https://short.example/a' && said.every(t => t === 'Lookout does not open Amazon careers: it is an experimental source that is switched off.') && /switched off/.test(yes) && onNow === '' && went.length === 2 && C.closedSite('www.amazon.com', {}) === '' && C.closedSite('notamazon.jobs', {}) === '', JSON.stringify([went, said]));
+  }
 
   // ---- roles their employer took down
   now = T0 + 10 * D; const gJob = (id, n, more = {}) => ({ id, url: C.googleUrl(n), urls: [C.googleUrl(n)], sources: [{ source: 'google-careers', url: C.googleUrl(n) }], firstSeen: new Date(T0).toISOString(), ...more });
@@ -2693,13 +2729,39 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
     st.db?.close();
   } finally { fs.rmSync(cdir, { recursive: true, force: true }); }
 
+  // ---- the whole app, running as it does for a person but with the internet replaced (tests/fake-web.mjs): nothing at all
+  // goes to an experimental careers site while its switch is off
+  {
+    const os = await import('node:os'); const path = await import('node:path');
+    const { dir: wdir } = await makeData(path.join(os.tmpdir(), `lookout-test-web-${process.pid}`)); const log = path.join(wdir, 'web.log'); fs.writeFileSync(log, '');
+    const SITES = [['amazon-careers', 'Amazon', /amazon\.jobs|atoz\.amazon/i, ['https://www.amazon.jobs/en/jobs/10600005/x', 'https://atoz.amazon/en-us/jobs/job/10600006', 'https://bit.ly/abc'], 'https://www.amazon.jobs']];
+    const st = new Store(wdir); await st.load(); const S = st.state; const old = new Date(Date.now() - 5 * D).toISOString(); S.settings.discover = true; S.rootPass = 0;
+    const ids = {}; for (const [key, company, , links, home] of SITES) { st.upsertCompany(company, { website: home }); ids[key] = links.map((url, i) => { const j = st.ingest({ source: i ? 'gh:somebody/list' : key, title: `Software Engineer ${'ABC'[i]}`, company, url, location: 'Bengaluru, India', description: '', postedAt: old, precision: 'minute' }).job; j.firstSeen = old; return j.id; }); S.tracking[ids[key][0]] = { status: 'saved', at: old }; }
+    st.dirty = true; await st.save(); st.db?.close();
+    const sv = await startServer(wdir, testPort(), { env: { LOOKOUT_OFFLINE: '', LOOKOUT_FAKE_WEB_LOG: log }, args: ['--import', new URL('./fake-web.mjs', import.meta.url).href] });
+    try {
+      const wait = ms => new Promise(r => setTimeout(r, ms)); const lines = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean); const to = re => lines().filter(l => re.test(l));
+      for (const [key] of SITES) for (const id of ids[key]) { await api(sv.url, `/api/job/${id}`); await api(sv.url, `/api/contacts/${id}?refresh=1`); }
+      await api(sv.url, '/api/scan', {}); await wait(26e3); // past every start-up task: the first pass, stored links, short links, texts
+      for (const [key, company, re] of SITES) {
+        const row = (await api(sv.url, '/api/meta')).data.sources.find(s => s.id === key); const before = to(re);
+        check(`experimental careers sites, ${company}: with its switch off, the running app sends it nothing: not at start-up, on a full scan, for stored roles, a short link, contacts or texts`, before.length === 0 && lines().length > 20 && row?.off === true && row.experimental === true && to(/bit\.ly/).length > 0, JSON.stringify([before.slice(0, 5), lines().length, row?.off]));
+        const refused = await api(sv.url, '/api/sources/toggle', { id: key, on: true });
+        await api(sv.url, '/api/settings', { experimental: { [key]: true } }); for (let i = 0; i < 20 && !to(re).length; i++) await wait(500); const on = to(re).length;
+        await wait(1500); await api(sv.url, '/api/settings', { experimental: { [key]: false } }); await wait(500); const at = to(re).length; await api(sv.url, '/api/scan', {}); await wait(5e3);
+        check(`experimental careers sites, ${company}: only its own switch lets it be read, at once; switched off again, nothing more is sent`, refused.status === 400 && /experimental source that is switched off/.test(refused.data.error || '') && on > 0 && to(re).length === at, JSON.stringify([refused.status, on, at, to(re).length]));
+      }
+    } finally { await sv.stop(); await removeDir(wdir); }
+  }
+
   // ---- the background reader of texts reads Microsoft's too, at the pace its site accepts
   let clock = T0; const reads = []; const wait = SLOW_HOSTS[C.MICROSOFT_HOST].gap; const mk = i => ({ id: `m${i}`, title: 'Software Engineer', company: 'Microsoft', cs: true, type: 'Full-time', url: C.microsoftUrl(M0 + i), sources: [{ source: 'microsoft-careers', url: C.microsoftUrl(M0 + i) }], description: '', location: 'Hyderabad, Telangana, India', postedAt: new Date(T0 - i * H).toISOString() });
   const rd = new TextReader({ jobs: () => [mk(1), mk(2)], now: () => clock, get: async u => { reads.push(u); return JSON.parse(await mText(1).text()); }, apply: () => { } });
   const f1 = await rd.step(); clock += 21e3; const f2 = await rd.step(); clock += wait; const f3 = await rd.step();
   check('careers sites, Microsoft: texts are read in the background from the role\'s own address, three minutes apart instead of 20 seconds', textRoute(mk(1))?.api === C.microsoftApi(M0 + 1) && f1?.r === 'read' && f1.via === 'microsoft' && f2 === null && f3?.r === 'read' && wait === 3 * MIN && SLOW_HOSTS[C.MICROSOFT_HOST].rest === 10 * MIN && reads.length === 2, JSON.stringify([f1, f2, f3]));
   const src = id => JOB_SOURCES.find(s => s.id === id);
-  check('careers sites: both are sources like the others, on from the start, read every 30 and every 10 minutes, and counted as the employer\'s own word', src('google-careers')?.every === 1800 && src('microsoft-careers')?.every === 600 && C.EMPLOYER_SOURCES.has('google-careers') && C.EMPLOYER_SOURCES.has('microsoft-careers') && C.EMPLOYER_SOURCES.has('ats') && /^https:\/\/www\.google\.com\/about\/careers/.test(src('google-careers').home));
+  check('careers sites: Amazon is an experimental source read every 30 minutes, and what it says is the employer\'s own word', src('amazon-careers')?.every === 1800 && src('amazon-careers').run === C.amazonCareers && !!C.EXPERIMENTAL_CAREERS['amazon-careers'] && C.EMPLOYER_SOURCES.has('amazon-careers') && !C.EXPERIMENTAL_CAREERS['google-careers']);
+  check('careers sites: Google\'s and Microsoft\'s are sources like the others, on from the start, read every 30 and every 10 minutes, and counted as the employer\'s own word', src('google-careers')?.every === 1800 && src('microsoft-careers')?.every === 600 && C.EMPLOYER_SOURCES.has('google-careers') && C.EMPLOYER_SOURCES.has('microsoft-careers') && C.EMPLOYER_SOURCES.has('ats') && /^https:\/\/www\.google\.com\/about\/careers/.test(src('google-careers').home));
 }
 
 process.exitCode = done() ? 1 : 0;

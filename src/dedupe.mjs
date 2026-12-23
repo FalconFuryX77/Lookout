@@ -115,7 +115,7 @@ const samePlace = (a, b) => String(a.location || '').trim().toLowerCase() === St
 /**
  * Can these two postings with one fingerprint be one role (R-4.3-01, R-4.3-03)? Places must not conflict; two cohorts
  * never merge (a posting with a cohort and one without merge only when the one without lists no terms and is in the same
- * place); two different requisition numbers never merge, in the title or in a Google or Microsoft careers link; two
+ * place); two different requisition numbers never merge, in the title or in a Google, Microsoft or Amazon careers link; two
  * stated levels that differ never merge.
  */
 export function sameRole(a, b) {

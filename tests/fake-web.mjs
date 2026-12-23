@@ -1,0 +1,22 @@
+// The whole internet, replaced: loaded before the scanner (node --import) by the check that an experimental careers site is
+// asked for nothing while its switch is off. The scanner then runs as it does for a person, with every timer, but no
+// request leaves this computer: each one is written to LOOKOUT_FAKE_WEB_LOG and answered here. Lookout's own guard
+// (src/netguard.mjs) wraps this stand-in, so what the guard refuses is never written.
+import fs from 'node:fs';
+import https from 'node:https';
+import dns from 'node:dns/promises';
+
+const LOG = process.env.LOOKOUT_FAKE_WEB_LOG;
+const note = url => fs.appendFileSync(LOG, `${url}\n`);
+const real = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = String(input?.url || input); const u = new URL(url);
+  if (['127.0.0.1', 'localhost'].includes(u.hostname)) return real(input, init);
+  note(url);
+  // a short link from a list leads to Amazon's site
+  if (u.hostname === 'bit.ly') return new Response(null, { status: 302, headers: { location: 'https://www.amazon.jobs/en/jobs/10600009/x' } });
+  if (u.pathname === '/en/search.json') return new Response(JSON.stringify({ error: null, hits: 0, jobs: [] }), { status: 200 });
+  return new Response('not here', { status: 404 });
+};
+https.get = https.request = (url) => { note(String(url?.href || url?.hostname || url)); throw new Error('no internet in this check'); };
+dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];

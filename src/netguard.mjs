@@ -6,6 +6,9 @@
 // the address must be http(s), and its host must resolve only to public addresses. Redirects are followed one
 // hop at a time and each hop is checked the same way.
 //
+// The careers sites that are experimental sources are closed here too while their switch is off (`closed`), so nothing
+// in Lookout, not even a link that leads there, asks them for anything.
+//
 // Limit: the name is looked up here and again by the request itself, so a server that changes its answer
 // between the two (DNS rebinding) is not caught. Closing that would need Lookout to connect by address itself.
 import dns from 'node:dns/promises';
@@ -50,16 +53,18 @@ export async function assertPublicUrl(url, lookup = h => dns.lookup(h, { all: tr
 /**
  * Wrap a fetch so every request, and every redirect hop, is checked with assertPublicUrl.
  * A caller that must reach a local server on purpose (your own ntfy server) passes { allowPrivate: true }.
+ * `closed(host)` may name a site that is not to be asked now, and why.
  */
-export function guardFetch(realFetch, { lookup } = {}) {
+export function guardFetch(realFetch, { lookup, closed = () => '' } = {}) {
+  const check = async url => { let h = ''; try { h = new URL(url).hostname; } catch { } const why = h && closed(h); if (why) throw refuse(url, why); await assertPublicUrl(url, lookup); };
   return async function guardedFetch(input, init = {}) {
     const { allowPrivate, ...rest } = init || {};
     if (allowPrivate) return realFetch(input, rest);
     let url = typeof input === 'string' || input instanceof URL ? String(input) : input.url;
-    if (rest.redirect === 'manual' || rest.redirect === 'error') { await assertPublicUrl(url, lookup); return realFetch(input, rest); }
+    if (rest.redirect === 'manual' || rest.redirect === 'error') { await check(url); return realFetch(input, rest); }
     let opts = { ...rest, redirect: 'manual' };
     for (let hop = 0; hop < 10; hop++) {
-      await assertPublicUrl(url, lookup);
+      await check(url);
       const r = await realFetch(url, opts);
       const loc = r.status >= 300 && r.status < 400 && r.status !== 304 && r.headers.get('location');
       if (!loc) return r;

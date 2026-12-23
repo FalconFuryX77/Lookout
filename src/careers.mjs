@@ -1,7 +1,7 @@
-// The careers sites of two big employers that run their own systems: Google and Microsoft. No careers platform Lookout
-// reads elsewhere (src/ats.mjs) carries their roles, so each has its own reader and its own row on the Sources page.
+// The careers sites of big employers that run their own systems: Google, Microsoft and Amazon. No careers platform
+// Lookout reads elsewhere (src/ats.mjs) carries their roles, so each has its own reader and its own row on the Sources page.
 //
-// What each site allows was read on 23 December 2026 (EXPERIMENTAL.md, "Careers sites that are on by default"):
+// What each site allows was read on 23 December 2026 (EXPERIMENTAL.md):
 //   Google     its robots.txt lets the job search be read but not its further pages ("page="), and its terms ask
 //              automated readers to follow that file. So each search gives its newest 20 roles, no more, and the Sources
 //              page says so with the numbers.
@@ -9,17 +9,30 @@
 //              about half the time ("Please try again later": 14 of 26 reads that day, one or ten minutes apart alike),
 //              and mostly answers when asked once more a minute and a half later (4 of 5). So one page of 10 is asked for
 //              at a time, a refused page once more, and a second refusal is answered by leaving the site alone a while.
+//   Amazon     its terms forbid automated reading, so it is an experimental source: off until the person switches it on
+//              in Settings. While it is off nothing at all is asked of it (EXPERIMENTAL_CAREERS, src/netguard.mjs).
 // Every request carries Lookout's own name. Nothing is signed in to, and a bot check is the answer: it is reported and
 // the site is left alone, never worked around.
 //
-// Neither list shows every open role on each read, so a role missing from it says nothing. Instead a stored role that no
+// No list shows every open role on each read, so a role missing from it says nothing. Instead a stored role that no
 // list has shown for a day has its own page looked at (dueChecks), and it is closed when that page no longer has it.
 import { getText, htmlToText, precisionOf, sleep, toIso } from './util.mjs';
 
 /** Sources that are the employer's own word: its careers board (ats) or its own careers site. */
-export const EMPLOYER_SOURCES = new Set(['ats', 'google-careers', 'microsoft-careers']);
+export const EMPLOYER_SOURCES = new Set(['ats', 'google-careers', 'microsoft-careers', 'amazon-careers']);
 /** Was this role read from its employer's own list? */
 export const fromEmployer = job => (job?.sources || []).some(s => EMPLOYER_SOURCES.has(s.source));
+
+/** Careers sites whose terms forbid automated reading, by the switch that lets them be read (the source's own id). */
+export const EXPERIMENTAL_CAREERS = {
+  'amazon-careers': { name: 'Amazon careers', hosts: /(^|\.)(amazon\.jobs|atoz\.amazon|atoz\.amazon\.work)$/ },
+};
+/** Why this host may not be asked now ("" when it may), given the experimental switches: every request goes by it. */
+export function closedSite(host, experimental = {}) {
+  const h = String(host || '').toLowerCase().replace(/\.$/, '');
+  for (const [k, x] of Object.entries(EXPERIMENTAL_CAREERS)) if (x.hosts.test(h) && experimental?.[k] !== true) return `${x.name}: it is an experimental source that is switched off.`;
+  return '';
+}
 
 const DAY = 864e5;
 const KEEP_DAYS = 60;                         // Lookout keeps roles for 60 days (store.mjs), so older pages are not read
@@ -30,14 +43,14 @@ const CHECKED = /captcha|unusual traffic|Just a moment|cf-chl|Security Check|ver
 
 // ---------------------------------------------------------------- a site that says "slow down"
 /** Is this answer a refusal (too many requests, not allowed, a bot check), and not a fault of the network? */
-const refused = e => e?.check || [401, 403, 429].includes(e?.status);
+const refused = e => e?.check || e?.moved || [401, 403, 429].includes(e?.status);
 /** Does this answer say the role is not there any more? */
 const isGone = e => e?.status === 404 || e?.status === 410;
 /** Leave a site alone for `first` ms after a refusal, doubling once more than `same` came in a row, up to `most`. */
 function rest(c, e, { first, most, same = 1 }, now) {
   c.refusals = (c.refusals || 0) + 1;
   c.pauseUntil = now + Math.min(most, first * 2 ** Math.min(Math.max(0, c.refusals - same), 10));
-  c.why = e.check ? 'asked for a browser check' : e.status === 429 ? 'asked Lookout to slow down' : `refused the read (HTTP ${e.status})`;
+  c.why = e.check ? 'asked for a browser check' : e.moved ? 'no longer gives its list at the address Lookout reads' : e.status === 429 ? 'asked Lookout to slow down' : `refused the read (HTTP ${e.status})`;
 }
 const restWords = (who, c) => `${who} ${c.why}, so Lookout leaves it alone until ${clock(c.pauseUntil)}.`;
 /** What a pass gives back: the postings, plus what the scanner needs to close roles and to word the Sources page. */
@@ -258,10 +271,85 @@ async function microsoftOpen(id, ask) {
   return String(d?.data?.id || '') === String(id) ? true : null;
 }
 
+// ---------------------------------------------------------------- Amazon (experimental)
+// Its job search moved to atoz.amazon in 2026, whose robots.txt closes the address that page loads its list from. The
+// older amazon.jobs list still answers, with every role's whole text, 100 a page. Its order is mostly, not strictly, the
+// newest first, so besides the first page the whole list is read once a day.
+const A_LIST = 'https://www.amazon.jobs/en/search.json';
+export const amazonUrl = id => `https://atoz.amazon/en-us/jobs/job/${id}`; // where amazon.jobs sends anyone who opens a role
+export const amazonId = url => String(url || '').match(/^https?:\/\/(?:(?:www\.)?amazon\.jobs\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?jobs|atoz\.amazon\/(?:[a-z]{2}-[a-z]{2}\/)?jobs\/job)\/(\d{5,})/i)?.[1] || null;
+const A_SIZE = 100, A_STEP = 95, A_WALK = 4;  // up to five pages a pass, each starting five roles early (see M_STEP)
+const A_PAUSE = 10e3, A_CHECKS = 50;          // and one request that asks after up to 50 roles by number
+const A_REST = { first: 6 * 36e5, most: 24 * 36e5 };
+const amazonList = start => `${A_LIST}?normalized_country_code[]=IND&result_limit=${A_SIZE}&offset=${start}&sort=recent`;
+const amazonAsk = ids => `${A_LIST}?${ids.map(id => `job_id_icims[]=${id}&`).join('')}result_limit=${A_SIZE}`;
+async function amazonJson(url) {
+  const moved = () => Object.assign(new Error('Amazon no longer gives its list at the address Lookout reads'), { moved: true });
+  let body; try { body = await page(url, looksJson, 'application/json'); } catch (e) { throw isGone(e) ? moved() : e; }
+  if (!looksJson(body)) throw moved();
+  let d; try { d = JSON.parse(body); } catch { }
+  if (!d || d.error || !Array.isArray(d.jobs) || !Number.isFinite(d.hits)) throw new Error('Amazon sent an answer Lookout does not understand; nothing was changed');
+  return d;
+}
+/** One role of Amazon's list as a posting, or null when it lacks its number or title. */
+export function amazonPosting(j) {
+  const id = String(j?.id_icims || ''); if (!/^\d{5,}$/.test(id) || !String(j.title || '').trim()) return null;
+  const places = (Array.isArray(j.locations) ? j.locations : []).map(l => { try { return typeof l === 'string' ? JSON.parse(l) : l; } catch { return null; } }).filter(Boolean);
+  const place = l => [...new Set([l.normalizedCityName || l.city, l.normalizedStateName, l.normalizedCountryName].filter(Boolean))].join(', ');
+  const part = (head, v) => { const t = htmlToText(v || ''); return t ? `${head}\n${t}` : ''; };
+  // the date is a day in words ("December  3, 2026"), read as that day wherever this computer is
+  const day = Date.parse(`${String(j.posted_date || '').replace(/\s+/g, ' ').trim()} UTC`);
+  return {
+    sourceJobId: `amazon:${id}`, title: String(j.title).trim(), company: 'Amazon', url: amazonUrl(id),
+    location: [...new Set(places.map(place).filter(Boolean))].join('; ') || String(j.normalized_location || j.location || ''),
+    remote: places.length && places.every(l => l.type === 'VIRTUAL') ? true : undefined,
+    typeHint: j.is_intern === true ? 'Internship' : String(j.job_schedule_type || ''),
+    description: [htmlToText(j.description || ''), part('Basic qualifications', j.basic_qualifications), part('Preferred qualifications', j.preferred_qualifications)].filter(Boolean).join('\n\n'),
+    postedAt: Number.isFinite(day) ? new Date(day).toISOString() : null, precision: Number.isFinite(day) ? 'date' : 'unknown',
+  };
+}
+/** The Sources page's words for how much of Amazon's list has been read. */
+export function amazonNote(c) {
+  if (!c.count) return '';
+  if (!c.fullAt) return `India: about ${n(Math.min((c.walk?.next || A_STEP) - A_STEP + A_SIZE, c.count))} of ${n(c.count)} roles read so far.`;
+  return `India: ${n(c.count)} roles. The first ${A_SIZE}, mostly the newest, are read each time; the whole list was last read on ${dayOf(c.fullAt)}.`;
+}
+/** The first page of the list each pass, and once a day the rest of it (`walk`), a few pages a pass. */
+export async function amazonCareers({ cursor: c = {}, due = () => [], pause = A_PAUSE, now = Date.now } = {}) {
+  const who = 'Amazon'; const out = new Map(), open = [], gone = []; let problem = '';
+  const done = () => result([...out.values()], { open, gone, note: amazonNote(c), who, c, now: now(), problem });
+  if (c.pauseUntil > now()) return Object.assign(done(), { idle: true }); // still resting: nothing was asked
+  const read = async start => {
+    const d = await amazonJson(amazonList(start)); const rows = d.jobs.map(amazonPosting).filter(Boolean);
+    if (d.jobs.length && !rows.length) throw new Error('Amazon sent an answer Lookout does not understand; nothing was changed');
+    for (const j of rows) { out.set(j.url, j); open.push(amazonId(j.url)); }
+    c.count = d.hits; return !d.jobs.length || start + d.jobs.length >= d.hits; // was that the end of the list?
+  };
+  try {
+    if (await read(0)) { c.fullAt = now(); c.walk = null; }
+    else if (!c.walk && now() - (c.fullAt || 0) > DAY) c.walk = { next: A_STEP };
+    for (let i = 0; c.walk && i < A_WALK; i++) {
+      await sleep(pause);
+      if (await read(c.walk.next)) { c.fullAt = now(); c.walk = null; } else c.walk.next += A_STEP;
+    }
+    const listed = new Set(open), ask = due(A_CHECKS).filter(id => !listed.has(id)), sure = open[0];
+    if (ask.length && sure) { // asked together with a role just seen open: without that one in it, the answer is not believed
+      await sleep(pause); const got = new Set((await amazonJson(amazonAsk([sure, ...ask]))).jobs.map(j => String(j?.id_icims)));
+      if (got.has(sure) && [...got].every(id => id === sure || ask.includes(id))) for (const id of ask) (got.has(id) ? open : gone).push(id);
+    }
+    c.refusals = 0;
+  } catch (e) {
+    if (refused(e)) rest(c, e, A_REST, now());
+    else if (!out.size) throw e; else problem = String(e.message || e);
+  }
+  return done();
+}
+
 // ---------------------------------------------------------------- roles their employer took down
-// A role no list has shown for this long has its own page looked at. Microsoft's whole list takes a while to read.
-export const CHECK_AFTER = { 'google-careers': DAY, 'microsoft-careers': 2 * DAY };
-const ID_OF = { 'google-careers': googleId, 'microsoft-careers': microsoftId };
+// A role no list has shown for this long is asked after by its number. Microsoft's whole list takes a while to read, and
+// Amazon's takes a few hours once a day.
+export const CHECK_AFTER = { 'google-careers': DAY, 'microsoft-careers': 2 * DAY, 'amazon-careers': 1.25 * DAY };
+const ID_OF = { 'google-careers': googleId, 'microsoft-careers': microsoftId, 'amazon-careers': amazonId };
 /** The numbers a role has on this site, from its links (a copy on a list can bring a second one, so it may be several). */
 const idsOf = (job, source) => [...new Set([job.url, job.applyUrl, ...(job.urls || [])].map(ID_OF[source] || (() => null)).filter(Boolean))];
 /** Do two postings carry different numbers of one careers site? Then they are two openings, however alike their titles. */

@@ -1,12 +1,13 @@
 # Experimental sources
 
-Six parts of Lookout are **experimental modules**. They are **switched off** in every copy of Lookout and stay off until the person using it switches them on, at their own discretion, in **Settings → Sources → Experimental sources**. Switching one on shows the site's terms first and asks for a yes.
+Seven parts of Lookout are **experimental modules**. They are **switched off** in every copy of Lookout and stay off until the person using it switches them on, at their own discretion, in **Settings → Sources → Experimental sources**. Switching one on shows the site's terms first and asks for a yes.
 
 | Switch | What it reads when on |
 | --- | --- |
 | **LinkedIn** | LinkedIn's public job search, the pages anyone sees logged out, for the searches you set in **Settings → LinkedIn searches**; and a role found only on LinkedIn is looked at again on its public page to see whether it still takes applications. |
 | **YC company pages** | A YC company's public profile page on `ycombinator.com`: the roles listed there and the founders' names. |
 | **Wellfound company pages** | A company's public jobs page on `wellfound.com`: role title, place, pay if shown, and the link. |
+| **Amazon's careers site** | The India roles on Amazon's public job search: title, places, posted day, full text and the link. |
 | **Bessemer portfolio page** | `bvp.com/portfolio`, once a day: company names only. |
 | **CRV portfolio page** | `crv.com/companies`, once a day: company names and their websites. |
 | **Peak XV portfolio page** | The list of company pages in `peakxv.com/sitemap.xml`, once a day: company names only. |
@@ -54,6 +55,18 @@ From the [Terms of Use](https://www.ycombinator.com/legal/) (read on 6 December 
 > In connection with your use of the Site you will not engage in or use any data mining, robots, scraping or similar data gathering or extraction methods.
 
 Y Combinator's [robots.txt](https://www.ycombinator.com/robots.txt) on the same day allowed company profile pages and disallowed only `/companies?…` search queries, which Lookout never requests.
+
+### Amazon
+
+Amazon's job site, `www.amazon.jobs`, now sends visitors to `atoz.amazon`. The [Conditions of Use](https://atoz.amazon/conditions-of-use) there ("Last updated: June 22, 2026"; read on 23 December 2026) cover that site, so they cover its job search. They say the licence to use it does not include:
+
+> any collection or use of any job postings, descriptions, or benefits-related information
+
+or
+
+> any use of data mining, robots, or similar data gathering and extraction tools
+
+Lookout asks one address, `https://www.amazon.jobs/en/search.json`, which still answers with the list and needs no sign-in. The [robots.txt](https://www.amazon.jobs/robots.txt) there on the same day disallowed only `/internal` paths. The [robots.txt](https://atoz.amazon/robots.txt) of the new site disallows `/apis/` and `/assets/`, which Lookout never requests. If the old address stops answering, the row on the Sources page says so and nothing is read.
 
 ### Bessemer Venture Partners
 
@@ -118,7 +131,7 @@ The limits built in: Google is asked once every 30 minutes for one search (four 
 This is the author's reasoning, written down at the time (December 2026) so that it is on the record and not something worked out afterwards.
 
 - **Lookout runs on one person's computer, for that one person's job search.** There is no server of ours in the middle. Nothing read from these sites is collected by us, sold, republished or shared with anyone. It stays in a file on the user's own disk.
-- **It sends people to the site, not away from it.** Every role links back to the page it came from, and applying happens on Wellfound or with the YC company itself. The only effect on those sites is more candidates reaching the roles their companies posted.
+- **It sends people to the site, not away from it.** Every role links back to the page it came from, and applying happens there: on Wellfound, with the YC company itself, or on the employer's own site. The only effect on those sites is more candidates reaching the roles their companies posted.
 - **It asks no more of the site than a person would.** These terms are aimed, as we read them, at bulk scrapers that overload servers or copy a site wholesale to resell it or to build profiles of people. Lookout does none of that (see the limits below).
 - **It is only public pages.** Nothing is logged in to. No account, cookie or key of the user's is used.
 
@@ -126,11 +139,13 @@ We think that is a fair, good-faith use by an individual. We also accept that it
 
 ## Limits built into the code
 
-- **Off unless switched on**, one switch per site, and the app asks before switching either on. (`boardAllowed` in `src/discovery.mjs`; checked by `npm test`.)
+- **Off unless switched on**, one switch per site, and the app asks before switching any of them on. An AI agent you connect cannot switch one on. (`boardAllowed` in `src/discovery.mjs`; checked by `npm test`.)
 - **LinkedIn: only the searches you set**, at most 12, every 4 minutes, a pause between requests, and a 20-minute rest when LinkedIn says to slow down. Public pages only: no account, cookie or password is used or stored.
 - **Wellfound: one page at a time**, never two within 30 seconds, and each company at most once every six hours, whatever polling speed is set.
 - **Wellfound: only companies you add yourself, or whose own website links to their Wellfound page** and that Lookout has no other careers board for. Lookout does not crawl Wellfound's search, listings index or people's profiles.
-- **Honest name.** Requests to YC, Wellfound and the investor pages say they come from Lookout (`Lookout/<version> (personal job-search tracker; links back to sources)`, with the version from Lookout's `package.json`, such as `Lookout/3.0.0`), not from a browser. LinkedIn's public pages are asked for with an ordinary browser's user agent, as in every earlier version.
+- **Amazon: India only,** every 30 minutes: the first 100 roles, and once a day the rest of the list, at most five pages at a time and ten seconds apart, plus one request that asks whether up to 50 roles it no longer shows are still there. A refusal means six hours' rest, longer if it is refused again.
+- **Nothing at all is asked of Amazon's careers site while its switch is off.** The check sits where every request leaves Lookout, so it also covers a list's short link that leads there and the search for a company's contacts. (`closedSite` in `src/careers.mjs`, used by `src/netguard.mjs`; checked by `npm test` with the whole app running.)
+- **Honest name.** Requests to YC, Wellfound, Amazon and the investor pages say they come from Lookout (`Lookout/<version> (personal job-search tracker; links back to sources)`, with the version from Lookout's `package.json`, such as `Lookout/3.0.0`), not from a browser. LinkedIn's public pages are asked for with an ordinary browser's user agent, as in every earlier version.
 - **A bot check is the answer.** If one of these sites responds with a security or browser check, Lookout reports it and stops reading that page. It never retries in disguise and never works around a check.
 - **Only what is listed above is kept:** role title, place, pay, link and, for YC, the founders' names shown on the company's own profile.
 - **Investor pages: one request per site per day**, sites at least 15 seconds apart. If a page stops holding a list Lookout understands (a bot check, a new layout), it is reported as an error and nothing is counted as new.

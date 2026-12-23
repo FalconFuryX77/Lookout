@@ -277,6 +277,7 @@ export function agentSettings(d) {
     if (w === 'switch_source') {
       const id = str(a.source_id, 80); if (!d.sourceIds().some(s => s.id === id)) fail(`There is no source "${id}". get_settings with what "sources" lists them.`, 404);
       if (typeof a.on !== 'boolean') fail('on is true or false.');
+      if (a.on && d.sourceIds().find(s => s.id === id).experimental) fail('That is an experimental source: its site\'s terms do not allow automated reading, so only the person switches it on (Settings, Sources, Experimental sources).', 403);
       const t = { k: 'source', id }; const s = slot(t); const before = s.get(); if (before === a.on) return { changed: 'nothing: it was already so' };
       s.set(a.on); d.store.touch(); record(who, null, 'change_sources', `Switched the source “${d.sourceIds().find(x => x.id === id).name}” ${a.on ? 'on' : 'off'}`, t, before, a.on); return done(`source ${id} ${a.on ? 'on' : 'off'}`);
     }

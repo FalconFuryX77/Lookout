@@ -42,11 +42,11 @@ export function recorder(title, { stallMs = 0 } = {}) {
   return { check, note, done, rows, onStall: fn => { cleanup = fn; } };
 }
 
-/** Start the scanner in test mode on `dir`. Returns { url, stop, log }. */
-export async function startServer(dir, port) {
+/** Start the scanner in test mode on `dir`. Returns { url, stop, log }. `env` and `args` (for Node) are added to it. */
+export async function startServer(dir, port, { env = {}, args = [] } = {}) {
   const logFile = path.join(dir, 'server.log');
   const out = fs.openSync(logFile, 'w');
-  const proc = spawn(process.execPath, [path.join(APP, 'server.mjs')], { cwd: APP, env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', LOOKOUT_DATA: dir, LOOKOUT_OFFLINE: '1' }, stdio: ['ignore', out, out], windowsHide: true });
+  const proc = spawn(process.execPath, [...args, path.join(APP, 'server.mjs')], { cwd: APP, env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', LOOKOUT_DATA: dir, LOOKOUT_OFFLINE: '1', ...env }, stdio: ['ignore', out, out], windowsHide: true });
   const url = `http://127.0.0.1:${port}`;
   let up = false;
   for (let i = 0; i < 120 && !up; i++) { try { up = (await fetch(url + '/api/meta')).ok; } catch { await sleep(500); } if (proc.exitCode !== null) break; }

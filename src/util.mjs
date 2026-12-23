@@ -128,6 +128,7 @@ export function domainOf(url) {
 const BY_NUMBER = [
   [/^(?:google\.com\/about\/careers\/applications|careers\.google\.com)\/jobs\/results\/(\d{6,})(?!\d)/, 'google.com/about/careers/applications/jobs/results/'],
   [/^apply\.careers\.microsoft\.com\/careers\/job\/(\d{6,})(?!\d)/, 'apply.careers.microsoft.com/careers/job/'],
+  [/^(?:amazon\.jobs\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?jobs|atoz\.amazon\/(?:[a-z]{2}-[a-z]{2}\/)?jobs\/job)\/(\d{5,})(?!\d)/, 'atoz.amazon/en-us/jobs/job/'],
 ];
 const byNumber = path => { for (const [re, own] of BY_NUMBER) { const m = path.match(re); if (m) return own + m[1]; } return ''; };
 /** A link's key saved by an older Lookout, as canonicalUrl writes it now. */

@@ -470,7 +470,7 @@ try {
     check('...and with nothing missing, nothing is listed: You starts with Profile', none.n === 0 && !none.shown && none.first === 'profileForm', JSON.stringify(none));
   }
   // experimental sources: unticked, ask before switching on, and "no" leaves them off
-  check('Settings shows all six experimental switches, LinkedIn first, every one unticked', await js(`const all = [...document.querySelectorAll('#srcCard [data-exp]')]; return all.map(e => e.dataset.exp).join() === 'linkedin,ycSite,wellfound,bessemer,crv,peakxv' && all.every(e => !e.checked);`), await js(`return [...document.querySelectorAll('#srcCard [data-exp]')].map(e => e.dataset.exp + ':' + e.checked).join(' ');`));
+  check('Settings shows all seven experimental switches, LinkedIn first, every one unticked', await js(`const all = [...document.querySelectorAll('#srcCard [data-exp]')]; return all.map(e => e.dataset.exp).join() === 'linkedin,ycSite,wellfound,amazon-careers,bessemer,crv,peakxv' && all.every(e => !e.checked);`), await js(`return [...document.querySelectorAll('#srcCard [data-exp]')].map(e => e.dataset.exp + ':' + e.checked).join(' ');`));
   const inv = (await api(B, '/api/investors')).data.investors;
   check('thirteen investor pages are known, three of them experimental', inv.length === 13 && inv.filter(v => v.experimental).map(v => v.id).join() === 'bessemer,crv,peakxv');
   check('with "find new boards on my own" off (as in this test data), no investor page is read', inv.every(v => !v.on));
@@ -494,6 +494,13 @@ try {
     check('"OK" switches LinkedIn on: saved, its Sources row is on, and the card no longer says it is off', m.settings.experimental.linkedin === true && m.sources.find(s => s.id === 'linkedin')?.off === false && await js(`return document.querySelector('#liOff').hidden;`)); }
   await js(`document.querySelector('#expLi').click(); return 1;`); await sleep(900);
   check('switching LinkedIn off again needs no question; its Sources row is off', (await api(B, '/api/meta')).data.settings.experimental.linkedin === false && (await api(B, '/api/meta')).data.sources.find(s => s.id === 'linkedin')?.off === true);
+  // the careers sites whose terms forbid automated reading: the same switch and question, each quoting its own terms
+  for (const [key, name, terms] of [['amazon-careers', 'Amazon', /data mining, robots, or similar data gathering and extraction tools/]]) {
+    const SW = `document.querySelector('#srcCard [data-exp="${key}"]')`; const state = async () => { const m = (await api(B, '/api/meta')).data; return [m.settings.experimental[key], m.sources.find(s => s.id === key)?.off]; };
+    const q = await js(`let said = ''; window.confirm = t => { said = t; return false; }; const b = ${SW}; b.click(); await w(600); return (b.checked ? 'ON ' : 'off ') + said;`); const no = await state();
+    await js(`window.confirm = () => true; ${SW}.click(); return 1;`); await sleep(900); const yes = await state(); await js(`window.confirm = () => { throw new Error('asked'); }; ${SW}.click(); return 1;`); await sleep(900); const offAgain = await state();
+    check(`switching ${name}'s careers site on asks first, quoting its terms; "Cancel" leaves it off, "OK" switches it on, and off again needs no question`, /^off /.test(q) && terms.test(q) && /could block your connection/.test(q) && no.join() === 'false,true' && yes.join() === 'true,false' && offAgain.join() === 'false,true', JSON.stringify([q.slice(0, 120), no, yes, offAgain]));
+  }
   check('Roles to keep reads Computer science',await js(`return document.querySelector('#scopeSeg .on')?.dataset.v === 'computing';`));
   await js(`document.querySelector('#scopeSeg [data-v=all]').click(); return 1;`); await sleep(2000);
   check('switching to every field is saved', (await api(B, '/api/meta')).data.settings.scope === 'all');
@@ -1302,6 +1309,12 @@ try {
     const off = await js(`${ROW} return row('google-careers');`);
     check('careers sites: switched off, the row says nothing about reading', off?.on === false && off.note === '' && (await api(B, '/api/meta')).data.settings.offSources.includes('google-careers'), JSON.stringify(off));
     await js(`document.querySelector('#srcTable [data-src="google-careers"]').click(); return 1;`); await sleep(600);
+    // the experimental ones: labelled, off, saying nothing about reading, and their row asks as Settings does
+    for (const [key, name, link] of [['amazon-careers', 'Amazon careers', /^https:\/\/atoz\.amazon\//]]) {
+      const x = await js(`${ROW} const r = document.querySelector('#srcTable [data-src="${key}"]').closest('tr'); return { ...row('${key}'), tag: r.querySelector('.tag')?.textContent || '' };`);
+      const q = await js(`let said = ''; window.confirm = t => { said = t; return false; }; const b = document.querySelector('#srcTable [data-src="${key}"]'); b.click(); await w(600); return (b.checked ? 'ON ' : 'off ') + said.slice(0, 200);`);
+      check(`careers sites: ${name} is labelled experimental and off, and its switch on the Sources screen asks first too`, x?.on === false && x.tag === 'experimental' && x.name === name && link.test(x.link) && x.note === '' && /^off .*(terms|conditions) of use/.test(q) && (await api(B, '/api/meta')).data.settings.experimental[key] === false, JSON.stringify([x, q.slice(0, 90)]));
+    }
   }
 
   // ---------------------------------------------------------------- safety, at the end so every screen has been shown

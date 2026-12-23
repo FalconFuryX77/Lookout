@@ -18,7 +18,7 @@ import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.
 import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
 import { AlertPacer, DEFAULT_DAILY, dailyLimit } from './src/pacing.mjs';
 import { unitKey } from './src/dedupe.mjs';
-import { EMPLOYER_SOURCES, MICROSOFT_HOST, fromEmployer, dueChecks, settleChecks } from './src/careers.mjs';
+import { EMPLOYER_SOURCES, EXPERIMENTAL_CAREERS, MICROSOFT_HOST, closedSite, fromEmployer, dueChecks, settleChecks } from './src/careers.mjs';
 import { LINKEDIN_ALERT_MAX_MIN, checkPosting, linkedinId } from './src/linkedin.mjs';
 import { readDoc, parseResume, SKILL_BOUND } from './src/resume.mjs';
 import { entriesFor } from './public/person.mjs';
@@ -78,8 +78,10 @@ const DATA_DIR = process.env.LOOKOUT_DATA || path.join(ROOT, 'data');
 // this computer, so a test can never send an alert or read a real site.
 const OFFLINE = process.env.LOOKOUT_OFFLINE === '1';
 // Every request the scanner makes is kept on the public internet: an address from a listing or a short link that
-// points at this computer or the local network is refused, at every redirect hop (src/netguard.mjs).
-globalThis.fetch = guardFetch(globalThis.fetch);
+// points at this computer or the local network is refused, at every redirect hop (src/netguard.mjs). So is a careers
+// site that is an experimental source, while its switch is off; `switches` gives them once the settings are read.
+let switches = () => ({});
+globalThis.fetch = guardFetch(globalThis.fetch, { closed: host => closedSite(host, switches()) });
 if (OFFLINE) {
   const local = u => { try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(String(u?.url || u)).hostname); } catch { return false; } };
   const realFetch = globalThis.fetch;
@@ -138,15 +140,16 @@ if (!HOST_FIXED && S.settings.lan === true) HOST = '0.0.0.0'; // Settings → Ot
 S.settings.githubToken ||= '';         // optional: lifts GitHub's 60-requests-an-hour limit for "Scan my links"
 // Experimental sources, off unless switched on in Settings: reading them goes against the site's terms of use, so each
 // person decides for themselves (EXPERIMENTAL.md). ycSite: YC company pages on ycombinator.com. wellfound: Wellfound company pages.
-const EXP_KEYS = ['linkedin', 'ycSite', 'wellfound', ...EXPERIMENTAL_INVESTORS]; // the last are investor portfolio pages whose terms forbid automated reading
-const EXP_LABEL = k => k === 'linkedin' ? 'LinkedIn' : k === 'ycSite' ? 'YC company pages' : k === 'wellfound' ? 'Wellfound' : `${INVESTORS.find(v => v.id === k)?.name || k} portfolio page`;
-// sources in the scheduler that are experimental: read only while their switch is on (LinkedIn's switch is its own key)
-const EXP_SOURCES = new Set(['linkedin']);
+const EXP_KEYS = ['linkedin', 'ycSite', 'wellfound', ...Object.keys(EXPERIMENTAL_CAREERS), ...EXPERIMENTAL_INVESTORS]; // the last are investor portfolio pages whose terms forbid automated reading
+const EXP_LABEL = k => EXPERIMENTAL_CAREERS[k]?.name || (k === 'linkedin' ? 'LinkedIn' : k === 'ycSite' ? 'YC company pages' : k === 'wellfound' ? 'Wellfound' : `${INVESTORS.find(v => v.id === k)?.name || k} portfolio page`);
+// sources in the scheduler that are experimental: read only while their switch is on (the switch is the source's own id)
+const EXP_SOURCES = new Set(['linkedin', ...Object.keys(EXPERIMENTAL_CAREERS)]);
 const sourceAllowed = id => !EXP_SOURCES.has(id) || S.settings.experimental?.[id] === true;
 // Profiles saved before the structured entries (R-4.4-03): read once from their text lines; nothing else is touched.
 // Entries saved before they had ids get them now: each line's place, the id tailored CVs saved before then name.
 for (const pr of [S.settings.profile, ...(S.profiles || []).map(e => e.profile)]) if (pr && typeof pr === 'object' && (!pr.entries || !pr.entries.next)) { pr.entries = entriesFor(pr, pr.entries); store.touch(); }
 S.settings.experimental = Object.fromEntries(EXP_KEYS.map(k => [k, S.settings.experimental?.[k] === true]));
+switches = () => S.settings.experimental;
 if (linkedinUnset) store.touch(); // the switch is saved from now on, so this is decided once
 if (linkedinBefore) {
   S.settings.experimental.linkedin = true;
@@ -844,7 +847,7 @@ async function runSource(src) {
       wants: title => !store.skipsTitle(title), host: src.id === 'microsoft-careers' ? hostNote(MICROSOFT_HOST) : undefined }); }
     catch (e) { if (!e.notModified) throw e; postings = []; } // feed unchanged since last check
     const fresh = await directLinks(await resolveRoots(await ingestAll(src.id, postings, bootstrapping)));
-    // Google and Microsoft: what the pass saw open, and the roles whose own page is gone.
+    // The employers' careers sites: what the pass saw open, and the roles their site no longer has.
     if (postings.openIds) {
       const { close, reopen } = settleChecks(S.jobs, src.id, st.cursor, postings); const out = { removed: [], updated: [] };
       for (const j of reopen) if (store.reopen(j)) out.updated.push(j);
@@ -865,6 +868,7 @@ async function runSource(src) {
       }
       announceClosed(out, src.id, by);
     }
+    if (!sourceAllowed(src.id)) postings.problem = ''; // switched off while it was being read: it stops there, and that is no fault
     Object.assign(st, { ok: !postings.problem, at: postings.idle && st.at ? st.at : new Date().toISOString(), ms: Date.now() - started, fetched: postings.length, added: fresh.length, error: postings.problem || '' });
     if (postings.problem || (postings.restWhy && !postings.idle)) log(`${src.id}: ${postings.problem || postings.restWhy}`);
     if (postings.length) { st.dataRuns = (st.dataRuns || 0) + 1; st.seen = (st.seen || 0) + postings.length; st.unique = (st.unique || 0) + fresh.length; }
@@ -873,8 +877,9 @@ async function runSource(src) {
     if (fresh.length) log(`${src.id}: +${fresh.length} new (${postings.length} fetched)`);
     await handleNew(fresh, bootstrapping);
   } catch (e) {
-    Object.assign(st, { ok: false, at: new Date().toISOString(), ms: Date.now() - started, error: String(e.message || e).slice(0, 200) });
-    log(`${src.id}: ${st.error}`);
+    const off = !sourceAllowed(src.id); // switched off while it was being read: it stops there, and that is no fault
+    Object.assign(st, { ok: off, at: new Date().toISOString(), ms: Date.now() - started, error: off ? '' : String(e.message || e).slice(0, 200) });
+    log(`${src.id}: ${off ? 'stopped: switched off' : st.error}`);
   } finally {
     running.delete(src.id); nextAt[src.id] = Math.max(idle ? 0 : Date.now() + paced(src.every * 1000), Date.parse(st.rest || '') || 0); store.touch();
     broadcast('status', { id: src.id, ...publicStatus(src.id) });
@@ -1446,7 +1451,7 @@ async function addWatch(input, name = '', given = null) {
 // What an agent may change, the five things it never may, and the record of what it changed (src/agentsettings.mjs)
 const agentSet = agentSettings({ S, store, yrs, allProfiles, broadcast: (t, x) => { layerMemo.clear(); broadcast(t, x); }, log, cleanProfile, fitOf: p => engine.ensureFit(p),
   setFit: (p, set) => { const { fit: next, errors } = editFit(engine.ensureFit(p), { set }); if (errors.length) throw new Error(errors.join('; ')); p.entry.fit = next; store.touch(); },
-  sourceIds: () => allSources().map(s => ({ id: s.id, name: s.name })), addWatch: (u, n) => addWatch(u, n), setComputer, cleanAppearance,
+  sourceIds: () => allSources().map(s => ({ id: s.id, name: s.name, ...(sourceAllowed(s.id) ? {} : { experimental: 'off: only the person switches it on, in Settings' }) })), addWatch: (u, n) => addWatch(u, n), setComputer, cleanAppearance,
   slotFor: t => tuning.slotFor(t), onUndo: e => tuning.onUndo(e) });
 // Keeping the rules sharp (src/tuning.mjs): a review of a batch of roles by the person's agent now and then, and the word
 // lists adjusted from what reviews show, with guard rails Lookout enforces. The overlay is data/vocab-overlay.json.
