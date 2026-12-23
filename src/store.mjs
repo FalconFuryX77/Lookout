@@ -8,7 +8,7 @@ import { detectInText } from './ats.mjs';
 import { EMPLOYER_SOURCES } from './careers.mjs';
 import { bestLink, linkRank } from './root.mjs';
 import { enrich, inferCountry, inferType, relevel, extractSalary, extractPay, extractEmails, cleanSalary, requirementLines, readSkills } from './enrich.mjs';
-import { hash, domainOf, canonicalUrl, honestPrecision } from './util.mjs';
+import { hash, domainOf, canonicalKey, canonicalUrl, honestPrecision } from './util.mjs';
 import { deepAttributes, titleRulesOut, CS_RULES, setCompanyLean, classify } from './taxonomy.mjs';
 import { renameFilters, renamed } from '../public/filters.mjs';
 import { openDb } from './db.mjs';
@@ -19,7 +19,7 @@ import { openDb } from './db.mjs';
  * every caller uses; titles are kept beside. Saved as rows "link", or "link\u0001title\u0001company".
  */
 export class OffScope {
-  constructor(rows = []) { this.m = new Map(); for (const r of rows) { const [u, t = '', c = ''] = String(r).split('\u0001'); if (u) this.m.set(u, t || c ? { t, c } : null); } }
+  constructor(rows = []) { this.m = new Map(); for (const r of rows) { const [u, t = '', c = ''] = String(r).split('\u0001'); if (u) this.m.set(canonicalKey(u), t || c ? { t, c } : null); } }
   has(u) { return this.m.has(u); }
   add(u, title = '', company = '') { if (!u) return this; const had = this.m.get(u); this.m.set(u, title || company ? { t: String(title).slice(0, 200), c: String(company).slice(0, 120) } : had || null); this.ser = null; return this; }
   delete(u) { this.ser = null; return this.m.delete(u); }
@@ -91,7 +91,7 @@ export class Store {
       const OLD = ['India internships', 'Fresh early-career roles (last hour)', 'Recently funded startups'];
       this.state.filterSets = this.state.filterSets.map(fs => OLD.includes(fs.name) ? (DEFAULT_FILTER_SETS.find(d => d.id === fs.id) || fs) : fs);
     } catch { /* first run */ }
-    this.gone = this.loadedSets?.gone || new Set(this.state.gone || []); delete this.state.gone;
+    this.gone = new Set([...(this.loadedSets?.gone || this.state.gone || [])].map(canonicalKey)); delete this.state.gone; // saved links, written as they are now
     if (this.loadedSets?.offScope) this.offScope = new OffScope(this.loadedSets.offScope); // roles in other fields stay skipped after a restart
     this.loadedSets = null;
     for (const t of this.state.closedRoles || []) this.indexClosed(t); delete this.state.closedRoles;

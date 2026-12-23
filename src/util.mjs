@@ -123,13 +123,19 @@ export const honestPrecision = (postedAt, precision) => (precision === 'minute' 
 export function domainOf(url) {
   try { const h = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); return h; } catch { return ''; }
 }
+// Some employers' own careers sites put a role's words, a language or the search it was found by around its number: the
+// number alone names the role, so a link copied from the site and a list's shorter link are one.
+const BY_NUMBER = [
+  [/^(?:google\.com\/about\/careers\/applications|careers\.google\.com)\/jobs\/results\/(\d{6,})(?!\d)/, 'google.com/about/careers/applications/jobs/results/'],
+  [/^apply\.careers\.microsoft\.com\/careers\/job\/(\d{6,})(?!\d)/, 'apply.careers.microsoft.com/careers/job/'],
+];
+const byNumber = path => { for (const [re, own] of BY_NUMBER) { const m = path.match(re); if (m) return own + m[1]; } return ''; };
+/** A link's key saved by an older Lookout, as canonicalUrl writes it now. */
+export const canonicalKey = key => byNumber(key) || key;
 export function canonicalUrl(url) {
   try {
     const u = new URL(url);
-    // Google's and Microsoft's careers pages put the role's words, or the search it was found by, after its number: the
-    // number alone names the role, so a link copied from the site and a list's shorter link are one.
-    const own = `${u.hostname.replace(/^www\./, '')}${u.pathname}`.toLowerCase().match(/^(?:(?:google\.com\/about\/careers\/applications|careers\.google\.com)\/jobs\/results|(apply\.careers\.microsoft\.com\/careers\/job))\/(\d{6,})(?![\d])/);
-    if (own) return `${own[1] || 'google.com/about/careers/applications/jobs/results'}/${own[2]}`;
+    const own = byNumber(`${u.hostname.replace(/^www\./, '')}${u.pathname}`.toLowerCase()); if (own) return own;
     for (const k of [...u.searchParams.keys()]) if (/^(utm_|ref$|source$|gh_src$|lever-source|src$|fbclid|gclid)/i.test(k)) u.searchParams.delete(k);
     u.hash = '';
     return `${u.hostname.replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '')}${u.search}`.toLowerCase();

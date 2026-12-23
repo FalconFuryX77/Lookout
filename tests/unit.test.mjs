@@ -2579,6 +2579,12 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   check('careers sites: a link with the role\'s words or a search after its number is the same link; another number, and Google\'s other pages, are not', canonicalUrl(gLong) === canonicalUrl(p1.url) && canonicalUrl(gOld) === canonicalUrl(p1.url) && canonicalUrl(mLong) === canonicalUrl(mShort) && canonicalUrl(p1.url) !== canonicalUrl(p2.url) && canonicalUrl(mShort) !== canonicalUrl(mShort.slice(0, -1) + '2')
     && canonicalUrl('https://www.google.com/about/careers/applications/jobs/results?location=India') === 'google.com/about/careers/applications/jobs/results?location=india' && C.googleId(gLong) === '700000001' && C.googleId(gOld) === '700000001' && C.microsoftId(mLong) === '1970393550000001' && C.googleId(mLong) === null && C.microsoftId('https://careers.example/careers/job/1970393550000001') === null);
 
+  { const { dir: kdir } = await makeData(); const st = new Store(kdir); await st.load(); const old = 'google.com/about/careers/applications/jobs/results/700000701-software-engineer?location=india', set = 'apply.careers.microsoft.com/careers/job/1970393550000702?hl=en';
+    st.gone.add(old); st.offScope.add(set, 'Staff Nurse', 'Microsoft'); st.dirty = true; await st.save(); st.db?.close(); const back = new Store(kdir); await back.load(); const at = new Date().toISOString();
+    const a = back.ingest({ source: 'gh:somebody/list', title: 'Software Engineer', company: 'Google', url: C.googleUrl('700000701'), location: 'Bengaluru, India', description: '', postedAt: at, precision: 'minute' });
+    check('careers sites: a role removed or set aside before links were read by their number stays out after the update', !a.job && !a.isNew && back.gone.has(canonicalUrl(C.googleUrl('700000701'))) && !back.gone.has(old) && back.offScope.has(canonicalUrl(C.microsoftUrl('1970393550000702'))) && back.offScope.size === 1, JSON.stringify([a, [...back.gone].filter(x => /google/.test(x)), [...back.offScope]]));
+    back.db?.close(); fs.rmSync(kdir, { recursive: true, force: true }); }
+
   // ---- Google, pass by pass
   const rowsFrom = (from, n, o) => Array.from({ length: n }, (_, i) => gRow(String(from + i), `Software Engineer ${from + i}`, o));
   let now = T0; const G = (cursor, more = {}) => C.googleCareers({ cursor, pause: 0, now: () => now, ...more });
