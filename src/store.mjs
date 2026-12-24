@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Deduper, mergeInto, normCompany, cleanCompany, fingerprint, locationsConflict, sameRole, oldNormCompany } from './dedupe.mjs';
 import { setCompanyAliases, companyWords, DESCRIPTORS } from '../public/filters.mjs';
 import { detectInText } from './ats.mjs';
-import { EMPLOYER_SOURCES } from './careers.mjs';
+import { EMPLOYER_SOURCES, isCareers, joinPlaces } from './careers.mjs';
 import { bestLink, linkRank } from './root.mjs';
 import { enrich, inferCountry, inferType, relevel, extractSalary, extractPay, extractEmails, cleanSalary, requirementLines, readSkills } from './enrich.mjs';
 import { hash, domainOf, canonicalKey, canonicalUrl, honestPrecision } from './util.mjs';
@@ -377,6 +377,7 @@ export class Store {
     // Fast path: same source re-reporting a job we already have (most of every poll).
     const quick = raw.url && this.dedupe.byUrl.get(canonicalUrl(raw.url));
     if (quick) { const j = this.byId.get(quick); if (j && j.sources.some(s => s.source === raw.source)) {
+      if (isCareers(raw.source)) this.placesSeen(j, raw);
       const hint = raw.levelHint || raw.level; // sources that state seniority: pick it up for roles stored before we read it
       if (hint && !j.levelHint) { j.levelHint = Array.isArray(hint) ? hint.join(' ') : String(hint); relevel(j); this.touch(); }
       return { job: j, isNew: false };
@@ -403,6 +404,7 @@ export class Store {
       const job = this.byId.get(existingId);
       const before = job.sources.length;
       this.dedupe.unindex(job); mergeInto(job, p); Object.assign(job, deepAttributes(job)); this.dedupe.index(job);
+      if (isCareers(p.source)) this.placesSeen(job, p);
       if (job.sources.length !== before) this.touch();
       // A list's title-only copy looked like computing work; the full posting says otherwise: set it aside now.
       if (!keep && this.state.settings.scope === 'computing' && job.cs === false && !this.tracked(job.id) && !this.wanted(job)) {
@@ -432,6 +434,17 @@ export class Store {
   }
 
   /**
+   * An employer's careers site showed a stored role again: a place it had not named yet, or its word that a place is a
+   * remote one, is taken in. A role first found elsewhere keeps the places it had, unless the site says it is remote.
+   */
+  placesSeen(job, { source, location = '', remote } = {}) {
+    const first = job.sources[0]?.source === source || !job.location, far = remote === true && !job.remote; if (!first && !far) return;
+    const at = first ? joinPlaces(job.location, location) : location || job.location; if (at === job.location && !far) return;
+    this.dedupe.unindex(job); Object.assign(job, { location: at, country: inferCountry(at) }, remote === true ? { remote: true, remoteBy: 'source' } : {});
+    Object.assign(job, deepAttributes(job)); this.dedupe.index(job); this.touch();
+  }
+
+  /**
    * The posting's own text arrived for a role Lookout held only a title or a list row for (src/fulltext.mjs, R-4.1-02).
    * The text replaces the stub (the stub's lines, such as a list's "Terms:" or "Sponsorship:", are kept after it), and
    * the role is read again by the same readers as any new posting: skills, requirements, years, level, kind, pay, and
@@ -444,6 +457,7 @@ export class Store {
     const stub = String(job.description || '').split('\n').filter(l => !/^\s*category:/i.test(l)).join('\n').trim(); const body = String(text).trim();
     job.description = (stub && !body.includes(stub) ? `${body}\n\n${stub}` : body).slice(0, 12000);
     if (!String(job.location || '').trim() && location) { job.location = String(location).slice(0, 300); job.country = inferCountry(job.location); }
+    const own = job.sources.find(s => isCareers(s.source)); if (own) this.placesSeen(job, { source: own.source, location, remote });
     if (remote === true && !job.remote) { job.remote = true; job.remoteBy = 'source'; } // the employer's own page says so
     job.skills = readSkills(job); job.requirements = requirementLines(job.description);
     job.salary = cleanSalary(job.salary || extractPay(job.description, { company: job.company, intern: job.type === 'Internship' })?.s || '', job.type);

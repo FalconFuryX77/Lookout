@@ -117,7 +117,7 @@ export async function makeData(dir = path.join(os.tmpdir(), `lookout-test-${proc
   // the two careers sites as their readers leave them: one read a while ago and going on, one asked to slow down
   const ago = m => new Date(now - m * 60e3).toISOString();
   S.sourceStatus['google-careers'] = { ok: true, at: ago(12), runs: 9, fetched: 20, added: 1, seen: 180, unique: 44, error: '', rest: '', restWhy: '', cursor: { pass: 9, lists: { India: { at: now, shown: [20, 230] }, 'India:intern': { at: now, shown: [3, 3] }, world: { at: now, shown: [20, 2484] } } } };
-  S.sourceStatus['microsoft-careers'] = { ok: true, at: ago(3), runs: 30, fetched: 0, added: 0, seen: 300, unique: 120, error: '', rest: new Date(now + 3 * 36e5).toISOString(), restWhy: 'Microsoft asked Lookout to slow down, so Lookout leaves it alone until 18:40.', cursor: { pass: 30, pauseUntil: now + 3 * 36e5, lists: { India: { at: now, count: 192, fullAt: now, walk: null }, world: { at: now, count: 1997 } } } };
+  S.sourceStatus['microsoft-careers'] = { ok: true, at: ago(3), runs: 30, fetched: 0, added: 0, seen: 300, unique: 120, error: '', rest: new Date(now + 3 * 36e5).toISOString(), restWhy: 'Microsoft asked Lookout to slow down, so Lookout leaves it alone until 18:40.', cursor: { pass: 30, pauseUntil: now + 3 * 36e5, lists: { India: { at: now, count: 192, fullAt: now, walk: null }, world: { at: now, count: 1997 }, remote: { at: now, count: 260, fullAt: now } } } };
   store.touch(); await store.save(); store.db?.close();
   return { dir, ids };
 }

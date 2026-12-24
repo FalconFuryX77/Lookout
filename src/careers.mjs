@@ -62,6 +62,23 @@ function rest(c, e, { first, most, same = 1 }, now) {
   c.why = e.check ? 'asked for a browser check' : e.moved ? 'no longer gives its list at the address Lookout reads' : e.status === 429 ? 'asked Lookout to slow down' : `refused the read (HTTP ${e.status})`;
 }
 const restWords = (who, c) => `${who} ${c.why}, so Lookout leaves it alone until ${clock(c.pauseUntil)}.`;
+/** Is this source an employer's own careers site, read here? */
+export const isCareers = source => /-careers$/.test(source || '');
+/**
+ * A role's places with those of another sighting on the same careers site: a list for one country, or one row of several,
+ * names only some of a role's places, and a list of remote roles is what says a place is a remote one ("Remote, Poland"
+ * then stands in for "Poland").
+ */
+export function joinPlaces(had, more) {
+  const parts = s => String(s || '').split(/\s*;\s*/).filter(Boolean), now = parts(more); let out = parts(had);
+  for (const t of now) {
+    const bare = t.replace(/^Remote, /, ''), far = `Remote, ${bare}`; if (out.includes(t) || (t === bare && out.includes(far) && !now.includes(far))) continue;
+    if (t === far && !now.includes(bare)) out = out.filter(x => x !== bare);
+    out.push(t);
+  }
+  return out.slice(0, 80).join('; ');
+}
+
 /** What a pass gives back: the postings, plus what the scanner needs to close roles and to say that a site is resting. */
 const result = (list, { open = [], gone = [], who, c, now, problem = '' }) => {
   const resting = c.pauseUntil > now;
@@ -80,13 +97,15 @@ async function page(url, looksRight, accept) {
 // One for each country. What is known of a list (how far it was read, and when) is kept in the source's cursor under its
 // key, and stays there when no profile names the country any more. With no country in any profile there is one list in
 // place of the countries': the newest roles anywhere, its first page only.
-const WORLD = { key: 'world', name: 'worldwide' };
-const listsFor = places => (places.length ? places.map(p => ({ key: p, name: p, place: p })) : [WORLD]);
+// Beside them, always, the site's remote roles wherever they are: each says from which places, and the place rule then
+// decides whether it is open to a person, as for any other role.
+const WORLD = { key: 'world', name: 'worldwide' }, REMOTE = { key: 'remote', name: 'remote anywhere', remote: true }, REMOTE_EVERY = DAY / 8;
+const listsFor = places => [...(places.length ? places.map(p => ({ key: p, name: p, place: p })) : [WORLD]), REMOTE];
 const prog = (c, l) => (c.lists ||= {})[l.key] ||= {};
 /** Of these lists, the one whose `mark` is lowest (one never marked comes first), so that they take turns. */
 const lowest = (c, lists, mark) => lists.reduce((a, b) => (!a || (prog(c, b)[mark] || 0) < (prog(c, a)[mark] || 0) ? b : a), null);
-/** The list whose newest page is read next. */
-const newestOf = (c, lists) => lowest(c, lists, 'at');
+/** The list whose newest page is read next: the countries take turns, and the remote roles have theirs every REMOTE_EVERY. */
+const newestOf = (c, lists, now) => lowest(c, lists.filter(l => !l.remote || now - (prog(c, l).at || 0) > REMOTE_EVERY), 'at');
 /** The list to read further down next, or null: one that is part-way, or was not read whole for a day. */
 function furtherOf(c, lists, now) {
   const l = lowest(c, lists.filter(x => x !== WORLD && (prog(c, x).walk || now - (prog(c, x).fullAt || 0) > DAY)), 'went');
@@ -100,17 +119,16 @@ function carryOver(c) {
 }
 const NO_COUNTRY = 'No profile names a country, so only the newest roles worldwide are read, one page of them. Add the country you live in to your profile, and that country’s roles are read.';
 /** The Sources page's words for how far each list has come. `most`: the site gives out no more than this of one list. */
-function listWords(who, c, places, { unit = 'roles', back = '', most = Infinity } = {}) {
-  if (!places.length) return NO_COUNTRY;
-  const full = [], part = [], none = [], wait = [];
+function listWords(who, c, places, { unit: roles = 'roles', far = roles, back = '', most = Infinity } = {}) {
+  const full = [], part = [], none = [], wait = []; let noFar = '';
   for (const l of listsFor(places)) {
-    const L = prog(c, l), over = L.count >= most;
-    if (L.count === undefined) wait.push(l.name); else if (!L.count) none.push(theCountry(l.name));
+    if (l === WORLD) continue; const L = prog(c, l), over = L.count >= most, unit = l.remote ? far : roles;
+    if (L.count === undefined) wait.push(l.name); else if (!L.count) { if (l.remote) noFar = `${who} lists no remote roles now.`; else none.push(theCountry(l.name)); }
     else if (L.fullAt) full.push(`${l.name} (${over ? `the first ${n(most)} ${unit}, the most ${who} gives out` : `${n(L.count)} ${unit}`}, ${dayOf(L.fullAt)})`);
     else part.push(`${l.name} (about ${n(Math.min(L.read || 0, L.count))} of ${over ? `more than ${n(most)}` : n(L.count)} ${unit})`);
   }
-  return [full.length && `Read whole${back}: ${full.join(', ')}.`, part.length && `Still being read, newest first: ${part.join(', ')}.`,
-    none.length && `${who} lists no roles in ${none.join(', ')}.`, wait.length && `Not read yet: ${wait.join(', ')}.`].filter(Boolean).join(' ');
+  return [!places.length && NO_COUNTRY, full.length && `Read whole${back}: ${full.join(', ')}.`, part.length && `Still being read, newest first: ${part.join(', ')}.`,
+    none.length && `${who} lists no roles in ${none.join(', ')}.`, noFar, wait.length && `Not read yet: ${wait.join(', ')}.`].filter(Boolean).join(' ');
 }
 
 // ---------------------------------------------------------------- Google
@@ -147,6 +165,19 @@ const looksGoogle = html => html.includes("key: 'ds:1'");
 const seconds = t => (Array.isArray(t) && Number(t[0]) > 0 ? Number(t[0]) : null);
 
 /** One role of Google's list as a posting, or null when it lacks its number or title. */
+// ("Quebec, CA": a few places end with the country's two letters, which would be read as a state, so they are written out)
+const NAME2 = new Intl.DisplayNames(['en'], { type: 'region' });
+const googlePlace = l => { const t = String(l?.[0] || '').trim(), cc = l?.[5]; return cc && cc !== 'US' && t.endsWith(`, ${cc}`) ? `${t.slice(0, -2)}${NAME2.of(cc)}` : t; };
+/**
+ * A role's places, the remote ones written "Remote, Poland". The role's text says which they are ("In-office locations: …
+ * Remote location(s): …"); so one that can be done at home in Poland is not taken for one open to everybody.
+ */
+function googlePlaces(x) {
+  const all = (Array.isArray(x[9]) ? x[9] : []).filter(l => Array.isArray(l) && l[0]), text = String(x[18]?.[1] || '');
+  const named = kind => new RegExp(`${kind} locations?(?:\\(s\\))?:\\s*(.*?)\\.?\\s*</b>`, 'i').exec(text)?.[1].split(/\s*;\s*/).filter(Boolean) || [];
+  const office = named('In-office'); let far = x[16] === 1 ? named('Remote') : []; if (x[16] === 1 && !far.length) far = all.map(l => l[0]).filter(t => !office.includes(t));
+  return [...new Set([...all.filter(l => office.includes(l[0]) || !far.includes(l[0])).map(googlePlace), ...far.map(t => `Remote, ${googlePlace(all.find(l => l[0] === t) || [t])}`)])].join('; ');
+}
 export function googlePosting(x) {
   if (!Array.isArray(x) || !/^\d{6,}$/.test(String(x[0] || '')) || !String(x[1] || '').trim()) return null;
   const html = v => (Array.isArray(v) ? htmlToText(v[1] || '') : '');
@@ -156,7 +187,7 @@ export function googlePosting(x) {
   const times = [x[12], x[13], x[14]].map(seconds).filter(Boolean); const posted = times.length ? Math.min(...times) : null;
   return {
     sourceJobId: `google:${x[0]}`, title: String(x[1]).trim(), company: String(x[7] || 'Google'), url: googleUrl(x[0]),
-    location: (Array.isArray(x[9]) ? x[9] : []).map(l => (Array.isArray(l) ? l[0] : '')).filter(Boolean).join('; '),
+    location: googlePlaces(x),
     remote: x[16] === 1 ? true : undefined, typeHint: x[20] === 5 ? 'Internship' : '', levelHint: G_LEVEL[x[20]] || '',
     description: [part('About the job', x[10]), part('Responsibilities', x[3]), html(x[4]), html(x[18]), html(x[15])].filter(Boolean).join('\n\n'),
     postedAt: toIso(posted), precision: precisionOf(posted),
@@ -229,7 +260,8 @@ export const microsoftUrl = id => `${M_SITE}/careers/job/${id}`;
 export const microsoftId = url => String(url || '').match(/^https?:\/\/apply\.careers\.microsoft\.com\/careers\/job\/(\d{6,})/i)?.[1] || null;
 /** The address that gives one role's text (the full-text reader asks it too, src/fulltext.mjs). */
 export const microsoftApi = id => `${M_SITE}/api/pcsx/position_details?position_id=${id}&domain=microsoft.com&hl=en`;
-const microsoftList = (l, start) => `${M_SITE}/api/pcsx/search?domain=microsoft.com&query=&${l.place ? `location=${encodeURIComponent(l.place)}&` : ''}start=${start}&sort_by=timestamp`;
+const M_REMOTE = '0 days / week in-office – remote'; // the site's own words for it, in its "Work site" filter
+const microsoftList = (l, start) => `${M_SITE}/api/pcsx/search?domain=microsoft.com&query=&${l.remote ? `filter_work_site=${encodeURIComponent(M_REMOTE)}&` : l.place ? `location=${encodeURIComponent(l.place)}&` : ''}start=${start}&sort_by=timestamp`;
 const M_SIZE = 10;
 const M_STEP = 8;                            // the next page starts two roles early: a role taken down meanwhile moves the rest up
 const M_PAUSE = 20e3, M_TEXTS = 1, M_CHECKS = 1, M_IDS = 1500; // three requests a pass at most (a pass every ten minutes)
@@ -246,6 +278,7 @@ export function microsoftPlace(s = '') {
   const parts = String(s).split(',').map(x => x.trim()).filter(Boolean); const real = parts.filter(x => !/^multiple locations$/i.test(x));
   return `${[...new Set(real)].reverse().join(', ')}${real.length && real.length < parts.length ? ' (multiple locations)' : ''}`;
 }
+const microsoftPlaces = (list, far) => [...new Set((list || []).map(microsoftPlace).filter(Boolean).map(t => (far ? `Remote, ${t}` : t)))].join('; ');
 /**
  * When a role went up. A time on the exact hour or half hour is midnight somewhere: a day written as a time, so it counts as
  * that day, not as a minute (R-4.1-18). Seen: 18:30 UTC (midnight in India) and 08:00 UTC (midnight in Redmond).
@@ -257,19 +290,19 @@ export function microsoftPosted(ts) {
   return { postedAt: `${new Date((s + (ahead > 13 * 3600 ? ahead - 86400 : ahead)) * 1000).toISOString().slice(0, 10)}T00:00:00.000Z`, precision: 'date' };
 }
 /** One role of Microsoft's list as a posting (without its text), or null when it lacks its number or title. */
-export function microsoftPosting(p) {
+export function microsoftPosting(p, remote = false) {
   if (!p || !/^\d{6,}$/.test(String(p.id || '')) || !String(p.name || '').trim()) return null;
   return {
     sourceJobId: `microsoft:${p.id}`, title: String(p.name).trim(), company: 'Microsoft', url: microsoftUrl(p.id),
-    location: [...new Set((p.locations || []).map(microsoftPlace).filter(Boolean))].join('; '),
-    remote: p.workLocationOption === 'remote' ? true : undefined, description: '', ...microsoftPosted(p.postedTs),
+    location: microsoftPlaces(p.locations, remote),
+    remote: remote || undefined, description: '', ...microsoftPosted(p.postedTs),
   };
 }
 /** What one role's own answer adds: its text (with the work site its page names beside it) and how it is employed. */
 export function microsoftDetail(d) {
   const x = d?.data || {}; const list = v => (Array.isArray(v) ? v.join(', ') : String(v || ''));
   const text = htmlToText(x.jobDescription || ''), site = list(x.efcustomTextWorkSite);
-  return { text: text && site ? `${text}\n\nWork site: ${site}` : text, remote: /\bremote\b/i.test(site) || undefined, typeHint: list(x.efcustomTextEmploymentType), location: (x.locations || []).map(microsoftPlace).filter(Boolean).join('; ') };
+  return { text: text && site ? `${text}\n\nWork site: ${site}` : text, remote: /\bremote\b/i.test(site) || undefined, typeHint: list(x.efcustomTextEmploymentType), location: microsoftPlaces(x.locations, /\bremote\b/i.test(site)) };
 }
 /** The Sources page's words for how far the slow read has come. */
 export const microsoftNote = (c, places = []) => `Microsoft limits how fast its lists may be read, so Lookout reads one page of 10 at a time. ${listWords('Microsoft', c, places, { back: ` back to ${KEEP_DAYS} days ago` })}`;
@@ -290,15 +323,16 @@ export async function microsoftCareers({ cursor: c = {}, places = [], known = ()
   const ask = async url => { host.last = now(); return microsoftJson(url); };
   c.pass = (c.pass || 0) + 1; const lists = listsFor(places);
   const all = l => l === WORLD || prog(c, l).fullAt, turn = lists.every(l => prog(c, l).at) && (lists.every(all) ? c.pass % 2 === 0 : c.pass % 4 !== 1);
-  const further = turn ? furtherOf(c, lists, now()) : null, l = further || newestOf(c, lists), L = prog(c, l); L.ids ||= [];
+  const further = turn ? furtherOf(c, lists, now()) : null, l = further || newestOf(c, lists, now()), L = prog(c, l); L.ids ||= [];
   if (further) L.walk ||= { next: 0, all: true };
   const start = further ? L.walk.next : 0;
   try {
     let d; try { d = await ask(microsoftList(l, start)); } catch (e) { if (e?.status !== 429) throw e; await sleep(again); d = await ask(microsoftList(l, start)); }
     d = d?.data;
     if (!Array.isArray(d?.positions) || !Number.isFinite(d.count)) throw new Error('Microsoft sent an answer Lookout does not understand; nothing was changed');
+    if (l.remote && !(d.appliedFilters?.workSite || []).includes(M_REMOTE)) { d.positions = []; d.count = 0; } // the filter is no longer known there: these are not its remote roles
     c.refusals = 0; L.count = d.count; if (!start) L.at = now(); if (!L.fullAt) L.read = Math.max(L.read || 0, start + d.positions.length);
-    const page = d.positions.map(microsoftPosting).filter(Boolean); const ids = page.map(p => microsoftId(p.url)); open.push(...ids); out.push(...page);
+    const page = d.positions.map(p => microsoftPosting(p, l.remote)).filter(Boolean); const ids = page.map(p => microsoftId(p.url)); open.push(...ids); out.push(...page);
     const had = new Set(L.ids); const fresh = ids.filter(id => !had.has(id));
     const more = start + d.positions.length < d.count && d.positions.length > 0;
     const old = page.length > 0 && page.every(p => p.postedAt && now() - Date.parse(p.postedAt) > KEEP_DAYS * DAY);
@@ -343,7 +377,8 @@ const A_SIZE = 100, A_STEP = 95, A_WALK = 4;  // up to five pages a pass, each s
 const A_PAUSE = 10e3, A_CHECKS = 50;          // and one request that asks after up to 50 roles by number
 const A_REST = { first: 6 * 36e5, most: 24 * 36e5 };
 const A_MOST = 1e4;                            // the site gives out no more than this of one list, however long it is
-const amazonList = (l, start) => `${A_LIST}?${l.place ? `normalized_country_code[]=${ISO3[l.place]}&` : ''}result_limit=${A_SIZE}&offset=${start}&sort=recent`;
+// (it has no filter for remote roles: those are found by the word its places use for it, and kept when a place says so)
+const amazonList = (l, start) => `${A_LIST}?${l.remote ? 'base_query=Virtual&' : l.place ? `normalized_country_code[]=${ISO3[l.place]}&` : ''}result_limit=${A_SIZE}&offset=${start}&sort=recent`;
 const amazonAsk = ids => `${A_LIST}?${ids.map(id => `job_id_icims[]=${id}&`).join('')}result_limit=${A_SIZE}`;
 async function amazonJson(url) {
   const moved = () => Object.assign(new Error('Amazon no longer gives its list at the address Lookout reads'), { moved: true });
@@ -357,21 +392,21 @@ async function amazonJson(url) {
 export function amazonPosting(j) {
   const id = String(j?.id_icims || ''); if (!/^\d{5,}$/.test(id) || !String(j.title || '').trim()) return null;
   const places = (Array.isArray(j.locations) ? j.locations : []).map(l => { try { return typeof l === 'string' ? JSON.parse(l) : l; } catch { return null; } }).filter(Boolean);
-  const place = l => [...new Set([l.normalizedCityName || l.city, l.normalizedStateName, l.normalizedCountryName].filter(Boolean))].join(', ');
+  const far = l => l.type === 'VIRTUAL', place = l => [...new Set([far(l) ? 'Remote' : '', l.normalizedCityName || (far(l) ? '' : l.city), l.normalizedStateName, l.normalizedCountryName].filter(Boolean))].join(', ');
   const part = (head, v) => { const t = htmlToText(v || ''); return t ? `${head}\n${t}` : ''; };
   // the date is a day in words ("December  3, 2026"), read as that day wherever this computer is
   const day = Date.parse(`${String(j.posted_date || '').replace(/\s+/g, ' ').trim()} UTC`);
   return {
     sourceJobId: `amazon:${id}`, title: String(j.title).trim(), company: 'Amazon', url: amazonUrl(id),
     location: [...new Set(places.map(place).filter(Boolean))].join('; ') || String(j.normalized_location || j.location || ''),
-    remote: places.length && places.every(l => l.type === 'VIRTUAL') ? true : undefined,
+    remote: places.some(far) ? true : undefined,
     typeHint: j.is_intern === true ? 'Internship' : String(j.job_schedule_type || ''),
     description: [htmlToText(j.description || ''), part('Basic qualifications', j.basic_qualifications), part('Preferred qualifications', j.preferred_qualifications)].filter(Boolean).join('\n\n'),
     postedAt: Number.isFinite(day) ? new Date(day).toISOString() : null, precision: Number.isFinite(day) ? 'date' : 'unknown',
   };
 }
 /** The Sources page's words for how much of Amazon's lists has been read. */
-export const amazonNote = (c, places = []) => listWords('Amazon', c, places, { most: A_MOST });
+export const amazonNote = (c, places = []) => `${listWords('Amazon', c, places, { most: A_MOST, far: 'roles with the word “Virtual”' })} Amazon has no list of its remote roles, so Lookout searches for “Virtual”, its word for them, and keeps the roles placed there.`;
 /** The first page of one list each pass, the countries in turn, and once a day the rest of each (`walk`), a few pages a pass. */
 export async function amazonCareers({ cursor: c = {}, places = [], due = () => [], pause = A_PAUSE, now = Date.now } = {}) {
   const who = 'Amazon'; const out = new Map(), open = [], gone = []; let problem = ''; carryOver(c);
@@ -380,14 +415,14 @@ export async function amazonCareers({ cursor: c = {}, places = [], due = () => [
   const read = async (l, start) => {
     const L = prog(c, l), d = await amazonJson(amazonList(l, start)); const rows = d.jobs.map(amazonPosting).filter(Boolean);
     if (d.jobs.length && !rows.length) throw new Error('Amazon sent an answer Lookout does not understand; nothing was changed');
-    for (const j of rows) { out.set(j.url, j); open.push(amazonId(j.url)); }
+    for (const j of rows) { if (j.remote || !l.remote) out.set(j.url, j); open.push(amazonId(j.url)); }
     L.count = d.hits; if (!start) L.at = now(); if (!L.fullAt) L.read = Math.max(L.read || 0, start + d.jobs.length);
     const end = l !== WORLD && (!d.jobs.length || start + d.jobs.length >= d.hits || start + A_STEP + A_SIZE > A_MOST); // was that the end of the list?
     if (end) Object.assign(L, { fullAt: now(), walk: null });
     return end;
   };
   try {
-    const lists = listsFor(places), front = newestOf(c, lists); await read(front, 0);
+    const lists = listsFor(places), front = newestOf(c, lists, now()); await read(front, 0);
     for (let i = 0; i < A_WALK; i++) {
       const l = furtherOf(c, lists, now()); if (!l) break; const L = prog(c, l); L.walk ||= { next: l === front ? A_STEP : 0 };
       await sleep(pause); if (!await read(l, L.walk.next)) L.walk.next += A_STEP;
@@ -415,7 +450,7 @@ export const appleId = url => String(url || '').match(/^https?:\/\/jobs\.apple\.
 export const appleUrl = (id, ref = '', slug = '') => `${P_SITE}/details/${/^\d+-\d+$/.test(ref) ? ref : id}${/^[\w-]+$/.test(slug) ? `/${slug}` : ''}`;
 // A country is asked for by name and code: its three letters, and a C after them where a city already has those ("IND" is
 // Indianapolis, so India is "INDC"). The page says which place it understood, so a wrong one is noticed and the other tried.
-const appleList = (l, code, p) => `${P_SITE}/search?${l.place ? `location=${l.place.toLowerCase().replace(/ /g, '-')}-${code}&` : ''}sort=newest&page=${p}`;
+const appleList = (l, code, p) => `${P_SITE}/search?${l.remote ? 'homeOffice=true&' : l.place ? `location=${l.place.toLowerCase().replace(/ /g, '-')}-${code}&` : ''}sort=newest&page=${p}`;
 const P_SIZE = 20, P_WALK = 2, P_TEXTS = 3, P_CHECKS = 1, P_PAUSE = 20e3; // up to seven requests a pass (a pass every 30 minutes)
 const P_REST = { first: 6 * 36e5, most: 24 * 36e5 };
 const P_DATA = 'window.__staticRouterHydrationData = JSON.parse(';
@@ -432,7 +467,8 @@ export async function appleRole(url) {
   if (!x?.positionId) throw new Error('Apple sent an answer Lookout does not understand; nothing was changed');
   return x;
 }
-const applePlaces = list => [...new Set((list || []).map(l => [...new Set([l?.city || l?.name, l?.stateProvince, l?.countryName].filter(Boolean))].join(', ')).filter(Boolean))].join('; ');
+// ("Home Office" is Apple's word for a role done from home, in the place it names)
+const applePlaces = (list, far) => [...new Set((list || []).map(l => [...new Set([far ? 'Remote' : '', l?.level === 1 ? '' : l?.city || l?.name, l?.stateProvince, l?.countryName].filter(Boolean))].join(', ')).filter(Boolean))].join('; ');
 const applePosted = v => { const at = v && !Number.isNaN(Date.parse(v)) ? toIso(v) : null; return { postedAt: at, precision: at ? precisionOf(v) : 'unknown' }; };
 /**
  * One role of Apple's list as a posting (without its text), or null when it lacks its number or title. On the roles Apple
@@ -442,7 +478,7 @@ export function applePosting(r) {
   const id = String(r?.positionId || ''); if (!/^\d{6,}$/.test(id) || !String(r.postingTitle || '').trim()) return null;
   return {
     sourceJobId: `apple:${id}`, title: String(r.postingTitle).trim(), company: 'Apple', url: appleUrl(id, r.reqId, r.transformedPostingTitle),
-    location: applePlaces(r.locations), remote: r.homeOffice === true ? true : undefined, description: '',
+    location: applePlaces(r.locations, r.homeOffice === true), remote: r.homeOffice === true ? true : undefined, description: '',
     ...applePosted(r.managedPipelineRole ? null : r.postDateInGMT),
   };
 }
@@ -452,7 +488,7 @@ export function appleDetail(x) {
   let dates = []; if (x?.managedPipelineRole) try { dates = Object.values(JSON.parse(x.postingPostLocationData)).flatMap(o => Object.values(o)).map(o => o.postingDate).filter(v => !Number.isNaN(Date.parse(v))).sort((a, b) => Date.parse(a) - Date.parse(b)); } catch { }
   return {
     text: [part('Summary', x?.jobSummary), part('Description', x?.description), part('Responsibilities', x?.responsibilities), part('Minimum Qualifications', x?.minimumQualifications), part('Preferred Qualifications', x?.preferredQualifications)].filter(Boolean).join('\n\n'),
-    location: applePlaces(x?.locations), remote: x?.homeOffice === true || undefined, ...applePosted(x?.managedPipelineRole ? dates[0] : x?.postDateInGMT),
+    location: applePlaces(x?.locations, x?.homeOffice === true), remote: x?.homeOffice === true || undefined, ...applePosted(x?.managedPipelineRole ? dates[0] : x?.postDateInGMT),
   };
 }
 /** The Sources page's words for how much of Apple's lists has been read. */
@@ -473,11 +509,11 @@ export async function appleCareers({ cursor: c = {}, places = [], known = () => 
     let d; try { d = (await ask(applePage, appleList(l, code, p))).search; } catch (e) { throw isGone(e) ? Object.assign(new Error('Apple no longer gives its list at the address Lookout reads'), { moved: true }) : e; }
     const rows = Array.isArray(d?.searchResults) ? d.searchResults : null, page = (rows || []).map(applePosting).filter(Boolean);
     if (!rows || !Number.isFinite(d.totalRecords) || (rows.length && !page.length)) throw new Error('Apple sent an answer Lookout does not understand; nothing was changed');
-    if (l.place && !(d.filters?.locations || []).some(x => x.code === code && x.level === 1)) { // the page is about another place, or everywhere: not this country
-      if (code.length === 3) { codes[l.place] = `${code}C`; return read(l, p); }
+    if (l.place && !(d.filters?.locations || []).some(x => x.code === code && x.level === 1) || (l.remote && page.length && !page.some(j => j.remote))) { // the page is about something else: another place, or every role
+      if (code?.length === 3) { codes[l.place] = `${code}C`; return read(l, p); }
       Object.assign(L, { at: now(), count: 0, fullAt: now(), walk: null }); return true;
     }
-    for (const j of page) { const had = out.get(appleId(j.url)); if (had) had.location = [...new Set([...had.location.split('; '), ...j.location.split('; ')].filter(Boolean))].join('; '); else out.set(appleId(j.url), j); open.push(appleId(j.url)); }
+    for (const j of page) { const had = out.get(appleId(j.url)); if (had) had.location = joinPlaces(had.location, j.location); else out.set(appleId(j.url), j); open.push(appleId(j.url)); }
     L.count = d.totalRecords; if (p === 1) L.at = now(); if (!L.fullAt) L.read = Math.max(L.read || 0, (p - 1) * P_SIZE + rows.length);
     const dated = page.filter(j => j.postedAt), old = dated.length > 0 && dated.every(j => now() - Date.parse(j.postedAt) > KEEP_DAYS * DAY);
     const end = l !== WORLD && (!rows.length || (p - 1) * P_SIZE + rows.length >= d.totalRecords || old); // the end, or as far back as Lookout keeps roles?
@@ -485,7 +521,7 @@ export async function appleCareers({ cursor: c = {}, places = [], known = () => 
     return end;
   };
   try {
-    const lists = listsFor(places), front = newestOf(c, lists); await read(front, 1);
+    const lists = listsFor(places), front = newestOf(c, lists, now()); await read(front, 1);
     for (let i = 0; i < P_WALK; i++) {
       const l = furtherOf(c, lists, now()); if (!l) break; const L = prog(c, l); L.walk ||= { next: l === front ? 2 : 1 };
       if (!await read(l, L.walk.next)) L.walk.next++;
@@ -493,7 +529,7 @@ export async function appleCareers({ cursor: c = {}, places = [], known = () => 
     for (const [id, j] of [...out].filter(([, j]) => !known(j.url) && wants(j.title)).slice(0, P_TEXTS)) {
       let got; try { got = appleDetail(await ask(appleRole, j.url)); }
       catch (e) { if (refused(e)) throw e; if (isGone(e)) { out.delete(id); open.splice(0, open.length, ...open.filter(x => x !== id)); } continue; } // taken down since the list was read
-      j.description = got.text; if (got.remote) j.remote = true; if (!j.postedAt && got.postedAt) Object.assign(j, { postedAt: got.postedAt, precision: got.precision });
+      j.description = got.text; j.location = joinPlaces(j.location, got.location); if (got.remote) j.remote = true; if (!j.postedAt && got.postedAt) Object.assign(j, { postedAt: got.postedAt, precision: got.precision });
     }
     const listed = new Set(open);
     for (const id of due(P_CHECKS).filter(x => !listed.has(x))) {
