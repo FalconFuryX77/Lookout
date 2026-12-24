@@ -30,12 +30,12 @@ export class NotModified extends Error {
  * GET a URL as text. Uses ETag / Last-Modified so polling every minute is cheap for
  * sources that support it (GitHub raw, many RSS servers and ATS APIs). Returns { body, changed }.
  */
-export async function getText(url, { headers = {}, timeout = 20000, conditional = true } = {}) {
+export async function getText(url, { headers = {}, timeout = 20000, conditional = true, companySite = false } = {}) { // companySite: this reads a company's own website (src/netguard.mjs)
   const cached = conditional ? httpCache.get(url) : null;
   const h = { 'user-agent': UA, 'accept-language': 'en', ...headers };
   if (cached?.etag) h['if-none-match'] = cached.etag;
   if (cached?.lastModified) h['if-modified-since'] = cached.lastModified;
-  const res = await fetch(url, { headers: h, signal: AbortSignal.timeout(timeout), redirect: 'follow' });
+  const res = await fetch(url, { headers: h, signal: AbortSignal.timeout(timeout), redirect: 'follow', ...(companySite ? { companySite } : {}) });
   if (res.status === 304 && cached) { if (cached.body != null) return { body: cached.body, changed: false, url: res.url }; throw new NotModified(url); }
   if (!res.ok) throw new HttpError(res.status, url);
   const body = await res.text();

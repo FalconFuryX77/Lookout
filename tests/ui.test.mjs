@@ -23,6 +23,7 @@ const { dir, ids } = await makeData();
   done.textFetch = { at: t, r: 'read', n: 1, via: 'smartrecruiters' }; ids.textRead = done.id;
   ids.textWait = row('Platform Engineer, Text Waiting', 'https://jobs.smartrecruiters.com/marlowedata/744000222222222', 'Category: Software').id;
   ids.textNone = row('Platform Engineer, Text Elsewhere', 'https://careers.marlowedata.example/jobs/77', 'Category: Software').id;
+  ids.amazon = st.ingest({ source: 'gh:example/list', title: 'Systems Engineer', company: 'Amazon', url: 'https://www.amazon.jobs/en/jobs/10600077/x', location: 'Bengaluru, India', description: 'Category: Software', postedAt: t, precision: 'date' }).job.id; // for the contacts of a company whose own sites are closed
   st.touch(); await st.save(); st.db?.close();
 }
 // one followed company (Sources, Watch a company), for For you's last section "From companies you follow" (R-4.6-17, D16)
@@ -1320,6 +1321,14 @@ try {
       const q = await js(`let said = ''; window.confirm = t => { said = t; return false; }; const b = document.querySelector('#srcTable [data-src="${key}"]'); b.click(); await w(600); return (b.checked ? 'ON ' : 'off ') + said.slice(0, 200);`);
       check(`careers sites: ${name} is labelled experimental and off, and its switch on the Sources screen asks first too`, x?.on === false && x.tag === 'experimental' && x.name === name && link.test(x.link) && x.note === '' && /^off .*(terms|conditions) of use/.test(q) && (await api(B, '/api/meta')).data.settings.experimental[key] === false, JSON.stringify([x, q.slice(0, 90)]));
     }
+  }
+
+  // ---------------------------------------------------------------- a company whose own websites are closed with its careers site (Amazon, its switch off)
+  {
+    await js(`location.hash = '#job:${ids.amazon}'; return 1;`); await waitFor(`/does not read Amazon/.test(document.querySelector('#contacts')?.textContent || '')`, 15000);
+    const c = await js(`const b = document.querySelector('#contacts'); const r = b?.getBoundingClientRect(); return { t: (b?.textContent || '').replace(/\\s+/g, ' ').trim(), links: [...document.querySelectorAll('#detail a[href]')].filter(a => /amazon\\.jobs/.test(a.href)).length, fits: b && b.scrollWidth <= b.clientWidth + 1 && r.width > 80 };`);
+    check('contacts of a company whose websites are closed with its careers site: the role says why in words and where the switch is; its own links still open', /^Lookout does not read Amazon’s own websites for contacts while Amazon’s careers site is switched off\. You can switch it on in Settings, Experimental sources, or open its site yourself\.$/.test(c.t) && c.links > 0 && c.fits, JSON.stringify(c));
+    await js(`document.querySelector('#cSwitch').click(); return 1;`); check('...and its button opens the switches in Settings', await waitFor(`location.hash.startsWith('#settings') && document.querySelector('#srcCard [data-exp="amazon-careers"]')?.offsetParent`, 8000), await js(`return location.hash;`));
   }
 
   // ---------------------------------------------------------------- safety, at the end so every screen has been shown

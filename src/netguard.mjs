@@ -53,18 +53,19 @@ export async function assertPublicUrl(url, lookup = h => dns.lookup(h, { all: tr
 /**
  * Wrap a fetch so every request, and every redirect hop, is checked with assertPublicUrl.
  * A caller that must reach a local server on purpose (your own ntfy server) passes { allowPrivate: true }.
- * `closed(host)` may name a site that is not to be asked now, and why.
+ * `closed(host, { companySite })` may name a site that is not to be asked now, and why; a caller reading a company's own
+ * website says so with { companySite: true }, and every redirect hop is then checked as such.
  */
 export function guardFetch(realFetch, { lookup, closed = () => '' } = {}) {
-  const check = async url => { let h = ''; try { h = new URL(url).hostname; } catch { } const why = h && closed(h); if (why) throw refuse(url, why); await assertPublicUrl(url, lookup); };
+  const check = async (url, companySite) => { let h = ''; try { h = new URL(url).hostname; } catch { } const why = h && closed(h, { companySite }); if (why) throw refuse(url, why); await assertPublicUrl(url, lookup); };
   return async function guardedFetch(input, init = {}) {
-    const { allowPrivate, ...rest } = init || {};
+    const { allowPrivate, companySite = false, ...rest } = init || {};
     if (allowPrivate) return realFetch(input, rest);
     let url = typeof input === 'string' || input instanceof URL ? String(input) : input.url;
-    if (rest.redirect === 'manual' || rest.redirect === 'error') { await check(url); return realFetch(input, rest); }
+    if (rest.redirect === 'manual' || rest.redirect === 'error') { await check(url, companySite); return realFetch(input, rest); }
     let opts = { ...rest, redirect: 'manual' };
     for (let hop = 0; hop < 10; hop++) {
-      await check(url);
+      await check(url, companySite);
       const r = await realFetch(url, opts);
       const loc = r.status >= 300 && r.status < 400 && r.status !== 304 && r.headers.get('location');
       if (!loc) return r;

@@ -31,16 +31,35 @@ export const EMPLOYER_SOURCES = new Set(['ats', 'google-careers', 'microsoft-car
 /** Was this role read from its employer's own list? */
 export const fromEmployer = job => (job?.sources || []).some(s => EMPLOYER_SOURCES.has(s.source));
 
-/** Careers sites whose terms forbid automated reading, by the switch that lets them be read (the source's own id). */
+/**
+ * Careers sites whose terms forbid automated reading, by the switch that lets them be read (the source's own id).
+ * `hosts`: the careers site. `own`: the company's other websites, which the same switch covers when Lookout reads a
+ * company's website (its contacts, its careers board). Exact on purpose: what other companies and people keep on Amazon's
+ * and Apple's services is not theirs to close (amazonaws.com, cloudfront.net, awsapps.com, amplifyapp.com; an app's or a
+ * podcast's page on apps.apple.com or podcasts.apple.com). `named`: the company as postings name it.
+ */
 export const EXPERIMENTAL_CAREERS = {
-  'amazon-careers': { name: 'Amazon careers', hosts: /(^|\.)(amazon\.jobs|atoz\.amazon|atoz\.amazon\.work)$/ },
-  'apple-careers': { name: 'Apple careers', hosts: /^jobs\.apple\.com$/ },
+  'amazon-careers': { name: 'Amazon careers', company: 'Amazon', hosts: /(^|\.)(amazon\.jobs|atoz\.amazon|atoz\.amazon\.work)$/,
+    own: /(^|\.)(amazon\.(com(\.(au|be|br|co|mx|tr))?|co\.(jp|uk|za)|ae|ca|cn|de|eg|es|fr|ie|in|it|nl|pl|sa|se|sg|science)|aboutamazon\.(com(\.(au|be|br|mx))?|co\.uk|de|es|eu|fr|in|it|jp|pl)|aws\.com|amazon)$/,
+    named: /^(amazon([ .]com)?|amazon web services( \(aws\))?|aws)(,? inc\.?)?$/i },
+  'apple-careers': { name: 'Apple careers', company: 'Apple', hosts: /^jobs\.apple\.com$/,
+    own: /^(?!(apps|books|itunes|music|podcasts|testflight|tv)\.)([\w-]+\.)*apple\.com(\.cn)?$/, named: /^apple(,? inc\.?)?$/i },
 };
-/** Why this host may not be asked now ("" when it may), given the experimental switches: every request goes by it. */
-export function closedSite(host, experimental = {}) {
-  const h = String(host || '').toLowerCase().replace(/\.$/, '');
-  for (const [k, x] of Object.entries(EXPERIMENTAL_CAREERS)) if (x.hosts.test(h) && experimental?.[k] !== true) return `${x.name}: it is an experimental source that is switched off.`;
+const plainHost = h => String(h || '').toLowerCase().replace(/\.$/, '');
+/**
+ * Why this host may not be asked now ("" when it may), given the experimental switches: every request goes by it.
+ * `companySite`: the request reads a company's own website, so that company's other websites count too.
+ */
+export function closedSite(host, experimental = {}, { companySite = false } = {}) {
+  const h = plainHost(host);
+  for (const [k, x] of Object.entries(EXPERIMENTAL_CAREERS)) if ((x.hosts.test(h) || (companySite && x.own.test(h))) && experimental?.[k] !== true) return `${x.name}: it is an experimental source that is switched off.`;
   return '';
+}
+/** In words, why a company's website is not read for contacts now: it is Amazon's or Apple's own and the switch is off. '' when it may be. */
+export function closedCompany({ website = '', name = '' } = {}, experimental = {}) {
+  let h = ''; try { h = plainHost(new URL(website).hostname); } catch { }
+  const hit = Object.entries(EXPERIMENTAL_CAREERS).find(([k, x]) => experimental?.[k] !== true && (h ? x.hosts.test(h) || x.own.test(h) : x.named.test(String(name).trim())));
+  return hit ? `Lookout does not read ${hit[1].company}’s own websites for contacts while ${hit[1].company}’s careers site is switched off.` : '';
 }
 
 const DAY = 864e5;

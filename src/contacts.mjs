@@ -34,8 +34,8 @@ export function websiteFor(job, company) {
   return '';
 }
 
-async function fetchPage(url) {
-  try { const r = await getText(url, { timeout: 9000, conditional: false, headers: { accept: 'text/html,text/plain' } }); return r.body.slice(0, 600000); } catch { return ''; }
+async function fetchPage(url, companySite = false) {
+  try { const r = await getText(url, { timeout: 9000, conditional: false, companySite, headers: { accept: 'text/html,text/plain' } }); return r.body.slice(0, 600000); } catch { return ''; }
 }
 
 async function ycFounders(slug) {
@@ -174,7 +174,7 @@ export function foundersFromPages(pages = [], company = '') {
 }
 
 /** Full discovery for one company. Returns { website, emails[], founders[], socials{}, checkedAt, pagesChecked }. */
-export async function discoverContacts(job, company = {}, { ycSite = false } = {}) { // ycSite: the experimental switch that lets YC company pages be read
+export async function discoverContacts(job, company = {}, { ycSite = false, closed = '' } = {}) { // ycSite: the experimental switch that lets YC company pages be read; closed: why the company's own website is not read now
   const website = websiteFor(job, company);
   const domain = website ? domainOf(website) : '';
   const found = new Map(); // email -> contact
@@ -191,8 +191,8 @@ export async function discoverContacts(job, company = {}, { ycSite = false } = {
   const socials = { ...(company.socials || {}) };
   for (const [k, re] of SOCIAL) if (!socials[k]) { const m = `${job.description || ''} `.match(re); if (m) socials[k] = m[0]; }
   const pagesChecked = []; let pages = [];
-  if (website) {
-    pages = await pool(PATHS, 4, async p => ({ p, url: website + p, html: await fetchPage(website + p) }));
+  if (website && !closed) {
+    pages = await pool(PATHS, 4, async p => ({ p, url: website + p, html: await fetchPage(website + p, true) }));
     for (const { url, html } of pages) {
       if (!html || html.length < 40) continue;
       pagesChecked.push(url);
@@ -220,5 +220,5 @@ export async function discoverContacts(job, company = {}, { ycSite = false } = {
   // Rank: hiring/founder addresses first, then people, then general inboxes.
   const rank = { 'Hiring': 0, 'Founders / general': 1, 'Person': 2, 'General': 3, 'Security': 4 };
   emails.sort((a, b) => (rank[a.role] ?? 5) - (rank[b.role] ?? 5));
-  return { v: 2, website, domain, emails, guesses, founders, socials, pagesChecked, checkedAt: new Date().toISOString() };
+  return { v: 2, website, domain, emails, guesses, founders, socials, pagesChecked, ...(closed ? { closed } : {}), checkedAt: new Date().toISOString() };
 }

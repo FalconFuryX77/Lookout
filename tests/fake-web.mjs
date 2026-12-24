@@ -16,6 +16,7 @@ globalThis.fetch = async (input, init) => {
   // a short link from a list leads to Amazon's or Apple's site
   if (u.hostname === 'bit.ly') return new Response(null, { status: 302, headers: { location: 'https://www.amazon.jobs/en/jobs/10600009/x' } });
   if (u.hostname === 'tinyurl.com') return new Response(null, { status: 302, headers: { location: 'https://jobs.apple.com/en-us/details/200600009/x' } });
+  if (u.hostname === 'amazonrobotics.com') return new Response(null, { status: 302, headers: { location: 'https://www.amazon.com/robotics' } }); // a company's likely address that leads to Amazon's own
   if (u.pathname === '/en/search.json') return new Response(JSON.stringify({ error: null, hits: 0, jobs: [] }), { status: 200 });
   return new Response('not here', { status: 404 });
 };

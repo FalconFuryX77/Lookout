@@ -214,7 +214,7 @@ export function agentApi(d) {
       fundingRounds: rounds,
       contacts: { emails: (c?.contacts?.emails || []).filter(e => e.confidence === 'published').map(e => ({ email: e.email, role: e.role || '', source: e.source || '', sourcePage: e.url || null })),
         founders: (c?.founders?.length ? c.founders : c?.contacts?.founders || []).map(f => ({ name: f.name, role: f.role || '', sources: (f.sources || []).map(s => ({ label: s.label, page: s.url })), check: f.caution ? 'This name may be a misreading of the page: check it.' : undefined })),
-        checkedAt: c?.contacts?.checkedAt || null, note: c?.contacts ? 'Only addresses the company published, each with the page it was read from. Lookout leaves out guessed addresses.' : 'Lookout has not read this company\'s contacts yet.' },
+        checkedAt: c?.contacts?.checkedAt || null, note: c?.contacts?.closed ? `${c.contacts.closed} The person can switch it on in Settings, Sources, Experimental sources.` : c?.contacts ? 'Only addresses the company published, each with the page it was read from. Lookout leaves out guessed addresses.' : 'Lookout has not read this company\'s contacts yet.' },
       sourceNote: 'Every fact here comes from the page named beside it. Anything not listed is not known to Lookout.',
     } };
   }

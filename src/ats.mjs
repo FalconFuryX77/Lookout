@@ -30,7 +30,7 @@ export async function detectAts(website, nameHint = '') {
   const origin = new URL(website).origin;
   for (const p of ['', '/careers', '/jobs', '/careers/', '/company/careers', '/join', '/join-us']) {
     try {
-      const r = await getText(origin + p, { timeout: 9000, conditional: false, headers: { accept: 'text/html' } });
+      const r = await getText(origin + p, { timeout: 9000, conditional: false, companySite: true, headers: { accept: 'text/html' } });
       const hit = detectInText(r.url) || detectInText(r.body);
       if (hit) return hit;
     } catch { }

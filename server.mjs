@@ -18,7 +18,7 @@ import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.
 import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
 import { AlertPacer, DEFAULT_DAILY, dailyLimit } from './src/pacing.mjs';
 import { unitKey } from './src/dedupe.mjs';
-import { APPLE_HOST, EMPLOYER_SOURCES, EXPERIMENTAL_CAREERS, MICROSOFT_HOST, careersNote, closedSite, fromEmployer, dueChecks, settleChecks } from './src/careers.mjs';
+import { APPLE_HOST, EMPLOYER_SOURCES, EXPERIMENTAL_CAREERS, MICROSOFT_HOST, careersNote, closedCompany, closedSite, fromEmployer, dueChecks, settleChecks } from './src/careers.mjs';
 import { LINKEDIN_ALERT_MAX_MIN, checkPosting, linkedinId } from './src/linkedin.mjs';
 import { readDoc, parseResume, SKILL_BOUND } from './src/resume.mjs';
 import { entriesFor } from './public/person.mjs';
@@ -81,7 +81,7 @@ const OFFLINE = process.env.LOOKOUT_OFFLINE === '1';
 // points at this computer or the local network is refused, at every redirect hop (src/netguard.mjs). So is a careers
 // site that is an experimental source, while its switch is off; `switches` gives them once the settings are read.
 let switches = () => ({});
-globalThis.fetch = guardFetch(globalThis.fetch, { closed: host => closedSite(host, switches()) });
+globalThis.fetch = guardFetch(globalThis.fetch, { closed: (host, how) => closedSite(host, switches(), how) });
 if (OFFLINE) {
   const local = u => { try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(String(u?.url || u)).hostname); } catch { return false; } };
   const realFetch = globalThis.fetch;
@@ -1051,7 +1051,7 @@ async function runDiscovery() {
     const cands = Object.values(S.companies).filter(c => !c.atsCheckedAt || (Date.now() - Date.parse(c.atsCheckedAt) > 7 * 864e5 && !c.ats))
       .map(c => ({ c, p: (fundingInfo(c)?.at ? 0 : c.isHiring ? 1 : c.yc ? 2 : 3) })).filter(x => x.p < 3).sort((a, b) => a.p - b.p).slice(0, 6);
     await pool(cands, 3, async ({ c }) => {
-      if (!c.website) c.website = await guessWebsite(c.name);
+      if (!c.website && !closedCompany(c, S.settings.experimental)) c.website = await guessWebsite(c.name);
       if (c.website) { c.domain = domainOf(c.website); c.ats = await detectAts(c.website, c.name); if (c.ats) c.atsVia = 'site'; }
       if (!c.ats && c.ycSlug && c.isHiring) c.ats = { provider: 'yc', board: c.ycSlug };
       c.atsCheckedAt = new Date().toISOString(); store.touch();
@@ -1066,14 +1066,16 @@ function queueContacts(job) { if (!contactQueue.includes(job.id)) contactQueue.p
 async function contactsFor(job, force = false) {
   const key = normCompany(job.company);
   const c = store.company(job.company) || store.upsertCompany(job.company, {});
-  if (!force && c.contacts && Date.now() - Date.parse(c.contacts.checkedAt) < 7 * 864e5) return mergeJobEmails(c.contacts, job);
+  // Amazon's and Apple's own websites are read only while their experimental switch is on; the role's contacts then say why
+  const shut = () => closedCompany({ website: websiteFor(job, c), name: c.name }, S.settings.experimental);
+  if (!force && c.contacts && !(c.contacts.closed && !shut()) && Date.now() - Date.parse(c.contacts.checkedAt) < 7 * 864e5) return mergeJobEmails(c.contacts, job);
   if (contactInFlight.has(key)) return contactInFlight.get(key);
   const p = (async () => {
-    if (!websiteFor(job, c) && !c.websiteGuessedAt) { c.website = await guessWebsite(c.name); c.websiteGuessedAt = new Date().toISOString(); }
-    return discoverContacts(job, c, { ycSite: S.settings.experimental.ycSite });
+    if (!websiteFor(job, c) && !c.websiteGuessedAt && !shut()) { c.website = await guessWebsite(c.name); c.websiteGuessedAt = new Date().toISOString(); }
+    return discoverContacts(job, c, { ycSite: S.settings.experimental.ycSite, closed: shut() });
   })().then(r => {
     c.contacts = r; if (r.website && !c.website) c.website = r.website; if (r.founders?.length) c.founders = r.founders; c.socials = r.socials;
-    if (!c.ats && !c.atsCheckedAt && r.website) detectAts(r.website, c.name).then(a => { c.ats = a; if (a) c.atsVia = 'site'; c.atsCheckedAt = new Date().toISOString(); store.touch(); }).catch(() => { });
+    if (!c.ats && !c.atsCheckedAt && r.website && !r.closed) detectAts(r.website, c.name).then(a => { c.ats = a; if (a) c.atsVia = 'site'; c.atsCheckedAt = new Date().toISOString(); store.touch(); }).catch(() => { });
     store.touch(); return mergeJobEmails(r, job);
   }).finally(() => contactInFlight.delete(key));
   contactInFlight.set(key, p); return p;

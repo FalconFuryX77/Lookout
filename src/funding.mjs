@@ -85,7 +85,7 @@ export async function guessWebsite(name) {
   const first = name.toLowerCase().split(/\s+/)[0].replace(/[^a-z0-9]/g, '');
   for (const d of tries) {
     try {
-      const r = await getText(`https://${d}`, { timeout: 7000, conditional: false, headers: { accept: 'text/html' } });
+      const r = await getText(`https://${d}`, { timeout: 7000, conditional: false, companySite: true, headers: { accept: 'text/html' } });
       const title = (r.body.match(/<title[^>]*>([^<]*)/i)?.[1] || '').toLowerCase();
       const og = (r.body.match(/property=["']og:site_name["'][^>]*content=["']([^"']+)/i)?.[1] || '').toLowerCase();
       if ((title.includes(first) || og.includes(first)) && !/(for sale|domain|parked|godaddy|namecheap|sedo|hugedomains|dan\.com)/i.test(r.body.slice(0, 5000))) return new URL(r.url).origin;
