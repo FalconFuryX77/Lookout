@@ -18,7 +18,7 @@ import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.
 import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
 import { AlertPacer, DEFAULT_DAILY, dailyLimit } from './src/pacing.mjs';
 import { unitKey } from './src/dedupe.mjs';
-import { APPLE_HOST, EMPLOYER_SOURCES, EXPERIMENTAL_CAREERS, MICROSOFT_HOST, closedSite, fromEmployer, dueChecks, settleChecks } from './src/careers.mjs';
+import { APPLE_HOST, EMPLOYER_SOURCES, EXPERIMENTAL_CAREERS, MICROSOFT_HOST, careersNote, closedSite, fromEmployer, dueChecks, settleChecks } from './src/careers.mjs';
 import { LINKEDIN_ALERT_MAX_MIN, checkPosting, linkedinId } from './src/linkedin.mjs';
 import { readDoc, parseResume, SKILL_BOUND } from './src/resume.mjs';
 import { entriesFor } from './public/person.mjs';
@@ -377,6 +377,8 @@ const ai = makeAi({ config: () => ({ key: S.settings.geminiKey, model: S.setting
 /** Every profile as the fit engine sees it; the open one's profile and alert settings live in S.settings. */
 const allProfiles = () => S.profiles.map(e => e.id === S.activeProfile ? { id: e.id, label: e.label, profile: S.settings.profile, own: S.settings, entry: e, open: true } : { id: e.id, label: e.label, profile: e.profile, own: { ...blankOwn(), ...e.own }, entry: e, open: false });
 const openProfile = () => allProfiles().find(p => p.open);
+/** The countries the people on this computer live in, then those they may also work in: the careers sites are read for these. */
+const theirCountries = () => { const all = allProfiles().map(p => p.profile || {}); return [...new Set([...all.map(p => countryName(p.country)), ...all.flatMap(p => (p.mayWorkIn || []).map(countryName))].filter(Boolean))]; };
 // The kinds of work the open profile's fit profile names (How roles are chosen), for the role window's "This is an
 // Operations role" line. Empty when nothing is known (a fit profile built by fixed rules names none).
 function workKinds() {
@@ -842,7 +844,7 @@ async function runSource(src) {
   const started = Date.now(); const bootstrapping = !st.runs; let idle = false;
   try {
     let postings;
-    try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, known: u => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.gone.has(c) || store.offScope.has(c); },
+    try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, places: theirCountries(), known: u => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.gone.has(c) || store.offScope.has(c); },
       due: EMPLOYER_SOURCES.has(src.id) ? n => dueChecks(S.jobs, src.id, st.cursor, n, { tracked: id => store.tracked(id) }) : linkedinDue,
       wants: title => !store.skipsTitle(title), host: { 'microsoft-careers': hostNote(MICROSOFT_HOST), 'apple-careers': hostNote(APPLE_HOST) }[src.id] }); }
     catch (e) { if (!e.notModified) throw e; postings = []; } // feed unchanged since last check
@@ -854,7 +856,7 @@ async function runSource(src) {
       for (const j of close) { const r = store.closeJob(j, 'employer'); if (r === 'removed') out.removed.push(j.id); else if (r === 'marked') out.updated.push(j); }
       announceClosed(out, src.id);
       idle = !!postings.idle; // the site is resting and was not asked: ask as soon as the rest is over
-      Object.assign(st, { note: postings.note, rest: postings.rest ? new Date(postings.rest).toISOString() : '', restWhy: postings.restWhy });
+      Object.assign(st, { rest: postings.rest ? new Date(postings.rest).toISOString() : '', restWhy: postings.restWhy });
     }
     // A list marking a role closed is believed only when Lookout has no employer board of its own to check;
     // LinkedIn saying a posting stopped taking applications, only for roles found on LinkedIn alone.
@@ -1114,7 +1116,7 @@ async function runInvestors() {
 }
 const publicInvestors = () => INVESTORS.map(v => { const r = S.investors[v.id] || {}; return { id: v.id, name: v.name, page: v.page || v.url, experimental: !!v.experimental, on: investorAllowed(v, S.settings.experimental) && S.settings.discover !== false, at: r.at || null, ok: r.ok !== false, error: r.error || '', companies: r.companies || 0, added: r.added || 0, lastAdded: r.lastAdded || [] }; });
 
-function publicStatus(id) { const { cursor, ...rest } = S.sourceStatus[id] || {}; return { ...rest, nextAt: nextAt[id] || null, running: running.has(id) }; }
+function publicStatus(id) { const { cursor, ...rest } = S.sourceStatus[id] || {}; const note = careersNote(id, cursor, theirCountries()); return { ...rest, ...(note ? { note } : {}), nextAt: nextAt[id] || null, running: running.has(id) }; }
 
 let scanAllRequested = false;
 async function tick() {

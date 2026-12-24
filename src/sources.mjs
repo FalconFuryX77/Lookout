@@ -198,10 +198,10 @@ async function startupJobs() {
 // The careers sites come straight from the employer, like a careers board (src/careers.mjs: EMPLOYER_SOURCES). Amazon's
 // and Apple's are experimental sources, read only while their switches are on (EXPERIMENTAL.md).
 export const JOB_SOURCES = [
-  { id: 'google-careers', name: 'Google careers', every: 1800, home: 'https://www.google.com/about/careers/applications/jobs/results?location=India&sort_by=date', trust: 'Direct from Google’s own careers site: India and remote', run: googleCareers },
-  { id: 'microsoft-careers', name: 'Microsoft careers', every: 600, home: 'https://apply.careers.microsoft.com/careers?location=India&sort_by=timestamp', trust: 'Direct from Microsoft’s own careers site: India', run: microsoftCareers },
-  { id: 'amazon-careers', name: 'Amazon careers', every: 1800, home: 'https://atoz.amazon/en-us/jobs/search', trust: 'Direct from Amazon’s own careers site: India', run: amazonCareers },
-  { id: 'apple-careers', name: 'Apple careers', every: 1800, home: 'https://jobs.apple.com/en-in/search?location=india-INDC&sort=newest', trust: 'Direct from Apple’s own careers site: India', run: appleCareers },
+  { id: 'google-careers', name: 'Google careers', every: 1800, home: 'https://www.google.com/about/careers/applications/jobs/results?sort_by=date', trust: 'Direct from Google’s own careers site: the countries in your profile, and remote roles', run: googleCareers },
+  { id: 'microsoft-careers', name: 'Microsoft careers', every: 600, home: 'https://apply.careers.microsoft.com/careers?sort_by=timestamp', trust: 'Direct from Microsoft’s own careers site: the countries in your profile', run: microsoftCareers },
+  { id: 'amazon-careers', name: 'Amazon careers', every: 1800, home: 'https://atoz.amazon/en-us/jobs/search', trust: 'Direct from Amazon’s own careers site: the countries in your profile', run: amazonCareers },
+  { id: 'apple-careers', name: 'Apple careers', every: 1800, home: 'https://jobs.apple.com/en-us/search?sort=newest', trust: 'Direct from Apple’s own careers site: the countries in your profile', run: appleCareers },
   { id: 'linkedin', name: 'LinkedIn (public job search)', every: 240, home: 'https://www.linkedin.com/jobs/search', trust: 'Public listings, read logged out. Searches are set in Settings', run: linkedin },
   { id: 'hn-hiring', name: 'HN: Who is hiring', every: 60, home: 'https://news.ycombinator.com/submitted?id=whoishiring', trust: 'Posted by the hiring company on Hacker News', run: hnWhoIsHiring },
   { id: 'hn-jobs', name: 'HN: YC job posts', every: 60, home: 'https://news.ycombinator.com/jobs', trust: 'Posted by YC companies', run: hnJobStories },

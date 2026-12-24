@@ -71,7 +71,7 @@ const US_REMOTE_STATE = /\b(?:remote|us|usa)\s*[-–,:]\s*(?:AL|AK|AZ|AR|CA|CO|C
 /** The countries one part of a location names (most name one). */
 function countriesIn(part) {
   const out = new Set();
-  const c = inferCountry(part);
+  const c = inferCountry(part); part = part.replace(/\bnew (?:south wales|mexico)\b/gi, ' '); // states, not the countries in their names
   const named = countryName(c);
   if (named) out.add(named);
   for (const [name, re] of CITY) if (re.test(part)) out.add(name);

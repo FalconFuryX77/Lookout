@@ -1294,6 +1294,11 @@ try {
 
   // ---------------------------------------------------------------- the careers sites of Google and Microsoft on the Sources screen
   {
+    const profileNow = (await api(B, '/api/meta')).data.settings.profile; const live = p => api(B, '/api/settings', { profile: { ...profileNow, ...p } });
+    const lines = async () => { const s = (await api(B, '/api/meta')).data.sources; return ['google-careers', 'microsoft-careers'].map(id => s.find(x => x.id === id)?.note || ''); };
+    await live({ country: '', mayWorkIn: [] }); const nowhere = await lines(); await live({ country: 'India', mayWorkIn: ['Germany'] }); const two = await lines(); await live({ country: 'India', mayWorkIn: [] });
+    check('careers sites: with no country in the profile the rows say only the newest roles worldwide are read, and how to change that', nowhere.every(t => /No profile names a country, so only the newest roles worldwide are read, one page of them\. Add the country you live in/.test(t)) && /worldwide 20 of 2,484/.test(nowhere[0]), JSON.stringify(nowhere));
+    check('careers sites: a country added to the profile shows in both rows at once as not read yet, with no restart', two.every(t => /Not read yet: Germany\./.test(t)) && /India 20 of 230/.test(two[0]) && /India \(192 roles, /.test(two[1]), JSON.stringify(two));
     await js(`location.hash = '#sources'; return 1;`); await waitFor(`document.querySelector('#srcTable [data-src="microsoft-careers"]')`, 15000);
     const ROW = `const row = id => { const r = document.querySelector('#srcTable [data-src="' + id + '"]')?.closest('tr'); return r && { on: r.querySelector('input').checked, link: r.querySelector('td a')?.getAttribute('href') || '', name: r.querySelector('td a')?.textContent, state: r.querySelector('.state')?.textContent, why: r.querySelector('.state')?.title || '', note: r.querySelector('.src-note')?.textContent || '', inputs: r.querySelectorAll('input,button').length }; };`;
     const cs = await js(`${ROW} return { g: row('google-careers'), m: row('microsoft-careers'), notes: document.querySelectorAll('#srcTable .src-note').length };`);

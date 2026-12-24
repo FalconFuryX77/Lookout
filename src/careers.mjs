@@ -16,8 +16,14 @@
 // Every request carries Lookout's own name. Nothing is signed in to, and a bot check is the answer: it is reported and
 // the site is left alone, never worked around.
 //
+// Every profile on this computer shares one pool of roles, so a site is read for every country a profile names: the one
+// the person lives in and those they may also work in (`places`, asked for at every pass, so a change needs no restart).
+// More countries do not mean more requests: their lists take turns within the same limits.
+//
 // No list shows every open role on each read, so a role missing from it says nothing. Instead a stored role that no
-// list has shown for a day has its own page looked at (dueChecks), and it is closed when that page no longer has it.
+// list has shown for a day has its own page looked at (dueChecks), and it is closed when that page no longer has it. So
+// a role in a country no profile names any more is not closed for that: its own page still answers.
+import { ISO3, theCountry } from './countries.mjs';
 import { getText, htmlToText, precisionOf, sleep, toIso } from './util.mjs';
 
 /** Sources that are the employer's own word: its careers board (ats) or its own careers site. */
@@ -56,10 +62,10 @@ function rest(c, e, { first, most, same = 1 }, now) {
   c.why = e.check ? 'asked for a browser check' : e.moved ? 'no longer gives its list at the address Lookout reads' : e.status === 429 ? 'asked Lookout to slow down' : `refused the read (HTTP ${e.status})`;
 }
 const restWords = (who, c) => `${who} ${c.why}, so Lookout leaves it alone until ${clock(c.pauseUntil)}.`;
-/** What a pass gives back: the postings, plus what the scanner needs to close roles and to word the Sources page. */
-const result = (list, { open = [], gone = [], note = '', who, c, now, problem = '' }) => {
+/** What a pass gives back: the postings, plus what the scanner needs to close roles and to say that a site is resting. */
+const result = (list, { open = [], gone = [], who, c, now, problem = '' }) => {
   const resting = c.pauseUntil > now;
-  return Object.assign(list, { openIds: [...new Set(open)], goneIds: [...new Set(gone)], note, rest: resting ? c.pauseUntil : 0, restWhy: resting ? restWords(who, c) : '', problem });
+  return Object.assign(list, { openIds: [...new Set(open)], goneIds: [...new Set(gone)], rest: resting ? c.pauseUntil : 0, restWhy: resting ? restWords(who, c) : '', problem });
 };
 /** A page as text; a bot check served as an ordinary page is a refusal too (`looksRight` tells the expected page). */
 async function page(url, looksRight, accept) {
@@ -70,20 +76,62 @@ async function page(url, looksRight, accept) {
   return body;
 }
 
+// ---------------------------------------------------------------- the lists a site is read by
+// One for each country. What is known of a list (how far it was read, and when) is kept in the source's cursor under its
+// key, and stays there when no profile names the country any more. With no country in any profile there is one list in
+// place of the countries': the newest roles anywhere, its first page only.
+const WORLD = { key: 'world', name: 'worldwide' };
+const listsFor = places => (places.length ? places.map(p => ({ key: p, name: p, place: p })) : [WORLD]);
+const prog = (c, l) => (c.lists ||= {})[l.key] ||= {};
+/** Of these lists, the one whose `mark` is lowest (one never marked comes first), so that they take turns. */
+const lowest = (c, lists, mark) => lists.reduce((a, b) => (!a || (prog(c, b)[mark] || 0) < (prog(c, a)[mark] || 0) ? b : a), null);
+/** The list whose newest page is read next. */
+const newestOf = (c, lists) => lowest(c, lists, 'at');
+/** The list to read further down next, or null: one that is part-way, or was not read whole for a day. */
+function furtherOf(c, lists, now) {
+  const l = lowest(c, lists.filter(x => x !== WORLD && (prog(c, x).walk || now - (prog(c, x).fullAt || 0) > DAY)), 'went');
+  if (l) prog(c, l).went = c.went = (c.went || 0) + 1;
+  return l;
+}
+/** Before there was a list for each country there was one, India's: its progress goes on under that name. */
+function carryOver(c) {
+  if (c.lists) return; const L = {}; for (const k of ['count', 'walk', 'fullAt', 'ids', 'last', 'missedAt']) { if (c[k]) L[k] = c[k]; delete c[k]; }
+  delete c.shown; c.lists = Object.keys(L).length ? { India: L } : {};
+}
+const NO_COUNTRY = 'No profile names a country, so only the newest roles worldwide are read, one page of them. Add the country you live in to your profile, and that country’s roles are read.';
+/** The Sources page's words for how far each list has come. `most`: the site gives out no more than this of one list. */
+function listWords(who, c, places, { unit = 'roles', back = '', most = Infinity } = {}) {
+  if (!places.length) return NO_COUNTRY;
+  const full = [], part = [], none = [], wait = [];
+  for (const l of listsFor(places)) {
+    const L = prog(c, l), over = L.count >= most;
+    if (L.count === undefined) wait.push(l.name); else if (!L.count) none.push(theCountry(l.name));
+    else if (L.fullAt) full.push(`${l.name} (${over ? `the first ${n(most)} ${unit}, the most ${who} gives out` : `${n(L.count)} ${unit}`}, ${dayOf(L.fullAt)})`);
+    else part.push(`${l.name} (about ${n(Math.min(L.read || 0, L.count))} of ${over ? `more than ${n(most)}` : n(L.count)} ${unit})`);
+  }
+  return [full.length && `Read whole${back}: ${full.join(', ')}.`, part.length && `Still being read, newest first: ${part.join(', ')}.`,
+    none.length && `${who} lists no roles in ${none.join(', ')}.`, wait.length && `Not read yet: ${wait.join(', ')}.`].filter(Boolean).join(' ');
+}
+
 // ---------------------------------------------------------------- Google
 const G_ROLES = 'https://www.google.com/about/careers/applications/jobs/results';
 export const googleUrl = id => `${G_ROLES}/${id}`;
 /** The number of a Google role in its link, with or without the words after it; null for any other link. */
 export const googleId = url => String(url || '').match(/^https?:\/\/(?:www\.)?(?:google\.com\/about\/careers\/applications|careers\.google\.com)\/jobs\/results\/(\d{6,})/i)?.[1] || null;
-// The first is read on every pass: any new role in India shows up there. The others reach roles older than its newest
-// 20, and roles outside India, and change slowly: every WIDE_EVERY passes, and at once when the first one overflowed.
-export const GOOGLE_SEARCHES = [
-  { key: 'india', name: 'India', q: 'location=India&sort_by=date' },
-  { key: 'intern', name: 'internships in India', q: 'location=India&target_level=INTERN_AND_APPRENTICE&sort_by=date' },
-  { key: 'early', name: 'early career in India', q: 'location=India&target_level=EARLY&sort_by=date' },
-  { key: 'remote', name: 'remote anywhere', q: 'has_remote=true&sort_by=date' },
-];
-const WIDE_EVERY = 6, G_PAUSE = 4000, G_CHECKS = 2;
+const WIDE_EVERY = 6, G_WIDE = 3, G_PAUSE = 4000, G_CHECKS = 2;
+/**
+ * Google's searches for these countries. `first`: the newest roles of each, one country a pass, in turn. `wide`: these
+ * reach roles older than a country's newest 20, and remote ones anywhere, and change slowly, so up to G_WIDE of them are
+ * read every WIDE_EVERY passes, and at once when they were never read or when more than 20 went up in their country.
+ */
+export function googleSearches(places = []) {
+  const at = p => `location=${encodeURIComponent(p)}&`; const one = (key, name, q, place) => ({ key, name, place, q: `${q}sort_by=date` });
+  return {
+    first: places.length ? places.map(p => one(p, p, at(p), p)) : [one(WORLD.key, WORLD.name, '')],
+    wide: [...places.flatMap(p => [one(`${p}:intern`, `internships in ${theCountry(p)}`, `${at(p)}target_level=INTERN_AND_APPRENTICE&`, p), one(`${p}:early`, `early career in ${theCountry(p)}`, `${at(p)}target_level=EARLY&`, p)]),
+      one('remote', 'remote anywhere', 'has_remote=true&')],
+  };
+}
 const G_REST = { first: 6 * 36e5, most: 24 * 36e5 };
 // The level Google shows on each role ("Early", "Mid", "Advanced", "Director+", "Intern & Apprentice"), in words the
 // level reader knows. A role without one gets none.
@@ -130,29 +178,36 @@ export function googleOpen(html, id) {
   return String(d[0]?.[0] || '') === String(id) ? true : null;
 }
 /** The Sources page's words for what these searches show and what they cannot. */
-export function googleNote(c) {
-  const rows = GOOGLE_SEARCHES.filter(s => c.shown?.[s.key]).map(s => `${s.name} ${n(c.shown[s.key][0])} of ${n(c.shown[s.key][1])}`);
-  if (!rows.length) return '';
-  const missed = c.missedAt && Date.now() - c.missedAt < 14 * DAY ? ` On ${dayOf(c.missedAt)} more than 20 had gone up in India since the read before, so some were missed.` : '';
-  return `Google’s rules for automated readers do not allow turning the pages of its job search, so each search gives its newest 20 roles only: ${rows.join(', ')}.${missed}`;
+export function googleNote(c, places = []) {
+  const { first, wide } = googleSearches(places), shown = s => prog(c, s).shown;
+  const rows = [...first, ...wide].filter(s => shown(s)?.[1]).map(s => `${s.name} ${n(shown(s)[0])} of ${n(shown(s)[1])}`);
+  const none = first.filter(s => s.place && shown(s) && !shown(s)[1]), wait = first.filter(s => s.place && !shown(s));
+  const missed = first.filter(s => Date.now() - (prog(c, s).missedAt || 0) < 14 * DAY).map(s => `On ${dayOf(prog(c, s).missedAt)} more than 20 had gone up ${s.place ? `in ${theCountry(s.place)}` : s.name} since the read before, so some were missed.`);
+  return [!places.length && NO_COUNTRY, rows.length && `Google’s rules for automated readers do not allow turning the pages of its job search, so each search gives its newest 20 roles only: ${rows.join(', ')}.`,
+    none.length && `Google lists no roles in ${none.map(s => theCountry(s.place)).join(', ')}.`, wait.length && `Not read yet: ${wait.map(s => s.place).join(', ')}.`, ...missed].filter(Boolean).join(' ');
 }
 
-export async function googleCareers({ cursor: c = {}, due = () => [], pause = G_PAUSE, now = Date.now } = {}) {
-  const who = 'Google'; const out = new Map(), open = [], gone = []; let problem = '';
-  const done = () => result([...out.values()], { open, gone, note: googleNote(c), who, c, now: now(), problem });
+export async function googleCareers({ cursor: c = {}, places = [], due = () => [], pause = G_PAUSE, now = Date.now } = {}) {
+  const who = 'Google'; const out = new Map(), open = [], gone = []; let problem = ''; carryOver(c);
+  const done = () => result([...out.values()], { open, gone, who, c, now: now(), problem });
   if (c.pauseUntil > now()) return Object.assign(done(), { idle: true }); // still resting: nothing was asked
-  c.pass = (c.pass || 0) + 1; c.shown ||= {};
+  c.pass = (c.pass || 0) + 1; const { first, wide } = googleSearches(places);
   const read = async s => {
     const r = parseGoogleList(await page(`${G_ROLES}?${s.q}`, looksGoogle, 'text/html'));
-    for (const j of r.jobs) { const had = out.get(j.url); if (!had) out.set(j.url, j); open.push(googleId(j.url)); }
-    c.shown[s.key] = [r.jobs.length, Math.max(r.total, r.jobs.length)]; return r;
+    for (const j of r.jobs) { if (!out.has(j.url)) out.set(j.url, j); open.push(googleId(j.url)); }
+    Object.assign(prog(c, s), { at: now(), shown: [r.jobs.length, Math.max(r.total, r.jobs.length)] }); return r;
   };
   try {
-    const first = await read(GOOGLE_SEARCHES[0]); const ids = first.jobs.map(j => googleId(j.url));
-    const overflow = !!c.last?.length && first.total > first.jobs.length && ids.length > 0 && !ids.some(id => c.last.includes(id));
-    if (overflow) c.missedAt = now();
-    if (ids.length) c.last = ids;
-    if (overflow || c.pass % WIDE_EVERY === 1) for (const s of GOOGLE_SEARCHES.slice(1)) { await sleep(pause); await read(s); }
+    const s = lowest(c, first, 'at'), L = prog(c, s), r = await read(s), ids = r.jobs.map(j => googleId(j.url));
+    const overflow = !!L.last?.length && r.total > ids.length && ids.length > 0 && !ids.some(id => L.last.includes(id));
+    if (overflow) L.missedAt = now();
+    if (ids.length) L.last = ids;
+    // (a country whose roles all fit in its first search has no others to reach)
+    const more = wide.filter(w => !w.place || !prog(c, { key: w.place }).shown || prog(c, { key: w.place }).shown[1] > prog(c, { key: w.place }).shown[0]);
+    let next = more.filter(w => !prog(c, w).at || (overflow && w.place === s.place));
+    if (!next.length && c.pass - (c.wide || 0) >= WIDE_EVERY) next = more;
+    next = next.sort((a, b) => (prog(c, a).at || 0) - (prog(c, b).at || 0)).slice(0, G_WIDE); if (next.length) c.wide = c.pass;
+    for (const w of next) { await sleep(pause); await read(w); }
     const listed = new Set(open);
     for (const id of due(G_CHECKS).filter(x => !listed.has(x))) {
       await sleep(pause);
@@ -174,7 +229,7 @@ export const microsoftUrl = id => `${M_SITE}/careers/job/${id}`;
 export const microsoftId = url => String(url || '').match(/^https?:\/\/apply\.careers\.microsoft\.com\/careers\/job\/(\d{6,})/i)?.[1] || null;
 /** The address that gives one role's text (the full-text reader asks it too, src/fulltext.mjs). */
 export const microsoftApi = id => `${M_SITE}/api/pcsx/position_details?position_id=${id}&domain=microsoft.com&hl=en`;
-const microsoftList = start => `${M_SITE}/api/pcsx/search?domain=microsoft.com&query=&location=India&start=${start}&sort_by=timestamp`;
+const microsoftList = (l, start) => `${M_SITE}/api/pcsx/search?domain=microsoft.com&query=&${l.place ? `location=${encodeURIComponent(l.place)}&` : ''}start=${start}&sort_by=timestamp`;
 const M_SIZE = 10;
 const M_STEP = 8;                            // the next page starts two roles early: a role taken down meanwhile moves the rest up
 const M_PAUSE = 20e3, M_TEXTS = 1, M_CHECKS = 1, M_IDS = 1500; // three requests a pass at most (a pass every ten minutes)
@@ -191,11 +246,15 @@ export function microsoftPlace(s = '') {
   const parts = String(s).split(',').map(x => x.trim()).filter(Boolean); const real = parts.filter(x => !/^multiple locations$/i.test(x));
   return `${[...new Set(real)].reverse().join(', ')}${real.length && real.length < parts.length ? ' (multiple locations)' : ''}`;
 }
-/** When a role went up. Midnight in India or UTC is a day written as a time, so it counts as a day (R-4.1-18). */
+/**
+ * When a role went up. A time on the exact hour or half hour is midnight somewhere: a day written as a time, so it counts as
+ * that day, not as a minute (R-4.1-18). Seen: 18:30 UTC (midnight in India) and 08:00 UTC (midnight in Redmond).
+ */
 export function microsoftPosted(ts) {
   const s = Number(ts); if (!(s > 0)) return { postedAt: null, precision: 'unknown' };
-  if (s % 86400 === 66600) return { postedAt: `${new Date((s + 19800) * 1000).toISOString().slice(0, 10)}T00:00:00.000Z`, precision: 'date' }; // 18:30 UTC: midnight in India
-  return { postedAt: toIso(s), precision: precisionOf(s) };
+  if (s % 1800) return { postedAt: toIso(s), precision: precisionOf(s) };
+  const ahead = (86400 - (s % 86400)) % 86400; // how far ahead of UTC it is midnight there; past 13 hours it is behind instead
+  return { postedAt: `${new Date((s + (ahead > 13 * 3600 ? ahead - 86400 : ahead)) * 1000).toISOString().slice(0, 10)}T00:00:00.000Z`, precision: 'date' };
 }
 /** One role of Microsoft's list as a posting (without its text), or null when it lacks its number or title. */
 export function microsoftPosting(p) {
@@ -213,44 +272,43 @@ export function microsoftDetail(d) {
   return { text: text && site ? `${text}\n\nWork site: ${site}` : text, remote: /\bremote\b/i.test(site) || undefined, typeHint: list(x.efcustomTextEmploymentType), location: (x.locations || []).map(microsoftPlace).filter(Boolean).join('; ') };
 }
 /** The Sources page's words for how far the slow read has come. */
-export function microsoftNote(c) {
-  if (!c.count) return '';
-  const how = 'Microsoft limits how fast its list may be read, so Lookout reads one page of 10 at a time.';
-  const w = c.walk;
-  if (!c.fullAt) return `${how} India: about ${n(Math.min((w?.next || M_STEP) - M_STEP + M_SIZE, c.count))} of ${n(c.count)} roles read so far, newest first.`;
-  return `${how} India: ${n(c.count)} roles. The newest are read first; the whole list, back to ${KEEP_DAYS} days ago, was last read on ${dayOf(c.fullAt)}.`;
-}
+export const microsoftNote = (c, places = []) => `Microsoft limits how fast its lists may be read, so Lookout reads one page of 10 at a time. ${listWords('Microsoft', c, places, { back: ` back to ${KEEP_DAYS} days ago` })}`;
 
 /**
- * One page of the list a pass, newest first, asked for once more if it is refused. Once a day every other pass (three
- * in four the first time) carries on down the list (`walk`) until its end or roles older than Lookout keeps, which finds
- * anything missed and shows what is still open; a shorter walk follows when the newest page's last role was new. `wants(title)` says whether a role's text
- * is worth asking for: one new role's is read in the pass, and the others keep their place in the full-text reader's
- * queue. `host` is that reader's note on this site ({ last, restUntil }): a refusal to one rests both.
+ * One page of one list a pass, newest first, asked for once more if it is refused; the countries take turns. Once a day
+ * every other pass (three in four while a list was never read whole) carries on down a list (`walk`) until its end or roles
+ * older than Lookout keeps, which finds anything missed and shows what is still open; a shorter walk follows when the
+ * newest page's last role was new. `wants(title)` says whether a role's text is worth asking for: one new role's is read in
+ * the pass, and the others keep their place in the full-text reader's queue. `host` is that reader's note on this site
+ * ({ last, restUntil }): a refusal to one rests both.
  */
-export async function microsoftCareers({ cursor: c = {}, known = () => false, due = () => [], wants = () => true, host = {}, pause = M_PAUSE, again = M_AGAIN, now = Date.now } = {}) {
-  const who = 'Microsoft'; const out = [], open = [], gone = []; let problem = '';
-  const done = () => result(out, { open, gone, note: microsoftNote(c), who, c, now: now(), problem });
+export async function microsoftCareers({ cursor: c = {}, places = [], known = () => false, due = () => [], wants = () => true, host = {}, pause = M_PAUSE, again = M_AGAIN, now = Date.now } = {}) {
+  const who = 'Microsoft'; const out = [], open = [], gone = []; let problem = ''; carryOver(c);
+  const done = () => result(out, { open, gone, who, c, now: now(), problem });
   if (host.restUntil > now() && !(c.pauseUntil >= host.restUntil)) { c.pauseUntil = host.restUntil; c.why = 'did not answer or refused when asked for a role’s text'; }
   if (c.pauseUntil > now()) return Object.assign(done(), { idle: true }); // still resting: nothing was asked
   const ask = async url => { host.last = now(); return microsoftJson(url); };
-  c.pass = (c.pass || 0) + 1; c.ids ||= [];
-  const walking = !!c.walk && (c.fullAt ? c.pass % 2 === 0 : c.pass % 4 !== 1); const start = walking ? c.walk.next : 0;
+  c.pass = (c.pass || 0) + 1; const lists = listsFor(places);
+  const all = l => l === WORLD || prog(c, l).fullAt, turn = lists.every(l => prog(c, l).at) && (lists.every(all) ? c.pass % 2 === 0 : c.pass % 4 !== 1);
+  const further = turn ? furtherOf(c, lists, now()) : null, l = further || newestOf(c, lists), L = prog(c, l); L.ids ||= [];
+  if (further) L.walk ||= { next: 0, all: true };
+  const start = further ? L.walk.next : 0;
   try {
-    let d; try { d = await ask(microsoftList(start)); } catch (e) { if (e?.status !== 429) throw e; await sleep(again); d = await ask(microsoftList(start)); }
+    let d; try { d = await ask(microsoftList(l, start)); } catch (e) { if (e?.status !== 429) throw e; await sleep(again); d = await ask(microsoftList(l, start)); }
     d = d?.data;
     if (!Array.isArray(d?.positions) || !Number.isFinite(d.count)) throw new Error('Microsoft sent an answer Lookout does not understand; nothing was changed');
-    c.refusals = 0; c.count = d.count;
+    c.refusals = 0; L.count = d.count; if (!start) L.at = now(); if (!L.fullAt) L.read = Math.max(L.read || 0, start + d.positions.length);
     const page = d.positions.map(microsoftPosting).filter(Boolean); const ids = page.map(p => microsoftId(p.url)); open.push(...ids); out.push(...page);
-    const had = new Set(c.ids); const fresh = ids.filter(id => !had.has(id));
+    const had = new Set(L.ids); const fresh = ids.filter(id => !had.has(id));
     const more = start + d.positions.length < d.count && d.positions.length > 0;
     const old = page.length > 0 && page.every(p => p.postedAt && now() - Date.parse(p.postedAt) > KEEP_DAYS * DAY);
     const end = !more || old, unseen = ids.length > 0 && !had.has(ids.at(-1)); // the page's last role is new: more may follow
-    if (walking) { if (end || (!c.walk.all && !unseen)) { if (end) c.fullAt = now(); c.walk = null; } else c.walk.next = start + M_STEP; }
-    else if (end) c.fullAt = now();
-    else if (!c.walk?.all && now() - (c.fullAt || 0) > DAY) c.walk = { next: M_STEP, all: true };
-    else if (!c.walk && unseen) c.walk = { next: M_STEP };
-    c.ids = [...fresh, ...c.ids].slice(0, M_IDS);
+    if (l === WORLD) L.walk = null; // the newest page only
+    else if (further) { if (end || (!L.walk.all && !unseen)) { if (end) L.fullAt = now(); L.walk = null; } else L.walk.next = start + M_STEP; }
+    else if (end) L.fullAt = now();
+    else if (!L.walk?.all && now() - (L.fullAt || 0) > DAY) L.walk = { next: M_STEP, all: true };
+    else if (!L.walk && unseen) L.walk = { next: M_STEP };
+    L.ids = [...fresh, ...L.ids].slice(0, M_IDS);
     for (const p of page.filter(p => !known(p.url) && wants(p.title)).slice(0, M_TEXTS)) {
       await sleep(pause);
       let got; try { got = microsoftDetail(await ask(microsoftApi(microsoftId(p.url)))); }
@@ -284,7 +342,8 @@ export const amazonId = url => String(url || '').match(/^https?:\/\/(?:(?:www\.)
 const A_SIZE = 100, A_STEP = 95, A_WALK = 4;  // up to five pages a pass, each starting five roles early (see M_STEP)
 const A_PAUSE = 10e3, A_CHECKS = 50;          // and one request that asks after up to 50 roles by number
 const A_REST = { first: 6 * 36e5, most: 24 * 36e5 };
-const amazonList = start => `${A_LIST}?normalized_country_code[]=IND&result_limit=${A_SIZE}&offset=${start}&sort=recent`;
+const A_MOST = 1e4;                            // the site gives out no more than this of one list, however long it is
+const amazonList = (l, start) => `${A_LIST}?${l.place ? `normalized_country_code[]=${ISO3[l.place]}&` : ''}result_limit=${A_SIZE}&offset=${start}&sort=recent`;
 const amazonAsk = ids => `${A_LIST}?${ids.map(id => `job_id_icims[]=${id}&`).join('')}result_limit=${A_SIZE}`;
 async function amazonJson(url) {
   const moved = () => Object.assign(new Error('Amazon no longer gives its list at the address Lookout reads'), { moved: true });
@@ -311,29 +370,27 @@ export function amazonPosting(j) {
     postedAt: Number.isFinite(day) ? new Date(day).toISOString() : null, precision: Number.isFinite(day) ? 'date' : 'unknown',
   };
 }
-/** The Sources page's words for how much of Amazon's list has been read. */
-export function amazonNote(c) {
-  if (!c.count) return '';
-  if (!c.fullAt) return `India: about ${n(Math.min((c.walk?.next || A_STEP) - A_STEP + A_SIZE, c.count))} of ${n(c.count)} roles read so far.`;
-  return `India: ${n(c.count)} roles. The first ${A_SIZE}, mostly the newest, are read each time; the whole list was last read on ${dayOf(c.fullAt)}.`;
-}
-/** The first page of the list each pass, and once a day the rest of it (`walk`), a few pages a pass. */
-export async function amazonCareers({ cursor: c = {}, due = () => [], pause = A_PAUSE, now = Date.now } = {}) {
-  const who = 'Amazon'; const out = new Map(), open = [], gone = []; let problem = '';
-  const done = () => result([...out.values()], { open, gone, note: amazonNote(c), who, c, now: now(), problem });
+/** The Sources page's words for how much of Amazon's lists has been read. */
+export const amazonNote = (c, places = []) => listWords('Amazon', c, places, { most: A_MOST });
+/** The first page of one list each pass, the countries in turn, and once a day the rest of each (`walk`), a few pages a pass. */
+export async function amazonCareers({ cursor: c = {}, places = [], due = () => [], pause = A_PAUSE, now = Date.now } = {}) {
+  const who = 'Amazon'; const out = new Map(), open = [], gone = []; let problem = ''; carryOver(c);
+  const done = () => result([...out.values()], { open, gone, who, c, now: now(), problem });
   if (c.pauseUntil > now()) return Object.assign(done(), { idle: true }); // still resting: nothing was asked
-  const read = async start => {
-    const d = await amazonJson(amazonList(start)); const rows = d.jobs.map(amazonPosting).filter(Boolean);
+  const read = async (l, start) => {
+    const L = prog(c, l), d = await amazonJson(amazonList(l, start)); const rows = d.jobs.map(amazonPosting).filter(Boolean);
     if (d.jobs.length && !rows.length) throw new Error('Amazon sent an answer Lookout does not understand; nothing was changed');
     for (const j of rows) { out.set(j.url, j); open.push(amazonId(j.url)); }
-    c.count = d.hits; return !d.jobs.length || start + d.jobs.length >= d.hits; // was that the end of the list?
+    L.count = d.hits; if (!start) L.at = now(); if (!L.fullAt) L.read = Math.max(L.read || 0, start + d.jobs.length);
+    const end = l !== WORLD && (!d.jobs.length || start + d.jobs.length >= d.hits || start + A_STEP + A_SIZE > A_MOST); // was that the end of the list?
+    if (end) Object.assign(L, { fullAt: now(), walk: null });
+    return end;
   };
   try {
-    if (await read(0)) { c.fullAt = now(); c.walk = null; }
-    else if (!c.walk && now() - (c.fullAt || 0) > DAY) c.walk = { next: A_STEP };
-    for (let i = 0; c.walk && i < A_WALK; i++) {
-      await sleep(pause);
-      if (await read(c.walk.next)) { c.fullAt = now(); c.walk = null; } else c.walk.next += A_STEP;
+    const lists = listsFor(places), front = newestOf(c, lists); await read(front, 0);
+    for (let i = 0; i < A_WALK; i++) {
+      const l = furtherOf(c, lists, now()); if (!l) break; const L = prog(c, l); L.walk ||= { next: l === front ? A_STEP : 0 };
+      await sleep(pause); if (!await read(l, L.walk.next)) L.walk.next += A_STEP;
     }
     const listed = new Set(open), ask = due(A_CHECKS).filter(id => !listed.has(id)), sure = open[0];
     if (ask.length && sure) { // asked together with a role just seen open: without that one in it, the answer is not believed
@@ -351,12 +408,14 @@ export async function amazonCareers({ cursor: c = {}, due = () => [], pause = A_
 // ---------------------------------------------------------------- Apple (experimental)
 // Its pages carry their data inside them: the list 20 roles a page with only the start of each text, a role's own page
 // with all of it.
-const P_SITE = 'https://jobs.apple.com/en-in';
+const P_SITE = 'https://jobs.apple.com/en-us'; // its English pages; every country's roles are on them
 export const APPLE_HOST = 'jobs.apple.com';
 export const appleId = url => String(url || '').match(/^https?:\/\/jobs\.apple\.com\/[a-z]{2}-[a-z]{2,4}\/details\/(\d{6,})/i)?.[1] || null;
 /** A role's page. The site's own links add the place's code and the title; the number alone is sent on to that page. */
 export const appleUrl = (id, ref = '', slug = '') => `${P_SITE}/details/${/^\d+-\d+$/.test(ref) ? ref : id}${/^[\w-]+$/.test(slug) ? `/${slug}` : ''}`;
-const appleList = p => `${P_SITE}/search?location=india-INDC&sort=newest&page=${p}`;
+// A country is asked for by name and code: its three letters, and a C after them where a city already has those ("IND" is
+// Indianapolis, so India is "INDC"). The page says which place it understood, so a wrong one is noticed and the other tried.
+const appleList = (l, code, p) => `${P_SITE}/search?${l.place ? `location=${l.place.toLowerCase().replace(/ /g, '-')}-${code}&` : ''}sort=newest&page=${p}`;
 const P_SIZE = 20, P_WALK = 2, P_TEXTS = 3, P_CHECKS = 1, P_PAUSE = 20e3; // up to seven requests a pass (a pass every 30 minutes)
 const P_REST = { first: 6 * 36e5, most: 24 * 36e5 };
 const P_DATA = 'window.__staticRouterHydrationData = JSON.parse(';
@@ -396,35 +455,41 @@ export function appleDetail(x) {
     location: applePlaces(x?.locations), remote: x?.homeOffice === true || undefined, ...applePosted(x?.managedPipelineRole ? dates[0] : x?.postDateInGMT),
   };
 }
-/** The Sources page's words for how much of Apple's list has been read. */
-export function appleNote(c) {
-  if (!c.count) return '';
-  if (!c.fullAt) return `India: about ${n(Math.min(((c.walk?.next || 2) - 1) * P_SIZE, c.count))} of ${n(c.count)} roles read so far, newest first.`;
-  return `India: ${n(c.count)} roles. The first ${P_SIZE}, mostly the newest, are read each time; the whole list, back to ${KEEP_DAYS} days ago, was last read on ${dayOf(c.fullAt)}.`;
-}
+/** The Sources page's words for how much of Apple's lists has been read. */
+export const appleNote = (c, places = []) => [listWords('Apple', c, places, { unit: 'entries', back: ` back to ${KEEP_DAYS} days ago` }), places.length && 'Apple lists a role once for each of its places.'].filter(Boolean).join(' ');
 /**
- * The first page of the list each pass, and once a day the rest of it (`walk`), two pages a pass, to its end or to roles
- * older than Lookout keeps. New roles worth it (`wants`) have their text read, a few a pass; the others keep their place in
+ * The first page of one list each pass, the countries in turn, and once a day the rest of each (`walk`), two pages a pass,
+ * to its end or to roles older than Lookout keeps. New roles worth it (`wants`) have their text read, a few a pass; the others keep their place in
  * the full-text reader's queue. `host` is that reader's note on this site: a refusal to one rests both.
  */
-export async function appleCareers({ cursor: c = {}, known = () => false, due = () => [], wants = () => true, host = {}, pause = P_PAUSE, now = Date.now } = {}) {
-  const who = 'Apple'; const out = new Map(), open = [], gone = []; let problem = '', asked = 0;
-  const done = () => result([...out.values()], { open, gone, note: appleNote(c), who, c, now: now(), problem });
+export async function appleCareers({ cursor: c = {}, places = [], known = () => false, due = () => [], wants = () => true, host = {}, pause = P_PAUSE, now = Date.now } = {}) {
+  const who = 'Apple'; const out = new Map(), open = [], gone = []; let problem = '', asked = 0; carryOver(c);
+  const done = () => result([...out.values()], { open, gone, who, c, now: now(), problem });
   if (host.restUntil > now() && !(c.pauseUntil >= host.restUntil)) { c.pauseUntil = host.restUntil; c.why = 'did not answer or refused when asked for a role’s text'; }
   if (c.pauseUntil > now()) return Object.assign(done(), { idle: true }); // still resting: nothing was asked
   const ask = async (get, url) => { if (asked++) await sleep(pause); host.last = now(); return get(url); };
-  const read = async p => {
-    let d; try { d = (await ask(applePage, appleList(p))).search; } catch (e) { throw isGone(e) ? Object.assign(new Error('Apple no longer gives its list at the address Lookout reads'), { moved: true }) : e; }
+  const read = async (l, p) => {
+    const L = prog(c, l), codes = c.codes ||= {}, code = l.place && (codes[l.place] ||= ISO3[l.place]);
+    let d; try { d = (await ask(applePage, appleList(l, code, p))).search; } catch (e) { throw isGone(e) ? Object.assign(new Error('Apple no longer gives its list at the address Lookout reads'), { moved: true }) : e; }
     const rows = Array.isArray(d?.searchResults) ? d.searchResults : null, page = (rows || []).map(applePosting).filter(Boolean);
     if (!rows || !Number.isFinite(d.totalRecords) || (rows.length && !page.length)) throw new Error('Apple sent an answer Lookout does not understand; nothing was changed');
+    if (l.place && !(d.filters?.locations || []).some(x => x.code === code && x.level === 1)) { // the page is about another place, or everywhere: not this country
+      if (code.length === 3) { codes[l.place] = `${code}C`; return read(l, p); }
+      Object.assign(L, { at: now(), count: 0, fullAt: now(), walk: null }); return true;
+    }
     for (const j of page) { const had = out.get(appleId(j.url)); if (had) had.location = [...new Set([...had.location.split('; '), ...j.location.split('; ')].filter(Boolean))].join('; '); else out.set(appleId(j.url), j); open.push(appleId(j.url)); }
-    c.count = d.totalRecords; const dated = page.filter(j => j.postedAt); // was that the end, or as far back as Lookout keeps roles?
-    return !rows.length || (p - 1) * P_SIZE + rows.length >= d.totalRecords || (dated.length > 0 && dated.every(j => now() - Date.parse(j.postedAt) > KEEP_DAYS * DAY));
+    L.count = d.totalRecords; if (p === 1) L.at = now(); if (!L.fullAt) L.read = Math.max(L.read || 0, (p - 1) * P_SIZE + rows.length);
+    const dated = page.filter(j => j.postedAt), old = dated.length > 0 && dated.every(j => now() - Date.parse(j.postedAt) > KEEP_DAYS * DAY);
+    const end = l !== WORLD && (!rows.length || (p - 1) * P_SIZE + rows.length >= d.totalRecords || old); // the end, or as far back as Lookout keeps roles?
+    if (end) Object.assign(L, { fullAt: now(), walk: null });
+    return end;
   };
   try {
-    if (await read(1)) { c.fullAt = now(); c.walk = null; }
-    else if (!c.walk && now() - (c.fullAt || 0) > DAY) c.walk = { next: 2 };
-    for (let i = 0; c.walk && i < P_WALK; i++) { if (await read(c.walk.next)) { c.fullAt = now(); c.walk = null; } else c.walk.next++; }
+    const lists = listsFor(places), front = newestOf(c, lists); await read(front, 1);
+    for (let i = 0; i < P_WALK; i++) {
+      const l = furtherOf(c, lists, now()); if (!l) break; const L = prog(c, l); L.walk ||= { next: l === front ? 2 : 1 };
+      if (!await read(l, L.walk.next)) L.walk.next++;
+    }
     for (const [id, j] of [...out].filter(([, j]) => !known(j.url) && wants(j.title)).slice(0, P_TEXTS)) {
       let got; try { got = appleDetail(await ask(appleRole, j.url)); }
       catch (e) { if (refused(e)) throw e; if (isGone(e)) { out.delete(id); open.splice(0, open.length, ...open.filter(x => x !== id)); } continue; } // taken down since the list was read
@@ -440,6 +505,13 @@ export async function appleCareers({ cursor: c = {}, known = () => false, due = 
     else if (!out.size) throw e; else problem = String(e.message || e);
   }
   return done();
+}
+
+/** The Sources page's words for what of a careers site is read, for these countries as they are now; '' for other sources. */
+export function careersNote(source, c, places = []) {
+  const say = { 'google-careers': googleNote, 'microsoft-careers': microsoftNote, 'amazon-careers': amazonNote, 'apple-careers': appleNote }[source];
+  if (!say || !c?.pass && !c?.lists && !c?.count) return ''; // (nothing read yet)
+  carryOver(c); return say(c, places);
 }
 
 // ---------------------------------------------------------------- roles their employer took down
