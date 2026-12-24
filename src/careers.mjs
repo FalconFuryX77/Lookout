@@ -388,6 +388,15 @@ async function amazonJson(url) {
   if (!d || d.error || !Array.isArray(d.jobs) || !Number.isFinite(d.hits)) throw new Error('Amazon sent an answer Lookout does not understand; nothing was changed');
   return d;
 }
+/**
+ * Amazon's job categories that are plainly other work than computing (R-4.2-11). They settle only a role the rules are not
+ * sure of. Not here, because real computing roles are listed under them (1,426 roles read on 24 December 2026): Administrative
+ * Support, Corporate Operations, Facilities, Investigation & Loss Prevention, Business & Merchant Development, Program
+ * Management--Non-Tech, Design, Economics, Leadership Development & Training. A category not known here says nothing.
+ */
+export const AMAZON_OTHER_WORK = new Set(['Fulfillment & Operations Management', 'Fulfillment Associate', 'Fulfillment / Warehouse Associate', 'Supply Chain/Transportation Management',
+  'Medical, Health, & Safety', 'Human Resources', 'Buying, Planning, & Instock Management', 'Sales, Advertising, & Account Management', 'Marketing & PR', 'PR', 'Customer Service',
+  'Finance & Accounting', 'Procurement', 'Legal', 'Public Policy', 'Editorial, Writing, & Content Management', 'Audio / Video / Photography Production']);
 /** One role of Amazon's list as a posting, or null when it lacks its number or title. */
 export function amazonPosting(j) {
   const id = String(j?.id_icims || ''); if (!/^\d{5,}$/.test(id) || !String(j.title || '').trim()) return null;
@@ -399,14 +408,14 @@ export function amazonPosting(j) {
   return {
     sourceJobId: `amazon:${id}`, title: String(j.title).trim(), company: 'Amazon', url: amazonUrl(id),
     location: [...new Set(places.map(place).filter(Boolean))].join('; ') || String(j.normalized_location || j.location || ''),
-    remote: places.some(far) ? true : undefined,
+    remote: places.some(far) ? true : undefined, ...(AMAZON_OTHER_WORK.has(j.job_category) ? { otherWork: j.job_category } : {}),
     typeHint: j.is_intern === true ? 'Internship' : String(j.job_schedule_type || ''),
     description: [htmlToText(j.description || ''), part('Basic qualifications', j.basic_qualifications), part('Preferred qualifications', j.preferred_qualifications)].filter(Boolean).join('\n\n'),
     postedAt: Number.isFinite(day) ? new Date(day).toISOString() : null, precision: Number.isFinite(day) ? 'date' : 'unknown',
   };
 }
 /** The Sources page's words for how much of Amazon's lists has been read. */
-export const amazonNote = (c, places = []) => `${listWords('Amazon', c, places, { most: A_MOST, far: 'roles with the word “Virtual”' })} Amazon has no list of its remote roles, so Lookout searches for “Virtual”, its word for them, and keeps the roles placed there.`;
+export const amazonNote = (c, places = [], left = 0) => `${left ? `${n(left)} role${left === 1 ? '' : 's'} left out: Lookout was not sure ${left === 1 ? 'it is' : 'they are'} computing work, and Amazon lists ${left === 1 ? 'it' : 'them'} under other work, such as sales or warehouses. ` : ''}${listWords('Amazon', c, places, { most: A_MOST, far: 'roles with the word “Virtual”' })} Amazon has no list of its remote roles, so Lookout searches for “Virtual”, its word for them, and keeps the roles placed there.`;
 /** The first page of one list each pass, the countries in turn, and once a day the rest of each (`walk`), a few pages a pass. */
 export async function amazonCareers({ cursor: c = {}, places = [], due = () => [], pause = A_PAUSE, now = Date.now } = {}) {
   const who = 'Amazon'; const out = new Map(), open = [], gone = []; let problem = ''; carryOver(c);
@@ -544,10 +553,10 @@ export async function appleCareers({ cursor: c = {}, places = [], known = () => 
 }
 
 /** The Sources page's words for what of a careers site is read, for these countries as they are now; '' for other sources. */
-export function careersNote(source, c, places = []) {
+export function careersNote(source, c, places = [], leftOut = []) {
   const say = { 'google-careers': googleNote, 'microsoft-careers': microsoftNote, 'amazon-careers': amazonNote, 'apple-careers': appleNote }[source];
   if (!say || !c?.pass && !c?.lists && !c?.count) return ''; // (nothing read yet)
-  carryOver(c); return say(c, places);
+  carryOver(c); return say(c, places, leftOut.map(u => ID_OF[source](`https://${u}`)).filter(id => Date.now() - (c.seen?.[id] || 0) < 3 * DAY).length); // (left out, and shown by the site lately)
 }
 
 // ---------------------------------------------------------------- roles their employer took down

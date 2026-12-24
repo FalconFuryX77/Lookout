@@ -15,29 +15,36 @@ import { openDb } from './db.mjs';
 
 /**
  * Links of roles set aside as not computing work (R-4.2-12), each with the title and company it had, so a role set
- * aside by a rule that later changes can come back. Works like a Set of links (has, add, delete, size), which is what
- * every caller uses; titles are kept beside. Saved as rows "link", or "link\u0001title\u0001company".
+ * aside by a rule that later changes can come back, and the source whose own category settled it, if one did. Works like
+ * a Set of links (has, add, delete, size), which is what every caller uses; titles are kept beside. Saved as rows "link", or "link\u0001title\u0001company(\u0001source)".
  */
 export class OffScope {
-  constructor(rows = []) { this.m = new Map(); for (const r of rows) { const [u, t = '', c = ''] = String(r).split('\u0001'); if (u) this.m.set(canonicalKey(u), t || c ? { t, c } : null); } }
+  constructor(rows = []) { this.m = new Map(); for (const r of rows) { const [u, t = '', c = '', by = ''] = String(r).split('\u0001'); if (u) this.m.set(canonicalKey(u), t || c ? { t, c, ...(by ? { by } : {}) } : null); } }
   has(u) { return this.m.has(u); }
-  add(u, title = '', company = '') { if (!u) return this; const had = this.m.get(u); this.m.set(u, title || company ? { t: String(title).slice(0, 200), c: String(company).slice(0, 120) } : had || null); this.ser = null; return this; }
+  add(u, title = '', company = '', by = '') { if (!u) return this; const had = this.m.get(u); this.m.set(u, title || company ? { t: String(title).slice(0, 200), c: String(company).slice(0, 120), ...(by ? { by } : {}) } : had || null); this.ser = null; return this; }
   delete(u) { this.ser = null; return this.m.delete(u); }
   clear() { this.ser = null; this.m.clear(); }
   get size() { return this.m.size; }
   [Symbol.iterator]() { return this.m.keys(); }
   /** [link, { t, c } | null] for every link. */
   entries() { return this.m.entries(); }
+  /** The links of roles this source's own category settled. */
+  settledBy(source) { return [...this.m].filter(([, x]) => x?.by === source).map(([u]) => u); }
   /** Keep only the newest n links. */
   trim(n) { if (this.m.size <= n) return; const keep = [...this.m].slice(-n); this.m = new Map(keep); this.ser = null; }
   /** The rows to save. */
-  rows() { if (!this.ser) this.ser = new Set([...this.m].map(([u, x]) => (x ? `${u}\u0001${x.t.replace(/\u0001/g, ' ')}\u0001${x.c.replace(/\u0001/g, ' ')}` : u))); return this.ser; }
+  rows() { if (!this.ser) this.ser = new Set([...this.m].map(([u, x]) => (x ? `${u}\u0001${x.t.replace(/\u0001/g, ' ')}\u0001${x.c.replace(/\u0001/g, ' ')}${x.by ? `\u0001${x.by}` : ''}` : u))); return this.ser; }
 }
 
 const MAX_JOBS = 20000;        // everything that is not early-career: newest first
 const MAX_EARLY = 20000;       // internships, apprenticeships and entry-level are kept on top of that
 const MAX_AGE_DAYS = 60;
 const CLOSED_KEEP_DAYS = 60;    // how long a role its employer took down is remembered, so copies of it stay out
+/**
+ * Is this another field's role? By the rules (R-4.2-12), or, where they are not sure, by the employer's own category for it
+ * (`otherWork`: Amazon's "Fulfillment Associate"). The category never speaks against a role the rules call computing.
+ */
+export const offField = j => j.cs === false || (j.cs === null && !!j.otherWork);
 const isEarly = j => j.type === 'Internship' || j.type === 'Apprenticeship' || j.level === 'Intern' || j.level === 'Entry';
 
 export const DEFAULT_FILTER_SETS = [
@@ -314,13 +321,22 @@ export class Store {
     return { moved, joined };
   }
   /** Lookout keeps computer-science roles (and their applications) unless every field is chosen. */
-  inScope(p) { return this.state.settings.scope === 'all' || p.cs !== false; }
+  inScope(p) { return this.state.settings.scope === 'all' || !offField(p); }
+  /** Remember a link of a role outside the fields kept, so later polls skip it without reading it again. */
+  leaveOut(u, j) { this.offScope.add(canonicalUrl(u), j.title, j.company, j.cs === null ? j.sources?.[0]?.source || j.source : ''); }
+  /** A stored role that turns out to be another field's leaves the lists, unless it is in a pipeline or wanted. Did it? */
+  leavesField(job, more = '') {
+    if (this.inScope(job) || this.tracked(job.id) || this.wanted(job)) return false;
+    const urls = [...(job.urls || [job.url]), more].filter(Boolean); this.removeJobs([job.id]);
+    for (const u of urls) { this.gone.delete(canonicalUrl(u)); this.leaveOut(u, job); } // set aside, not pruned
+    return true;
+  }
   /** Drop stored roles outside the fields kept. Roles in anyone's pipeline stay. Returns how many went. */
   applyScope() {
     this.state.scoped = this.state.settings.scope === 'computing' ? 1 : 0; this.dirty = true;
     if (this.state.settings.scope !== 'computing') { this.offScope.clear(); return 0; }
-    const drop = this.state.jobs.filter(j => j.cs === false && !this.tracked(j.id) && !this.wanted(j));
-    for (const j of drop) for (const u of j.urls || [j.url]) if (u) this.offScope.add(canonicalUrl(u), j.title, j.company);
+    const drop = this.state.jobs.filter(j => offField(j) && !this.tracked(j.id) && !this.wanted(j));
+    for (const j of drop) for (const u of j.urls || [j.url]) if (u) this.leaveOut(u, j);
     this.removeJobs(drop.map(j => j.id));
     for (const j of drop) for (const u of j.urls || [j.url]) if (u) this.gone.delete(canonicalUrl(u)); // set aside, not pruned: choosing every field brings them back
     return drop.length;
@@ -378,6 +394,10 @@ export class Store {
     const quick = raw.url && this.dedupe.byUrl.get(canonicalUrl(raw.url));
     if (quick) { const j = this.byId.get(quick); if (j && j.sources.some(s => s.source === raw.source)) {
       if (isCareers(raw.source)) this.placesSeen(j, raw);
+      if (raw.otherWork && j.cs === null) { // stored before its category was read
+        if (!j.otherWork) { j.otherWork = raw.otherWork; this.touch(); }
+        if (!keep && this.leavesField(j, raw.url)) return { job: null, isNew: false, offScope: true, removedId: j.id };
+      }
       const hint = raw.levelHint || raw.level; // sources that state seniority: pick it up for roles stored before we read it
       if (hint && !j.levelHint) { j.levelHint = Array.isArray(hint) ? hint.join(' ') : String(hint); relevel(j); this.touch(); }
       return { job: j, isNew: false };
@@ -407,22 +427,19 @@ export class Store {
       if (isCareers(p.source)) this.placesSeen(job, p);
       if (job.sources.length !== before) this.touch();
       // A list's title-only copy looked like computing work; the full posting says otherwise: set it aside now.
-      if (!keep && this.state.settings.scope === 'computing' && job.cs === false && !this.tracked(job.id) && !this.wanted(job)) {
-        const urls = [...(job.urls || [job.url]), p.url].filter(Boolean); this.removeJobs([job.id]);
-        for (const u of urls) { this.gone.delete(canonicalUrl(u)); this.offScope.add(canonicalUrl(u), job.title, job.company); }
-        return { job: null, isNew: false, offScope: true, removedId: job.id };
-      }
+      if (p.otherWork) job.otherWork = p.otherWork;
+      if (!keep && this.leavesField(job, p.url)) return { job: null, isNew: false, offScope: true, removedId: job.id };
       return { job, isNew: false };
     }
     // Outside the fields kept (another profession): remembered so later polls skip it without reading it again.
-    if (!keep && !this.inScope(p) && !this.wanted(p)) { if (raw.url) { this.offScope.add(canonicalUrl(raw.url), p.title, p.company); if (this.offScope.size > 150000) this.offScope.trim(100000); } return { job: null, isNew: false, offScope: true }; }
+    if (!keep && !this.inScope(p) && !this.wanted(p)) { if (raw.url) { this.leaveOut(raw.url, p); if (this.offScope.size > 150000) this.offScope.trim(100000); } return { job: null, isNew: false, offScope: true }; }
     const now = new Date().toISOString();
     const job = {
       id: hash(`${p.source}|${p.url}|${p.title}|${p.company}`),
       title: p.title, company: p.company, companyUrl: p.companyUrl || '', companyMeta: p.companyMeta || null,
       url: p.url, applyUrl: p.applyUrl || '', urls: [p.url, p.applyUrl].filter(Boolean),
       location: p.location, country: p.country, remote: p.remote, ...(p.remoteBy ? { remoteBy: p.remoteBy } : {}),
-      type: p.type, level: p.level, levelHint: p.levelHint || '', specialty: p.specialty, field: p.field, cs: p.cs, csWhy: p.csWhy, yearsMin: p.yearsMin, yearsMax: p.yearsMax, visa: p.visa, workMode: p.workMode, degrees: p.degrees, pay: p.pay, terms: p.terms,
+      type: p.type, level: p.level, levelHint: p.levelHint || '', specialty: p.specialty, field: p.field, cs: p.cs, csWhy: p.csWhy, ...(p.otherWork ? { otherWork: p.otherWork } : {}), yearsMin: p.yearsMin, yearsMax: p.yearsMax, visa: p.visa, workMode: p.workMode, degrees: p.degrees, pay: p.pay, terms: p.terms,
       skills: p.skills, requirements: p.requirements, salary: p.salary, emails: p.emails,
       description: (p.description || '').slice(0, 12000),
       postedAt: p.postedAt || null, precision: p.postedAt ? p.precision : 'unknown', backfill: !!p.backfill, ...(p.repostOf ? { repostOf: p.repostOf } : {}),
@@ -465,11 +482,7 @@ export class Store {
     if (job.type !== 'Internship' && job.type !== 'Apprenticeship') { const t = inferType(job.title, job.levelHint, job.description); if (t === 'Internship' || t === 'Apprenticeship') job.type = t; }
     this.dedupe.unindex(job); Object.assign(job, deepAttributes(job)); relevel(job); this.dedupe.index(job);
     this.touch();
-    if (this.state.settings.scope === 'computing' && job.cs === false && !this.tracked(job.id) && !this.wanted(job)) {
-      const urls = [...(job.urls || [job.url])].filter(Boolean); this.removeJobs([job.id]);
-      for (const u of urls) { this.gone.delete(canonicalUrl(u)); this.offScope.add(canonicalUrl(u), job.title, job.company); }
-      return { job: null, removed: true };
-    }
+    if (this.leavesField(job)) return { job: null, removed: true };
     return { job, removed: false };
   }
   /** Fold a re-poster's copy into the root record and drop the copy. Its links stay known, so it is not re-added. */
@@ -530,8 +543,7 @@ export class Store {
     const cutoff = Date.now() - MAX_AGE_DAYS * 86400000;
     const tracked = id => this.tracked(id); // saved roles of every profile, open or not
     // Outside the fields kept: a role that only looked like computing work until its full posting arrived.
-    const offField = j => this.state.settings.scope === 'computing' && j.cs === false;
-    const keep = j => tracked(j.id) || (Date.parse(j.postedAt || j.firstSeen) >= cutoff && !offField(j));
+    const keep = j => tracked(j.id) || (Date.parse(j.postedAt || j.firstSeen) >= cutoff && this.inScope(j));
     let jobs = this.state.jobs.filter(keep);
     jobs.sort((a, b) => (b.postedAt || b.firstSeen).localeCompare(a.postedAt || a.firstSeen));
     // Early-career roles don't compete with the flood of senior postings for space.
@@ -539,7 +551,7 @@ export class Store {
     if (jobs.length !== this.state.jobs.length) {
       const ids = new Set(jobs.map(j => j.id));
       // Set-aside roles from other fields are only skipped (choosing every field brings them back); the rest are pruned.
-      for (const j of this.state.jobs) if (!ids.has(j.id)) { this.byId.delete(j.id); this.dedupe.unindex(j); for (const u of j.urls || [j.url]) if (u) { if (offField(j)) this.offScope.add(canonicalUrl(u), j.title, j.company); else this.gone.add(canonicalUrl(u)); } }
+      for (const j of this.state.jobs) if (!ids.has(j.id)) { this.byId.delete(j.id); this.dedupe.unindex(j); for (const u of j.urls || [j.url]) if (u) { if (!this.inScope(j)) this.leaveOut(u, j); else this.gone.add(canonicalUrl(u)); } }
       if (this.gone.size > 100000) this.gone = new Set([...this.gone].slice(-80000));
       this.state.jobs = jobs; this.touch();
     }

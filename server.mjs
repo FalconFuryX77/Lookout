@@ -1116,7 +1116,7 @@ async function runInvestors() {
 }
 const publicInvestors = () => INVESTORS.map(v => { const r = S.investors[v.id] || {}; return { id: v.id, name: v.name, page: v.page || v.url, experimental: !!v.experimental, on: investorAllowed(v, S.settings.experimental) && S.settings.discover !== false, at: r.at || null, ok: r.ok !== false, error: r.error || '', companies: r.companies || 0, added: r.added || 0, lastAdded: r.lastAdded || [] }; });
 
-function publicStatus(id) { const { cursor, ...rest } = S.sourceStatus[id] || {}; const note = careersNote(id, cursor, theirCountries()); return { ...rest, ...(note ? { note } : {}), nextAt: nextAt[id] || null, running: running.has(id) }; }
+function publicStatus(id) { const { cursor, ...rest } = S.sourceStatus[id] || {}; const note = careersNote(id, cursor, theirCountries(), S.settings.scope === 'computing' ? store.offScope.settledBy(id) : []); return { ...rest, ...(note ? { note } : {}), nextAt: nextAt[id] || null, running: running.has(id) }; }
 
 let scanAllRequested = false;
 async function tick() {
