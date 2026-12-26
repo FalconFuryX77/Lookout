@@ -3192,4 +3192,25 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   const had = companyAliases(); const k0 = companyKey('Bramble Labs'); setCompanyAliases({ bramblelabs: 'bramble' }); const k1 = companyKey('Bramble Labs'); setCompanyAliases(had); check('a company\'s key follows a new proof that two names are one company', k0 === 'bramblelabs' && k1 === 'bramble' && companyKey('Bramble Labs') === 'bramblelabs' && companyKey(null) === '' && companyKey(undefined) === '');
 }
 
+// The room for early-career roles is full: an old internship that was cut to make room does not come in again, as new, at
+// every read of its employer's board. It comes back when there is room, or when it is newer than the oldest one kept.
+{
+  const { dir: edir } = await makeData(); const { Store: St } = await import('../src/store.mjs'); const log0 = console.log; console.log = () => { }; const st = new St(edir); await st.load(); console.log = log0;
+  try {
+    const day = n => new Date(Date.now() - n * 864e5).toISOString(), today = day(0).slice(0, 10); const was = new Set(st.state.jobs.map(j => j.id));
+    const intern = (i, age) => ({ id: `early-${i}`, title: 'Software Engineering Intern', company: `Early ${i}`, url: `https://early.example/${i}`, urls: [`https://early.example/${i}`], location: 'Remote', country: 'Unknown', type: 'Internship', level: 'Intern', field: 'Computing', specialty: 'Software Engineering', cs: true, skills: [], requirements: [], emails: [], description: '', postedAt: day(age), precision: 'date', firstSeen: day(1), lastSeen: day(0), listedAt: today, sources: [{ source: 'ats', url: `https://early.example/${i}` }] });
+    for (let i = 0; i < 20000; i++) { const j = intern(i, 1 + i / 1000); st.state.jobs.push(j); st.byId.set(j.id, j); }
+    const raw = (i, age) => ({ source: 'ats', title: `Data Science Intern ${i}`, company: `Harborlight ${i}`, url: `https://boards.greenhouse.io/harborlight${i}/jobs/${i}`, location: 'Remote', description: 'Python and SQL for our data science internship.', type: 'Internship', postedAt: day(age), precision: 'date' });
+    const take = (i, age) => st.ingest(raw(i, age), { employer: true }); const first = [take(1, 90), take(2, 100), take(3, 110)].map(r => r.isNew); st.prune(); const cut = [1, 2, 3].every(i => !st.state.jobs.some(j => j.company === `Harborlight ${i}`));
+    let again = 0; for (let n = 0; n < 5; n++) { for (const [i, age] of [[1, 90], [2, 100], [3, 110]]) if (take(i, age).isNew) again++; st.prune(); }
+    check('early-career room full: an old internship cut to make room is not taken in as new at every read', first.every(Boolean) && cut && again === 0, JSON.stringify({ first, cut, again }));
+    { const nums = st.state.jobs.filter(j => /^early-\d+$/.test(j.id)).map(j => Number(j.id.slice(6))).sort((x, y) => x - y); check('early-career room full: 20,000 are kept (and those in a pipeline), and they are the newest', st.state.jobs.filter(j => !st.tracked(j.id)).filter(j => j.type === 'Internship' || j.type === 'Apprenticeship' || j.level === 'Intern' || j.level === 'Entry').length === 20000 && nums.every((n, i) => n === i), `${nums.length} of the made-up ones`); }
+    // two leave: the first two read again come back, and the next read keeps it at that
+    for (const id of ['early-5', 'early-6']) { const j = st.byId.get(id); st.state.jobs = st.state.jobs.filter(x => x !== j); st.byId.delete(id); } st.prune();
+    const back = [[3, 110], [2, 100], [1, 90]].map(([i, age]) => take(i, age).isNew); st.prune(); const then = []; for (let n = 0; n < 4; n++) { for (const [i, age] of [[3, 110], [2, 100], [1, 90]]) if (take(i, age).isNew) then.push(i); st.prune(); } const have = [1, 2, 3].filter(i => st.state.jobs.some(j => j.company === `Harborlight ${i}`));
+    check('early-career room: when two leave, two come back, and it settles on the newest', back.filter(Boolean).length === 2 && then.length <= 1 && have.join() === '1,2', JSON.stringify({ back, then, have }));
+    check('early-career room full: a new internship still comes in', take(4, 2).isNew === true); st.prune(); check('...and stays, in the place of the oldest', st.state.jobs.some(j => j.company === 'Harborlight 4') && !st.state.jobs.some(j => j.company === 'Harborlight 2'));
+  } finally { st.db?.close(); await removeDir(edir); }
+}
+
 process.exitCode = done() ? 1 : 0;

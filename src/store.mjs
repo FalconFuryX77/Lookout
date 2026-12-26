@@ -451,7 +451,7 @@ export class Store {
     const old = !!raw.postedAt && Date.now() - Date.parse(raw.postedAt) > MAX_AGE_DAYS * 864e5;
     const stays = old && employer && !!raw.url && (raw.type === 'Internship' || inferType(raw.title, raw.typeHint, raw.description) === 'Internship');
     if (!keep && old && !stays) return { job: null, isNew: false };
-    if (!keep && raw.url && this.gone.has(canonicalUrl(raw.url))) { if (!stays) return { job: null, isNew: false }; this.gone.delete(canonicalUrl(raw.url)); }
+    if (!keep && raw.url && this.gone.has(canonicalUrl(raw.url))) { if (!stays || !this.earlyRoom(raw.postedAt)) return { job: null, isNew: false }; this.gone.delete(canonicalUrl(raw.url)); }
     if (!keep && raw.url && this.offScope.has(canonicalUrl(raw.url))) return { job: null, isNew: false, offScope: true };
     // Plainly another profession by its title ("Sales Representative", "Staff Nurse"): skipped without reading the
     // posting, which is most of the work of taking in a new board. Same answer the full check would give.
@@ -492,9 +492,13 @@ export class Store {
       firstSeen: now, lastSeen: now,
       sources: [{ source: p.source, url: p.url, postedAt: p.postedAt, precision: p.precision, seenAt: now }],
     };
-    this.state.jobs.unshift(job); this.byId.set(job.id, job); this.dedupe.index(job); if (employer) this.sawListed(job); this.touch();
+    this.state.jobs.unshift(job); this.byId.set(job.id, job); this.dedupe.index(job); if (employer) this.sawListed(job); if (this.early && isEarly(job)) this.early.room--; this.touch();
     return { job, isNew: true };
   }
+
+  /** Would an old internship that was cut before still be kept now? There is room, or it is newer than the oldest early-career
+   * role kept (prune notes both). Without this, one cut to make room would come in as new at every read of its board. */
+  earlyRoom(postedAt) { return !this.early || this.early.room > 0 || Date.parse(postedAt) > this.early.oldest; }
 
   /** The employer's own list shows this role today. Kept for internships only: they may then stay past MAX_AGE_DAYS (prune). */
   sawListed(job) { if (job?.type !== 'Internship') return; const d = today(); if (job.listedAt !== d) { job.listedAt = d; this.touch(); } }
@@ -613,7 +617,11 @@ export class Store {
     let jobs = this.state.jobs.filter(keep);
     jobs.sort((a, b) => (b.postedAt || b.firstSeen).localeCompare(a.postedAt || a.firstSeen));
     // Early-career roles don't compete with the flood of senior postings for space.
-    if (jobs.length > MAX_JOBS) { let rest = 0, early = 0; jobs = jobs.filter(j => tracked(j.id) || (isEarly(j) ? early++ < MAX_EARLY : rest++ < MAX_JOBS)); }
+    this.early = null; // how many more fit, and when the oldest one kept was posted (earlyRoom)
+    if (jobs.length > MAX_JOBS) {
+      let rest = 0, early = 0, last = null; jobs = jobs.filter(j => { if (tracked(j.id)) return true; if (!isEarly(j)) return rest++ < MAX_JOBS; if (early >= MAX_EARLY) return false; early++; last = j; return true; });
+      if (last) this.early = { room: MAX_EARLY - early, oldest: Date.parse(last.postedAt || last.firstSeen) };
+    }
     if (jobs.length !== this.state.jobs.length) {
       const ids = new Set(jobs.map(j => j.id));
       // Set-aside roles from other fields are only skipped (choosing every field brings them back); the rest are pruned.
