@@ -3132,4 +3132,51 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   } finally { setVocab({}); await removeDir(rdir); }
 }
 
+// Saving (src/db.mjs): only what changed is looked for and written, a few milliseconds at a time, and the file always ends
+// up holding exactly what Lookout holds.
+{
+  const { default: path } = await import('node:path'); const { SavedSet } = await import('../src/db.mjs'); const { OffScope } = await import('../src/store.mjs'); const { DatabaseSync } = await import('node:sqlite'); const { dir: sdir } = await makeData(); const file = path.join(sdir, 'lookout.db');
+  const look = (f = file) => { const d = new DatabaseSync(f, { readOnly: true }); const r = { kv: new Map(d.prepare('SELECT k, v FROM kv').all().map(x => [x.k, x.v])), item: new Map(d.prepare('SELECT t, id, v FROM item').all().map(x => [`${x.t}:${x.id}`, x.v])), member: new Set(d.prepare('SELECT s, k FROM member').all().map(x => `${x.s}|${x.k}`)) }; d.close(); return r; };
+  const quiet = async f => { const log0 = console.log; console.log = () => { }; try { return await f(); } finally { console.log = log0; } };
+  /** Does the file hold what this store holds, to the letter? Returns the first difference. */
+  const differs = (st, f) => {
+    const got = look(f); const S = st.state; const rows = new Map(); for (const j of S.jobs) rows.set(`jobs:${j.id}`, JSON.stringify(j)); for (const t of ['boards', 'companies', 'httpValidators', 'nicheDays', 'history', 'aiCache', 'reputation']) for (const [id, x] of Object.entries(S[t] || {})) rows.set(`${t}:${id}`, JSON.stringify(x));
+    for (const [k, v] of rows) if (got.item.get(k) !== v) return `${k}: ${String(got.item.get(k)).slice(0, 80)}`; for (const k of got.item.keys()) if (!rows.has(k)) return `${k} is still in the file`;
+    for (const [k, v] of Object.entries(S)) if (v !== undefined && !Object.hasOwn({ jobs: 1, boards: 1, companies: 1, httpValidators: 1, nicheDays: 1, history: 1, aiCache: 1, reputation: 1, fitVerdicts: 1 }, k) && got.kv.get(k) !== JSON.stringify(v)) return `kv ${k}`;
+    const m = new Set([...[...st.gone].map(k => `gone|${k}`), ...[...st.offScope.rows()].map(k => `offScope|${k}`)]); for (const k of m) if (!got.member.has(k)) return `${k} is missing`; for (const k of got.member) if (!m.has(k)) return `${k} is still there`; return '';
+  };
+  let seed = 11; const r = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  try {
+    // the two lists of links, against a plain copy, through many random changes
+    { const a = new SavedSet(['a', 'b', 'c']), f = new Set(['a', 'b', 'c']); let wrong = 0; const put = (c, set) => { if (c.whole) set.clear(); for (const k of c.del) set.delete(k); for (const k of c.put) set.add(k); };
+      const o = new OffScope(['x', 'y\u0001Nurse\u0001Clinic']), of = new Set(['x', 'y\u0001Nurse\u0001Clinic']);
+      for (let i = 0; i < 3000; i++) { const k = `k${r(60)}`; const w = r(100); if (w < 50) { a.add(k); o.add(k, r(3) ? `Title ${r(3)}` : '', r(2) ? 'Co' : '', r(4) ? '' : 'amazon-careers'); } else if (w < 90) { a.delete(k); o.delete(k); } else if (w < 93) { a.trim(r(40)); o.trim(r(40)); } else if (w < 94) { a.clear(); o.clear(); } else { put(a.changes(), f); put(o.changes(), of); if ([...a].sort().join() !== [...f].sort().join() || [...o.rows()].sort().join() !== [...of].sort().join()) wrong++; } }
+      check('saving: the lists of links note exactly what changed, through 3,000 random changes', wrong === 0, `${wrong} wrong`);
+      const t = new SavedSet(['1', '2', '3', '4']); t.trim(2); check('saving: trimming a list keeps the newest', [...t].join() === '3,4' && t.changes().del.join() === '1,2'); }
+    const st = await quiet(async () => { const s = new Store(sdir); await s.load(); return s; }); const S = st.state; st.touch(); await st.save();
+    // (answers worked out again at every start are not compared, so an older file may hold them as they were: only those)
+    const AGAIN = ['csWhy', 'yearsSure', 'yearsQuote', 'yearsByDegree', 'yearsImplied']; const f0 = look(); const other = S.jobs.flatMap(j => { const a = JSON.parse(f0.item.get(`jobs:${j.id}`)), b = JSON.parse(JSON.stringify(j)); return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k])); });
+    check('saving: after a start and a save the file holds what Lookout holds, but for answers that every start works out again', other.every(k => AGAIN.includes(k)), [...new Set(other)].join(', '));
+    for (const w of Object.values(st.db.written)) for (const b of w.m.values()) b.length = 1; st.touch(); await st.save(); check('saving: written in full, the file holds it to the letter', !differs(st), differs(st));
+    const count = async () => { st.touch(); return st.db.save({ ...S, closedRoles: [...st.closed.values()] }, { gone: st.gone, offScope: st.offScope }); };
+    check('saving: with nothing changed nothing is written', await count() === 0);
+    // any one change is seen and written, and only that
+    const j = S.jobs.find(x => (x.description || '').length > 200 && x.skills?.length > 1); const missed = [];
+    const changes = { title: x => { x.title += '!'; }, 'one letter in the middle of the text': x => { const d = x.description, i = Math.floor(d.length / 2) + 1; x.description = `${d.slice(0, i)}${d[i] === 'q' ? 'z' : 'q'}${d.slice(i + 1)}`; }, 'a skill for another': x => { x.skills[0] = { ...x.skills[0], name: 'Another skill' }; }, 'a source': x => { x.sources.push({ source: 'gh:somebody/list', url: 'https://x.example/1' }); }, closed: x => { x.closedAt = '2026-01-01T00:00:00.000Z'; }, reopened: x => { delete x.closedAt; }, 'why it may not be real': x => { x.doubt = { level: 'some', reasons: ['one'] }; }, 'a reason': x => { x.doubt.reasons.push('two'); }, pay: x => { x.pay = { min: 1, max: 2 }; }, 'last listed': x => { x.listedAt = '2026-01-02'; }, 'a requirement': x => { (x.requirements ||= []).push('Python'); }, 'a note on its text': x => { x.textFetch = { r: 'failed', n: 1 }; } };
+    for (const [name, f] of Object.entries(changes)) { f(j); if (await count() !== 1 || differs(st)) missed.push(name); }
+    { const b = Object.values(S.boards)[0] || (S.boards['ashby:made-up'] = { provider: 'ashby', board: 'made-up', company: 'Made-up' }); await count(); b.lastPolled = 12345; if (await count() !== 1) missed.push('board'); const c = Object.values(S.companies)[0]; c.contacts = { emails: [{ email: 'jobs@made-up.example' }] }; if (await count() !== 1) missed.push('company'); c.contacts.emails[0].email = 'work@made-up.example'; if (await count() !== 1) missed.push('inside a company'); S.settings.madeUp = { a: [1, { b: 2 }] }; if (await count() !== 1) missed.push('setting'); S.settings.madeUp.a[1].b = 3; if (await count() !== 1) missed.push('inside a setting'); delete S.settings.madeUp; if (await count() !== 1) missed.push('a setting gone'); }
+    check('saving: every kind of change is seen, also one letter in the middle of a long text, and only that row is written', !missed.length && !differs(st), missed.join(', ') || differs(st));
+    // changed, added and removed while a save is under way: nothing is lost
+    { const many = Array.from({ length: 3000 }, (_, i) => ({ ...structuredClone(j), id: `made-up-${i}`, url: `https://made-up.example/${i}`, urls: [] })); S.jobs.push(...many); st.touch(); let turns = 0; const beat = setInterval(() => { turns++; const x = S.jobs[r(S.jobs.length)]; x.title = `Title ${turns}`; if (turns % 3 === 0) { S.jobs = S.jobs.filter(y => y !== many[turns]); st.gone.add(`gone.example/${turns}`); } st.touch(); }, 1); await st.save(); clearInterval(beat); const midway = turns; await st.save();
+      check('saving: a long save lets other work through, and what changes meanwhile is in the file after the next one', midway > 2 && !differs(st), `${midway} changes during it; ${differs(st)}`);
+      const [, back] = await Promise.all([st.save(), st.backup(path.join(sdir, 'copy.db'))]); S.jobs[0].title = 'Changed again'; st.touch(); await Promise.all([st.save(), st.backup(path.join(sdir, 'copy.db'))]); check('saving: a backup asked for during a save waits for it and is whole', !!back && !differs(st, path.join(sdir, 'copy.db')), differs(st, path.join(sdir, 'copy.db')));
+      S.jobs = S.jobs.filter(x => !many.includes(x)); st.touch(); }
+    // a save that fails half way leaves the file as it was, and the next one makes up for all of it
+    { const before = look(); const put = st.db.q.itemPut, run = put.run; const gone = S.jobs.pop(); for (const x of S.jobs.slice(0, 20)) x.title += ' (new)'; st.gone.add('gone.example/fail'); st.offScope.add('off.example/fail', 'Nurse', 'Clinic'); let n = 0; put.run = function (...a) { if (++n > 5) throw new Error('disk full'); return run.apply(this, a); }; let said = ''; try { await st.save(); } catch (e) { said = e.message; } delete put.run; const after = look();
+      check('saving: a save that fails half way changes nothing in the file', said === 'disk full' && after.item.size === before.item.size && [...before.item].every(([k, v]) => after.item.get(k) === v) && !after.member.has('gone|gone.example/fail'), said);
+      await st.save(); check('saving: ...and the next one writes all of it, also what had been removed', st.dirty === false && !differs(st) && !look().item.has(`jobs:${gone.id}`), differs(st)); }
+    await st.close(); const again = await quiet(async () => { const s = new Store(sdir); await s.load(); return s; }); again.touch(); await again.save(); check('saving: a restart finds it all', !differs(again) && again.state.jobs.length === S.jobs.length && again.gone.has('gone.example/fail') && again.offScope.has('off.example/fail'), differs(again)); await again.close();
+  } finally { await removeDir(sdir); }
+}
+
 process.exitCode = done() ? 1 : 0;

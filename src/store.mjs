@@ -11,7 +11,7 @@ import { enrich, inferCountry, inferType, relevel, extractSalary, extractPay, ex
 import { hash, domainOf, canonicalKey, canonicalUrl, honestPrecision } from './util.mjs';
 import { deepAttributes, titleRulesOut, CS_RULES, setCompanyLean, classify } from './taxonomy.mjs';
 import { normalizeFilters, renameFilters, renamed } from '../public/filters.mjs';
-import { openDb } from './db.mjs';
+import { openDb, SavedSet } from './db.mjs';
 import { openReadings } from './readings.mjs';
 
 /**
@@ -20,11 +20,18 @@ import { openReadings } from './readings.mjs';
  * a Set of links (has, add, delete, size), which is what every caller uses; titles are kept beside. Saved as rows "link", or "link\u0001title\u0001company(\u0001source)".
  */
 export class OffScope {
-  constructor(rows = []) { this.m = new Map(); for (const r of rows) { const [u, t = '', c = '', by = ''] = String(r).split('\u0001'); if (u) this.m.set(canonicalKey(u), t || c ? { t, c, ...(by ? { by } : {}) } : null); } }
+  constructor(rows = []) {
+    this.m = new Map(); this.was = new Map(); this.old = new Set(); this.whole = false; // was: link -> its row in the file, for each link changed since the last save; old: rows in the file written another way
+    for (const r of rows) { const [u, t = '', c = '', by = ''] = String(r).split('\u0001'); if (u) this.m.set(canonicalKey(u), t || c ? { t, c, ...(by ? { by } : {}) } : null); }
+    for (const r of rows) { const u = r.split('\u0001')[0], k = canonicalKey(u); if (this.row(k) !== r) { this.old.add(r); if (this.m.has(k)) this.was.set(k, null); } }
+  }
+  /** A link's row in the file; null when it is not here. */
+  row(u) { const x = this.m.get(u); return x ? `${u}\u0001${x.t.replace(/\u0001/g, ' ')}\u0001${x.c.replace(/\u0001/g, ' ')}${x.by ? `\u0001${x.by}` : ''}` : this.m.has(u) ? u : null; }
+  touch(u) { if (!this.was.has(u)) this.was.set(u, this.row(u)); }
   has(u) { return this.m.has(u); }
-  add(u, title = '', company = '', by = '') { if (!u) return this; const had = this.m.get(u); this.m.set(u, title || company ? { t: String(title).slice(0, 200), c: String(company).slice(0, 120), ...(by ? { by } : {}) } : had || null); this.ser = null; return this; }
-  delete(u) { this.ser = null; return this.m.delete(u); }
-  clear() { this.ser = null; this.m.clear(); }
+  add(u, title = '', company = '', by = '') { if (!u) return this; this.touch(u); const had = this.m.get(u); this.m.set(u, title || company ? { t: String(title).slice(0, 200), c: String(company).slice(0, 120), ...(by ? { by } : {}) } : had || null); return this; }
+  delete(u) { if (this.m.has(u)) this.touch(u); return this.m.delete(u); }
+  clear() { if (this.m.size || this.old.size || this.was.size) this.whole = true; this.m.clear(); this.was.clear(); this.old.clear(); }
   get size() { return this.m.size; }
   [Symbol.iterator]() { return this.m.keys(); }
   /** [link, { t, c } | null] for every link. */
@@ -32,11 +39,19 @@ export class OffScope {
   /** The links of roles this source's own category settled. */
   settledBy(source) { return [...this.m].filter(([, x]) => x?.by === source).map(([u]) => u); }
   /** Keep only the newest n links. */
-  trim(n) { if (this.m.size <= n) return; const keep = [...this.m].slice(-n); this.m = new Map(keep); this.ser = null; }
-  /** The rows to save. */
-  rows() { if (!this.ser) this.ser = new Set([...this.m].map(([u, x]) => (x ? `${u}\u0001${x.t.replace(/\u0001/g, ' ')}\u0001${x.c.replace(/\u0001/g, ' ')}${x.by ? `\u0001${x.by}` : ''}` : u))); return this.ser; }
+  trim(n) { let over = this.m.size - n; for (const u of this.m.keys()) { if (over-- <= 0) break; this.delete(u); } }
+  /** Every row, as it is saved. */
+  rows() { return new Set([...this.m.keys()].map(u => this.row(u))); }
+  /** What the file needs to be brought up to this (see SavedSet in src/db.mjs), and start noting anew. */
+  changes() {
+    const del = [], put = []; const whole = this.whole;
+    if (whole) put.push(...this.rows());
+    else { for (const r of this.old) if (this.row(r.split('\u0001')[0]) !== r) del.push(r); for (const [u, was] of this.was) { const now = this.row(u); if (now === was) continue; if (was) del.push(was); if (now) put.push(now); } }
+    this.was.clear(); this.old.clear(); this.whole = false; return { whole, del, put };
+  }
 }
 
+const USUAL_TIME = /^20\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/;
 const MAX_JOBS = 20000;        // everything that is not early-career: newest first
 const MAX_EARLY = 20000;       // internships, apprenticeships and entry-level are kept on top of that
 export const MAX_AGE_DAYS = 60;
@@ -97,7 +112,7 @@ export class Store {
   constructor(dir) {
     this.dir = dir; this.file = path.join(dir, 'db.json');
     this.state = emptyState(); this.dedupe = new Deduper(); this.byId = new Map();
-    this.dirty = false; this.listeners = new Set(); this.gone = new Set();
+    this.dirty = false; this.listeners = new Set(); this.gone = new SavedSet();
     this.closed = new Map(); this.closedByUrl = new Map(); this.closedByFp = new Map();
     this.offScope = new OffScope(); // links of roles outside the fields kept, so each poll skips them without re-reading
     this.vocabKey = ''; // the vocabulary the roles were labelled with (server.mjs sets it before load)
@@ -119,8 +134,8 @@ export class Store {
       const OLD = ['India internships', 'Fresh early-career roles (last hour)', 'Recently funded startups'];
       this.state.filterSets = this.state.filterSets.map(fs => OLD.includes(fs.name) ? (structuredClone(FROM_V1.find(d => d.id === fs.id)) || fs) : fs);
     } catch { /* first run */ }
-    this.gone = new Set([...(this.loadedSets?.gone || this.state.gone || [])].map(canonicalKey)); delete this.state.gone; // saved links, written as they are now
-    if (this.loadedSets?.offScope) this.offScope = new OffScope(this.loadedSets.offScope); // roles in other fields stay skipped after a restart
+    this.gone = new SavedSet(this.loadedSets?.gone || this.state.gone || [], canonicalKey); if (!this.loadedSets || this.loadedSets.gone.unsaved) this.gone.whole = true; delete this.state.gone; // saved links, written as they are now
+    if (this.loadedSets?.offScope) { this.offScope = new OffScope(this.loadedSets.offScope); if (this.loadedSets.offScope.unsaved) this.offScope.whole = true; } // roles in other fields stay skipped after a restart
     this.loadedSets = null;
     for (const t of this.state.closedRoles || []) this.indexClosed(t); delete this.state.closedRoles;
     if (this.state.reenriched !== 4) { // recompute fields whose extractors improved
@@ -145,7 +160,7 @@ export class Store {
       }
       // The old size cap had thrown away most early-career roles older than a few days. Forget those
       // tombstones (and the "nothing changed" markers) once, so the next scans bring them back.
-      this.gone = new Set(); this.state.httpValidators = {};
+      this.gone.clear(); this.state.httpValidators = {};
       this.state.levelRules = 1; this.dirty = true;
     }
     if (this.state.dedupeRepair !== 1) {
@@ -370,8 +385,7 @@ export class Store {
   async writeNow() {
     if (!this.dirty) return; this.dirty = false;
     if (this.db) {
-      this.state.closedRoles = [...this.closed.values()];
-      try { this.db.save(this.state, { gone: this.gone, offScope: this.offScope.rows() }, (id, gone) => this.readings?.changed(id, gone)); } catch (e) { this.dirty = true; throw e; } finally { delete this.state.closedRoles; }
+      try { await this.db.save({ ...this.state, closedRoles: [...this.closed.values()] }, { gone: this.gone, offScope: this.offScope }, (id, gone) => this.readings?.changed(id, gone)); } catch (e) { this.dirty = true; throw e; }
       if (this.migrating) { this.migrating = false; try { await fs.rename(this.file, this.file + '.migrated'); console.log('store: moved db.json into lookout.db (the old file is kept as db.json.migrated)'); } catch { } }
       return;
     }
@@ -386,7 +400,8 @@ export class Store {
   }
   touch() { this.dirty = true; }
   /** A consistent copy of everything in one file, for backing up or moving to another computer. */
-  async backup(file) { if (this.db) { await this.save(); return this.db.backupTo(file); } this.touch(); await this.save(); await fs.copyFile(this.file, file); return file; }
+  async backup(file) { if (this.db) { await this.save(); return (this.saving = this.saving.catch(() => { }).then(() => this.db.backupTo(file))); } // (in turn with the saves: a copy cannot be made in the middle of one)
+    this.touch(); await this.save(); await fs.copyFile(this.file, file); return file; }
   /** Bring the kept readings (src/readings.mjs) up to the roles as they are saved, for at most `ms`. Is there more to do? */
   keepReadings(ms) { try { return this.readings?.step(this.byId, ms) || false; } catch (e) { console.log('readings: not kept', e.message); this.readings.close(); this.readings = null; return false; } }
   async close() { this.touch(); await this.save(); this.keepReadings(500); this.db?.close(); }
@@ -543,6 +558,8 @@ export class Store {
   }
   /** Is this role in anyone's pipeline (or hidden by anyone)? Those are never removed. */
   tracked(id) { return !!(this.state.tracking[id] || (this.state.profiles || []).some(p => p.tracking?.[id])); }
+  /** The same for many roles at once: the ids of all of them. */
+  trackedIds() { const out = new Set(); for (const t of [this.state.tracking, ...(this.state.profiles || []).map(p => p.tracking)]) for (const id of Object.keys(t || {})) if (t[id]) out.add(id); return out; }
 
   indexClosed(t) {
     if (!t?.id || Date.now() - Date.parse(t.closedAt) > CLOSED_KEEP_DAYS * 864e5) return;
@@ -586,9 +603,11 @@ export class Store {
   prune() {
     for (const [id, t] of this.closed) if (Date.now() - Date.parse(t.closedAt) > CLOSED_KEEP_DAYS * 864e5) this.unclose(id);
     const cutoff = Date.now() - MAX_AGE_DAYS * 86400000;
-    const tracked = id => this.tracked(id); // saved roles of every profile, open or not
+    const mine = this.trackedIds(), tracked = id => mine.has(id); // saved roles of every profile, open or not
     const lists = this.state.jobs.reduce((d, j) => (j.listedAt > d ? j.listedAt : d), ''), lately = lists && new Date(Date.parse(lists) - LISTED_DAYS * 864e5).toISOString().slice(0, 10);
-    const inTime = j => Date.parse(j.postedAt || j.firstSeen) >= cutoff || (j.type === 'Internship' && !!j.listedAt && j.listedAt >= lately);
+    // (a time written the usual way is compared as text, which gives the same answer without working it out)
+    const since = new Date(cutoff).toISOString(), notOld = t => (USUAL_TIME.test(t) ? t >= since : Date.parse(t) >= cutoff);
+    const inTime = j => notOld(j.postedAt || j.firstSeen) || (j.type === 'Internship' && !!j.listedAt && j.listedAt >= lately);
     // Outside the fields kept: a role that only looked like computing work until its full posting arrived.
     const keep = j => tracked(j.id) || (inTime(j) && this.inScope(j));
     let jobs = this.state.jobs.filter(keep);
@@ -599,7 +618,7 @@ export class Store {
       const ids = new Set(jobs.map(j => j.id));
       // Set-aside roles from other fields are only skipped (choosing every field brings them back); the rest are pruned.
       for (const j of this.state.jobs) if (!ids.has(j.id)) { this.byId.delete(j.id); this.dedupe.unindex(j); for (const u of j.urls || [j.url]) if (u) { if (!this.inScope(j)) this.leaveOut(u, j); else this.gone.add(canonicalUrl(u)); } }
-      if (this.gone.size > 100000) this.gone = new Set([...this.gone].slice(-80000));
+      if (this.gone.size > 100000) this.gone.trim(80000);
       this.state.jobs = jobs; this.touch();
     }
     this.state.funding = this.state.funding.slice(0, 1500);
