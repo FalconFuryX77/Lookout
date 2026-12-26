@@ -6,7 +6,7 @@
 // Everything is matched on folded text (lower case, no accents), so each word is written once. The rule for every fact: a
 // wrong reading is worse than "not stated". A line about the company, its age or its benefits never counts, a wish
 // ("idealerweise", "un plus") is a wish, and words that could mean something else are left out.
-import { fold, foreignNice } from '../public/languages.mjs';
+import { fold, plain, foreignNice } from '../public/languages.mjs';
 import { sectionsOf } from '../public/skills.mjs';
 
 const clip = (s, n = 160) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -20,8 +20,8 @@ function linesOf(text, company = '') {
   const key = `${company}\n${text}`; let r = lineMemo.get(key); if (r) return r;
   let exp = false; r = [];
   for (const x of sectionsOf(text, { company })) {
-    if (x.head) { exp = EXP_HEAD.test(fold(x.line)); continue; }
-    r.push({ kind: x.kind, was: x.was || '', exp: exp || !!x.of && EXP_HEAD.test(fold(x.of)), s: x.line.split(CUT).filter(Boolean).map(t => ({ t, f: fold(t) })) });
+    if (x.head) { exp = EXP_HEAD.test(plain(x.line)); continue; }
+    r.push({ kind: x.kind, was: x.was || '', exp: exp || !!x.of && EXP_HEAD.test(plain(x.of)), s: x.line.split(CUT).filter(Boolean).map(t => ({ t, f: plain(t) })) });
   }
   if (lineMemo.size > 12) lineMemo.delete(lineMemo.keys().next().value);
   lineMemo.set(key, r); return r;
@@ -135,7 +135,7 @@ export function foreignYears(lang, title, text) {
       G[where].push({ ...y, t: s.t, mine, pref: where === 'optional' || wished(y.f, lang, y.at, y.end) });
     }
   }
-  for (const y of yearsIn(fold(title), P, false, lang)) G.required.unshift({ ...y, t: title, mine: true, pref: false });
+  for (const y of yearsIn(plain(title), P, false, lang)) G.required.unshift({ ...y, t: title, mine: true, pref: false });
   for (const [where, found] of Object.entries(G)) {
     if (!found.length) continue;
     const mins = found.filter(x => !x.maxOnly).sort((a, b) => a.pref - b.pref);
@@ -220,7 +220,7 @@ const STUDENT_TITLE = /student|studierende|etudiant|estudiante|estagi|becari|pra
 /** Does it ask that you are still a student? Only for an internship, an apprenticeship or a student job, or when said plainly. */
 export function foreignEnrolled(lang, job) {
   const E = ENROLLED[lang]; if (!E) return 0;
-  const student = job.type === 'Internship' || job.type === 'Apprenticeship' || STUDENT_TITLE.test(fold(job.title));
+  const student = job.type === 'Internship' || job.type === 'Apprenticeship' || STUDENT_TITLE.test(plain(job.title));
   for (const l of linesOf(job.description, job.company)) {
     if (l.kind === 'optional' && !l.was) continue;
     for (const s of l.s) if (E.test(s.f) && !EITHER.test(s.f) && (ENROLLED_SURE.test(s.f) || (student && role(l)))) return 1;
@@ -274,7 +274,7 @@ const COURSE = /\bkurs|cours\b|clases|\bcurso|\baula|lessen|\bcorso|\blekcj|cour
 const LEVEL_ASKED = /(?:kenntnisse|fliessend|verhandlungssicher|muttersprach|courant|bilingue|langues? de travail|niveau|nivel|livello|poziom|fluen|vloeiend|madrelingua|flytande|flydende|flytende|obehindrat|sujuv)/;
 function tongues(lang, job, r, p) {
   const L = LANGS[lang]; if (!L) return;
-  const lines = [{ kind: 'role', was: '', s: [{ t: job.title || '', f: fold(job.title) }] }, ...linesOf(job.description, job.company)];
+  const lines = [{ kind: 'role', was: '', s: [{ t: job.title || '', f: plain(job.title) }] }, ...linesOf(job.description, job.company)];
   for (const l of lines) {
     for (const s of l.s) {
       const f = s.f; if (f.length > 500 || /find more english speaking jobs/.test(f) || !role(l) && !(f.length < 160 && LEVEL_ASKED.test(f) && !COURSE.test(f) && !PACK[lang]?.we.test(f))) continue; const hits = [];
@@ -308,7 +308,7 @@ const REMOTE_WORD = /\bteletravail (?:total|complet|a 100)|\b100 ?% (?:en )?(?:t
 // said of a place or a title ("Lisboa · Híbrido", "Développeur (télétravail)")
 const PLACE_MODE = [['Hybrid', HYBRID_WORD], ['Remote', /\b(?:teletravail|teletrabajo|teletrabalho|telelavoro|remot[oa]|a distancia|zdaln\w+|praca zdalna|thuiswerk\w*|distansarbete|etatyo)\b/], ['On-site', /\b(?:presencial|en presencial|in presenza|stacjonarn\w+|sur site|vor ort)\b/]];
 /** A work mode named in a title or a location in another language, or ''. */
-export const foreignModeWord = s => { const f = fold(s); for (const [m, r] of PLACE_MODE) if (r.test(f)) return m; return ''; };
+export const foreignModeWord = s => { const f = plain(s); for (const [m, r] of PLACE_MODE) if (r.test(f)) return m; return ''; };
 // (one plain search first: the patterns below are long, and most lines say nothing of the kind)
 const MODE_HINT = /h[iy]br|\bibrid|home|mobile[ns]? arb|teletra|remot|presenci|presentiel|presenza|thuis|smart ?work|zdaln|z domu|w biurze|z biura|hemifr|hjemm|distan|casa\b|vor ort|im buro|im office|au bureau|sur site|oficina|escritorio|kantoor|kontoret|ufficio|in sede|stacjon/;
 const DAYS = '(?<!\\d)(?:\\d|ett par|nagra|ein(?:en)?|zwei|drei|vier|une?|deux|trois|quatre|uno?|dos|tres|cuatro|dois|quatro|due|tre|een|twee|drie|en|tva|to|tre)(?: ?(?:-|bis|a|ou|o|tot|of) ?(?:\\d|zwei|drei|vier|deux|trois|quatre|dos|tres|dois|twee|drie))?';
@@ -323,9 +323,9 @@ const MODES = [
   ['On-site', /\b(?:100 ?% (?:presencial|en presentiel|vor ort|sur site)|(?:trabajo|modalidad|modelo|puesto|trabalho|atuacao|regime|formato|vaga|contratacao)(?: de (?:trabajo|trabalho|atuacao))?:? (?:es |e |sera |100% )?(?:\w+ )?presencial|presencial(?: en | em )|teletravail (?:non |pas |n'est pas |impossible)|poste (?:non|pas) (?:eligible au )?teletravail|kein(?:e)? (?:home-?office|remote)|nicht im home-?office|thuiswerken is niet|niet mogelijk om thuis|(?:100 ?% )?en presentiel\b|in presenza\b|stacjonarn\w+)/],
 ];
 const WORK = '(?:arbeits?|arbeiten|arbeits(?:modell|weise|platz|kultur|umgebung|form|moglichkeit|zeit|umfeld|organisation)\\w*|modell|homeoffice|work|working|workplace|travail|teletravail|mode|modele|organisation|rythme|fonctionnement|trabajo|modalidad|modelo|esquema|formato|trabalho|regime|lavoro|modalita|modello|werken|werk(?:vorm|model|wijze|week|omgeving|plek|beleid)\\w*|model|prac[ayei]|pracuj\\w*|tryb\\w*|system pracy|wspolprac\\w*|arbete|arbets(?:satt|modell|plats|miljo|form)\\w*|arbejd\\w*|arbeid\\w*|dagligdag|hverdag|tyo\\w*)';
-const HYB = HYBRID_WORD.source;
+const HYB = String.raw`\bhybrid\b`, HYBRIDS = new RegExp(HYBRID_WORD.source, 'g'); // (the word is put into one form first: its forms four times over made the largest pattern of all)
 const HYBRID_JOB = `(?:${HYB}) (?:(?:und|et|y|e|en|i|zu|te) )?(?:\\w+ )?${WORK}\\b|\\b${WORK} (?:(?:de|du|di|en|em|w|i|und|in|est|es|e|ist|is|:) )?(?:(?:pracy|travail|trabajo|trabalho|lavoro|modelu|formato|modalita|mode|modo|modelo) )?["“”]?(?:${HYB})|\\b(?:arbeitest|arbeiten|werkt|werk je|werken|travaill\\w+|trabaj\\w+|trabalh\\w+|lavor\\w+|pracuj\\w+|jobbar|arbetar|arbejder|jobber|stelle|position|rolle|puesto|vacante|vaga|posicion|posicao|functie|baan)(?: \\w+){0,2} (?:${HYB})(?! a )|(?:^|[(|·•:,;/"“”-] ?)(?:${HYB})(?= ?(?:$|(?:en|em|in|w|i|a) |[)|·•,;:/"“”.-]|\\((?:\\d|2|3)|(?:mit|avec|con|com|met|z|med) ))|${SOME_DAYS}`;
-const HYBRID_OFFER = re(HYBRID_JOB);
+const HYBRID_JOB_AT = re(HYBRID_JOB), HYBRID_OFFER = { test: f => HYBRID_JOB_AT.test(HYBRID_WORD.test(f) ? f.replace(HYBRIDS, 'hybrid') : f) };
 // some weeks a year from another country is a perk, not how the job is done
 const ABROAD = /ausland|etranger|extranjero|buitenland|abroad|estrangeiro|estero|zagranic|utland|udland|par an\b|pro jahr|im jahr|per jaar|al ano|por ano|all'anno|rocznie|workation/;
 const NOT_MODE = /hybrid(?:e[nrs]?|es|a|o|as|os)? (?:cloud|such|search|projekt|modellier|fahrzeug|antrieb|vehicul|motor|app|anwendung|infrastruktur|infrastructure|umgebung|it\b|systeme?|multi|netz|kraftwerk|meeting|event|veranstaltung|auto|team|mitarbeit|publi|architekt|architectu|it-)|(?:cloud|vehicul\w+|voiture\w*|automovel|motor\w*|moteur\w*|fahrzeug\w*) hybrid|cloud(?:s)? hibrid|nube hibrida|nuvem hibrida|(?:gestion|management|animation) .{0,20}hybride|(?:agile|agil|methodologie|metodologia|methoden)\w*[^.]{0,30}hybrid/;

@@ -3,7 +3,7 @@
 // A skill is "technical" when it names a tool, language, framework or engineering discipline.
 // Everything else ("Sales", "Operations", "Communication") is general: still filterable, shown quieter.
 
-import { readingLanguage, foreignHeading, foreignNice, fold } from './languages.mjs';
+import { readingLanguage, foreignHeading, foreignNice, plain } from './languages.mjs';
 
 export const SKILLS = {
   Languages: ['Python', 'JavaScript', 'TypeScript', 'Java', 'Go', 'Golang', 'Rust', 'C', 'C++', 'C#', 'Kotlin', 'Swift', 'Ruby', 'PHP', 'Scala', 'Elixir', 'Dart', 'R', 'MATLAB', 'Solidity', 'Bash', 'SQL', 'Haskell', 'Julia', 'Lua', 'Verilog', 'VHDL'],
@@ -194,7 +194,7 @@ function sectionsNow(text, company) {
   // a posting in another language (R-4.1-25): its own headings and "nice to have" words first, then the English ones, which such postings use too
   const lang = readingLanguage(text);
   const heading = lang ? l => foreignHeading(l, lang) || headingKind(l) : headingKind;
-  const nice = lang ? l => NICE_LINE.test(l) || foreignNice(fold(l), lang) : l => NICE_LINE.test(l);
+  const nice = lang ? l => NICE_LINE.test(l) || foreignNice(plain(l), lang) : l => NICE_LINE.test(l);
   const co = companyIn(company);
   for (let l of lines) {
     // "Requirements: 3+ years of Python", "Experience: 2+ years": a heading and its first line on one line

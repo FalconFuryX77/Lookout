@@ -14,6 +14,7 @@ import { deepAttributes, titleRulesOut, CS_RULES, setCompanyLean, classify } fro
 import { normalizeFilters, renameFilters, renamed } from '../public/filters.mjs';
 import { openDb, SavedSet } from './db.mjs';
 import { openReadings } from './readings.mjs';
+import { readPosting } from './posting.mjs';
 
 /**
  * Links of roles set aside as not computing work (R-4.2-12), each with the title and company it had, so a role set
@@ -223,6 +224,9 @@ export class Store {
     }
     if (this.state.languagesRead !== 1) { // R-4.1-25: what is stored of postings in the other languages, read again with their words
       let n = 0;
+      // The JavaScript engine makes only so many search patterns fast, the first ones used. Most postings are English, so some
+      // of those are read first: otherwise all English ones are read nearly twice as slowly until the next start.
+      const some = Math.ceil(this.state.jobs.length / 1200); for (let i = 0; i < this.state.jobs.length; i += some) { const j = { ...this.state.jobs[i] }; if (j.description?.length > 1500 && !readingLanguage(j.description)) { deepAttributes(j); readPosting(j); } }
       for (const j of this.state.jobs) {
         const text = j.description || '', lang = readingLanguage(text); if (!lang && !titleSigns(j.title)) continue;
         const was = JSON.stringify([j.type, j.level, j.salary, j.skills?.length]);

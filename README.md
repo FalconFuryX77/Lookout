@@ -408,6 +408,7 @@ src/
   discovery.mjs        board harvesting, GitHub list discovery, adaptive polling
   taxonomy.mjs         field/role, years, visa, work mode, degree, pay, term
   enrich.mjs           skills, requirements, level, type, country, salary, emails
+  foreign.mjs          the same facts in postings in the other languages; titles.mjs reads their titles
   dedupe.mjs           cross-source deduplication
   contacts.mjs         published-contact discovery
   store.mjs            persistence, migrations, ingestion
@@ -416,7 +417,7 @@ src/
   root.mjs             link directness, re-post detection, same-role matching
   resume.mjs           résumé reading (PDF, .docx, text) and parsing, all local
   util.mjs             HTTP with conditional requests, HTML/RSS parsing
-public/                the web UI (index.html, app.js, app.css, filters.mjs, skills.mjs, links.mjs, logo.svg)
+public/                the web UI (index.html, app.js, app.css, filters.mjs, skills.mjs, languages.mjs, links.mjs, logo.svg)
 extension/             the Edge/Chrome extension (reader.js reads a job page; popup compares it with your profile)
 mcp/                   the agent connector: server.mjs (stdio MCP server), tools.mjs, playbooks/, README.md
 bin/lookout.mjs        lookout connect / status / start (src/connect.mjs edits the agents' settings files)

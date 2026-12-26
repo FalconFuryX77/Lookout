@@ -11,6 +11,13 @@ const LONE = { ß: 'ss', ł: 'l', ø: 'o', æ: 'ae', œ: 'oe', đ: 'd', ı: 'i',
 /** Lower case, accents gone, one kind of apostrophe, dash and space. */
 export const fold = s => { const t = String(s || '').toLowerCase(); return /^[\x00-\x7f]*$/.test(t) ? t : t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[ßłøæœđı’‘´`–—‑\u00a0\u202f]/g, c => LONE[c]); };
 
+/**
+ * fold, with what is left beyond the Latin letters gone too (bullets, curly quotes, emoji; one sign for one sign). Such
+ * a text takes the JavaScript engine one byte a letter, and it then makes each search pattern once instead of twice:
+ * past a limit it stops making any of them fast, for English postings as well.
+ */
+export const plain = s => { const t = fold(s).replace(/[^\x00-\xff]/g, c => (c === '“' || c === '”' || c === '„' ? '"' : c === '•' ? '·' : ' ')); return typeof Buffer === 'undefined' ? t : Buffer.from(t, 'latin1').toString('latin1'); };
+
 // ---------------------------------------------------------------- which language
 // the short words each language uses most. A word of two languages counts for both; a few (weight 2) are one language's own.
 const WORDS = {
@@ -158,7 +165,7 @@ const HEADS = {
 /** Is this line of a posting in that language a heading? Then its kind ('role', 'required', 'optional', 'pay', 'company'), else ''. */
 export function foreignHeading(line, lang) {
   const heads = HEADS[lang]; if (!heads || !line || line.length >= 80) return '';
-  const l = fold(line).replace(/[*_#]+/g, '').replace(/^[^a-z0-9]+/, '').trim(); const colon = /[:?]\s*$/.test(l) || /:\s*$/.test(line);
+  const l = plain(line).replace(/[*_#]+/g, '').replace(/^[^a-z0-9]+/, '').trim(); const colon = /[:?]\s*$/.test(l) || /:\s*$/.test(line);
   const t = l.replace(/[^a-z0-9)]+$/, ''); if (!t || (!colon && (/[.,;!]\s*$/.test(l) || t.split(/\s+/).length > 7)) || t.split(/\s+/).length > 11) return '';
   for (const [k, re] of heads) { const m = re.exec(t); if (m && (colon || m[0].length >= t.length * 0.5)) return k; }
   return '';
@@ -196,6 +203,7 @@ const SIGNS = [
 ].map(([to, src]) => [to, new RegExp(`(?<![a-z0-9])(?:${src})(?![a-z0-9])`)]);
 // one of these is in every title with such a word: nearly every English title stops at this quick look
 const MAY = /practic|becari|pasant|tirocin|stagi|staz|praktyk|harjoittel|gyakornok|estagiari|examensarb|(?:bachelor|master|diplom|abschluss)arb|afstude|praktik|studenti|studentm|studenterm|etudiant|stage|umschul|ausbildung|apprenti[^c]|apprenti$|apprend|aprendi|dual|lehr|auszubild|azubi|la?erling|larling|leerling|opleiding|leren|leerw|bbl|semi|plen[oa]|confirme|medior|starsz|seniora|debutant|absolvent|einsteig|jeune|recien|recem|neolaur|neodipl|nyexam|nyudd|nyutd|mlods|vastavalm|directeur|directric|directora|diret|dyrek|direktor|johtaja|geschaftsf|sleit|teilzeit|partiel|parcial|jornada|medio t|meio p|deeltijd|parttime|deltid|minijob|gering|cdd|befrist|temporal|temporari|determinato|tijdel|tidsbeg|vikar|visstid/;
+const ACCENTED = [['senior', /\bsenior\b/, /\bsenior\b/i], ['junior', /\bjunior\b/, /\bjunior\b/i]]; // "Sênior", "Júnior"
 /**
  * A title with the English words for its level and sort of job added at the end ("Prácticas Marketing" ->
  * "Prácticas Marketing internship"), or null when it has none in another language. said: English word -> the title's own.
@@ -206,7 +214,7 @@ export function titleSigns(title) {
   const said = new Map(); let text = t;
   for (const [to, re] of SIGNS) { const m = re.exec(f); if (m) said.set(to, t.length === f.length ? t.slice(m.index, m.index + m[0].length).trim() : m[0]); }
   if (said.has('apprentice') && f.search(SIGNS[1][1]) < f.search(SIGNS[0][1])) said.delete('internship'); // "Umschulung … mit Praktikum"
-  if (accents) for (const w of ['senior', 'junior']) if (!said.has(w) && new RegExp(`\\b${w}\\b`).test(f) && !new RegExp(`\\b${w}\\b`, 'i').test(t)) said.set(w, t.length === f.length ? t.slice(f.indexOf(w), f.indexOf(w) + w.length) : w);
+  if (accents) for (const [w, folded, own] of ACCENTED) if (!said.has(w) && folded.test(f) && !own.test(t)) said.set(w, t.length === f.length ? t.slice(f.indexOf(w), f.indexOf(w) + w.length) : w);
   if (said.has('mid-level')) { text = text.replace(/\bsemi[- ]?s[eé]nior\b/gi, ' '); if (/^semi/i.test(said.get('mid-level'))) said.delete('senior'); }
   return said.size ? { text: `${text} ${[...said.keys()].join(' ')}`, said } : null;
 }
