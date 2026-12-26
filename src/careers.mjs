@@ -174,14 +174,14 @@ const lowest = (c, lists, mark) => lists.reduce((a, b) => (!a || (prog(c, b)[mar
 /**
  * Whose newest page is read next, in order (R-4.1-24). `step` is the time from one turn to the next. The lists take turns, but
  * however many countries there are, the one a person lives in has every fourth turn (several such ones share it), and the
- * remote roles every sixth, though not more often than REMOTE_EVERY. A list never read comes before those that were: home, the
- * remote roles, the others.
+ * remote roles every sixth, though not more often than REMOTE_EVERY. So it is from the first round on: a country never read
+ * comes before those that were, but not before those two.
  */
 function turnsOf(c, lists, now, step = TURN) {
   const homes = lists.filter(l => l.home).length, soon = step / 2; // (a pass a little early still counts)
   const rank = l => {
-    const t = triedAt(c, l), age = now - t + soon; if (!t) return l.home ? 0 : l.remote && homes ? 1 : 2;
-    return l.home && age >= HOME_TURN * step * homes ? 3 : l.remote ? (now - t >= REMOTE_EVERY && age >= REMOTE_TURN * step ? 4 : 6) : 5;
+    const t = triedAt(c, l), age = now - t + soon; if (!t) return l.home ? 0 : l.remote && homes ? 1 : 4;
+    return l.home && age >= HOME_TURN * step * homes ? 2 : l.remote ? (now - t >= REMOTE_EVERY && age >= REMOTE_TURN * step ? 3 : 6) : 5;
   };
   return lists.map(l => [l, rank(l), triedAt(c, l)]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]);
 }
@@ -371,9 +371,9 @@ export async function googleCareers({ cursor: c = {}, places = [], homes = [], d
     const overflow = !!s.place && !!L.last?.length && r.total > ids.length && ids.length > 0 && !ids.some(id => L.last.includes(id));
     if (overflow) L.missedAt = now();
     if (ids.length) L.last = ids;
-    const more = wideOf(c, wide).filter(w => w !== s); let next = more.filter(w => !triedAt(c, w) || (overflow && w.place === s.place));
-    if (!next.length && c.pass - (c.wide || 0) >= WIDE_EVERY) next = more;
-    next = turnsOf(c, next, now(), WIDE_TURN).slice(0, G_WIDE + 1 - tries); if (next.length) c.wide = c.pass;
+    // a country's own come at once when it is new or some were missed; that does not put off the turn all of them have every WIDE_EVERY passes
+    const more = wideOf(c, wide).filter(w => w !== s), urgent = w => overflow && w.place === s.place, turn = c.pass - (c.wide || 0) >= WIDE_EVERY;
+    const next = [...more.filter(urgent), ...turnsOf(c, more.filter(w => !urgent(w) && (turn || !triedAt(c, w))), now(), WIDE_TURN)].slice(0, G_WIDE + 1 - tries); if (turn || !c.wide) c.wide = c.pass;
     for (const w of next) { await sleep(pause); await one(c, w, now, () => read(w)); }
     const listed = new Set(open);
     for (const id of due(G_CHECKS).filter(x => !listed.has(x))) {
