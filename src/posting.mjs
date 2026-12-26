@@ -89,6 +89,7 @@ function cityIn(part, m, name) {
   const next = part.slice(m.index + m[0].length), s = next.match(STATE_AFTER); if (!s) return STATE_NAME_AFTER.test(next) ? 'us' : '';
   const after = s[2] && countryOfWord(s[2]); if (after && after !== 'United States') return ''; return countryOfWord(s[1]) === name && !after ? 'own' : 'us';
 }
+const COUNTRY_WORDS = new RegExp(`(?:^|[^a-z])(${COUNTRY_PATTERN})(?![a-z])`, 'gi');
 /** The countries one part of a location names (most name one). `georgia`: a bare "Georgia" in it is the country. */
 function countriesIn(part, georgia = false) {
   const out = new Set(); let own = false;
@@ -99,7 +100,7 @@ function countriesIn(part, georgia = false) {
   for (const [name, re] of CITY) { const m = re.exec(part); if (!m) continue; const how = countryOfWord(m[0]) === name ? '' : cityIn(part, m, name); if (how !== 'us') out.add(name); if (how === 'own') own = true; }
   if (own && !US_WORD.test(part)) out.delete('United States'); // ("CO" there is Colombia, not Colorado)
   // "Remote (US/Canada)", "Remote - US or UK": every country named in words
-  for (const m of part.matchAll(new RegExp(`(?:^|[^a-z])(${COUNTRY_PATTERN})(?![a-z])`, 'gi'))) {
+  for (const m of part.matchAll(COUNTRY_WORDS)) {
     const w = m[1]; if (/^(?:us|uk)$/i.test(w) && w !== w.toUpperCase()) continue; // "us" in running words is not the US
     if (/^georgia$/i.test(w) && out.has('United States')) continue; // the US state
     const n = countryOfWord(w); if (n) out.add(n);
@@ -191,6 +192,7 @@ const WORK_RIGHT = [
   new RegExp(String.raw`only\s+(?:consider|accept|hire|employ|able\s+to\s+consider)[^.]{0,60}?(?:${AUTH_WORDS}|(?:right|authori[sz]ation)\s+to\s+work\s+in)${IN_COUNTRY}`, 'g'),
   new RegExp(String.raw`(?:right|authori[sz]ation|eligibility)\s+to\s+work\s+in${IN_COUNTRY}\s+(?:is\s+)?(?:required|essential|mandatory|a\s+must)`, 'g'),
 ];
+const OR_COUNTRY = new RegExp(String.raw`^\s*(?:,|or|and|/)\s*(?:the\s+)?(?:${COUNTRY_PATTERN})(?![a-z])`);
 /**
  * The country a posting says one must already be allowed to work in, or ''. A sentence that offers a way round it
  * ("or be willing to be sponsored", "unless", "we sponsor") does not count; nor does any of it when the posting says it
@@ -207,7 +209,7 @@ export function workRightOf(job) {
       if (/\b(?:or|unless)\b[^.]{0,80}\b(?:sponsor|visa)/.test(sentence) && !/without[^.]{0,40}sponsor/.test(sentence)) continue;
       if (/\b(?:will|can|may|do|does|are able to|happy to|able to) (?:provide |offer )?(?:visa )?sponsor/.test(sentence) && !/\b(?:not|n't|unable|cannot)\b/.test(sentence)) continue;
       // a list of countries ("in the US or Canada") is a choice, not one country
-      if (new RegExp(String.raw`^\s*(?:,|or|and|/)\s*(?:the\s+)?(?:${COUNTRY_PATTERN})(?![a-z])`).test(s.slice(m.index + m[0].length, m.index + m[0].length + 30))) continue;
+      if (OR_COUNTRY.test(s.slice(m.index + m[0].length, m.index + m[0].length + 30))) continue;
       const c = countryOfWord(m[1]); if (c) return c;
     }
   }
@@ -316,6 +318,7 @@ export function yearsPreferred(job) {
 
 // ---------------------------------------------------------------- languages (R-4.5-14, with the D15 change)
 const LANG_ALT = [...LANGUAGES, 'Chinese', 'Bahasa'].join('|');
+const MORE_LANGS = new RegExp(String.raw`^(?:\s*(?:,|and|&|or|/)\s*(?:${LANG_ALT}))+`, 'i'), EACH_LANG = new RegExp(LANG_ALT, 'gi'); // "Fluent German and English"
 const LANG_NEED = new RegExp(String.raw`\b(?:(?:fluent|fluency|native|business[- ]level|professional[- ]level|proficien(?:t|cy)|excellent|strong|full)\s+(?:(?:written|verbal|spoken)\s+(?:and\s+(?:written|verbal|spoken)\s+)?)?(?:command\s+of\s+|knowledge\s+of\s+|skills?\s+in\s+|in\s+)?(${LANG_ALT})|(${LANG_ALT})\s*(?:\(|-|–)?\s*(?:speaking|speaker|fluent|native|\(?c1|\(?c2|b2)|bilingual\s*(?:in\s*)?\(?\s*(${LANG_ALT}))\b`, 'gi');
 const canonLang = languageName;
 const LANG_HINT = /speak|fluen|native|bilingual|proficien|\bc1\b|\bc2\b|\bb2\b|business[- ]level|command of/i;
@@ -331,8 +334,8 @@ export function languagesOf(job) {
       const l = canonLang(m[1] || m[2] || m[3]); if (!l) continue; // "Chinese" reads as Mandarin
       (PREFER.test(s) ? p : r).add(l);
       // a list after it: "Fluent German and English", "native Spanish, Portuguese or Italian"
-      const tail = s.slice(m.index + m[0].length).match(new RegExp(String.raw`^(?:\s*(?:,|and|&|or|/)\s*(?:${LANG_ALT}))+`, 'i'))?.[0] || '';
-      for (const w of tail.match(new RegExp(LANG_ALT, 'gi')) || []) { const x = canonLang(w); if (x) (PREFER.test(s) ? p : r).add(x); }
+      const tail = s.slice(m.index + m[0].length).match(MORE_LANGS)?.[0] || '';
+      for (const w of tail.match(EACH_LANG) || []) { const x = canonLang(w); if (x) (PREFER.test(s) ? p : r).add(x); }
     }
   }
   for (const x of r) p.delete(x);
