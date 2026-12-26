@@ -368,7 +368,7 @@ const MONEY_BEFORE = /umsatz|chiffre d'affaires|facturacion|faturamento|fatturat
  */
 export function plainAmounts(s) {
   s = String(s).replace(/[\u00a0\u202f\u2009]/g, ' ').replace(/(\d),-+/g, '$1');
-  if (/€|eur|chf|pln|zł|sek|nok|dkk|fr\b/i.test(s)) s = s.replace(/(\d{1,3})((?: \d{3})+)(?!\d)/g, (_, a, b) => a + b.replaceAll(' ', ''));
+  if (/€|eur|chf|pln|z[lł]|sek|nok|dkk|fr\b|kr|francs?\b|franken|franchi/i.test(s)) s = s.replace(/(\d{1,3})((?: \d{3})+)(?!\d)/g, (_, a, b) => a + b.replaceAll(' ', ''));
   s = s.replace(/(\d{1,3})((?:[.'’]\d{3})+)(?!\d)(?:,(\d{1,2})(?!\d))?/g, (_, a, b, c) => a + b.replace(/\D/g, '') + (c ? `.${c}` : '')).replace(/(\d),(\d{1,2})(?![\d,])/g, '$1.$2');
   if (!/[a-zł]/i.test(s)) return s;
   return s.replace(PER_HOUR, ' per hour ').replace(PER_MONTH, ' per month ').replace(PER_YEAR, ' per year ');

@@ -195,15 +195,28 @@ export function degreesOf(text = '') {
 
 // Rough FX to USD so pay can be filtered on one scale. Displayed values stay in original currency.
 const FX = { usd: 1, '$': 1, eur: 1.08, '€': 1.08, gbp: 1.27, '£': 1.27, inr: 0.012, '₹': 0.012, rs: 0.012, cad: 0.73, aud: 0.66, sgd: 0.75, chf: 1.13, php: 0.017, zar: 0.055, jpy: 0.0067, pln: 0.25, sek: 0.095, nok: 0.095, dkk: 0.145, nzd: 0.6, aed: 0.27 };
+// A currency written as a word: "42.000 Euro", "4 808 zł". '' = a name that several currencies share (kroner, francs, pesos),
+// or one there is no rate for here: no pay is counted then, where an amount with no currency at all is taken for dollars.
+const MONEY = new Map();
+for (const [code, words] of [
+  ['eur', 'euro|euros'], ['pln', 'zł|zl|złoty|złotych|złote|zloty|zlotych|zlote'], ['gbp', 'pound|pounds|pounds sterling|pound sterling|british pounds|sterling|livres sterling|libras esterlinas'],
+  ['chf', 'franken|schweizer franken|zwitserse frank|swiss francs|swiss franc|francs suisses|franchi svizzeri|francos suizos|francos suíços|sfr'], ['sek', 'kronor|svenska kronor|swedish kronor|swedish krona|swedish kroner|schwedische kronen'],
+  ['nok', 'norske kroner|norwegian kroner|norwegian krone|norwegische kronen'], ['dkk', 'danske kroner|danish kroner|danish krone|dänische kronen'], ['inr', 'rupees|indian rupees|rupee'], ['cad', 'canadian dollars'], ['aud', 'australian dollars'], ['sgd', 'singapore dollars'], ['nzd', 'new zealand dollars'],
+  ['', 'kr|kroner|kronen|krone|krona|couronnes|frank|franc|francs|franchi|francos|peso|pesos|reais|kč|korun|forint|lei|yen|yuan|rubles|ringgit|baht|dirham|dirhams|riyals|naira|shillings|egyptian pounds|pakistani rupees|sri lankan rupees|hong kong dollars|taiwan dollars'],
+]) for (const w of words.split('|')) MONEY.set(w, code);
+const MONEY_WORD = new RegExp(`(?<![a-z\u00c0-\u017f])(?:${[...MONEY.keys()].sort((a, b) => b.length - a.length).join('|')})(?![a-z\u00c0-\u017f])`);
 /** -> { min, max } in USD thousands per year, or null. */
 export function payOf(salary = '', intern = false) {
   if (!salary) return null;
   let s = plainAmounts(salary).toLowerCase().replace(/,/g, '').replace(/\s+/g, ' ');
   if (/(\d\s*(?:m|b|bn|billion|trillion)\b(?! ?per)|raised|funding|aum|valuation)/.test(s) && !/(lakh|lpa|crore|cr\b)/.test(s)) return null;
-  const code = s.match(/\b(usd|eur|gbp|inr|cad|aud|sgd|chf|php|zar|jpy|pln|sek|nok|dkk|nzd|aed|sar|qar|kwd|hkd|cny|brl|mxn|krw|myr|thb|idr|vnd|ngn|kes|egp|try)\b/)?.[1];
+  const code = s.match(/\b(usd|eur|gbp|inr|cad|aud|sgd|chf|php|zar|jpy|pln|sek|nok|dkk|nzd|aed|sar|qar|kwd|hkd|cny|brl|mxn|krw|myr|thb|idr|vnd|ngn|kes|egp|try|czk|huf|ron|isk|bgn|uah|pkr|lkr|bdt|clp|cop|ars|twd|ils)\b/)?.[1];
   if (code && !(code in FX)) return null; // a currency we can't convert: don't guess
-  if (/r\$/.test(s) || (/zł/.test(s) && !(s = s.replace(/zł/g, ' pln ')))) return null; // reais: no rate here
-  let cur = code || (/ pln /.test(s) && 'pln') || s.match(/(\brs\b\.?|[$€£₹])/)?.[1]?.replace('.', '') || '$';
+  if (/r\$/.test(s)) return null; // reais: no rate here
+  let cur = code || s.match(/(\brs\b\.?|[$€£₹])/)?.[1]?.replace('.', '') || '';
+  if (!cur) { const w = s.match(MONEY_WORD)?.[0]; if (w && !(cur = MONEY.get(w))) return null; }
+  if (/\d(?:euro|z[łl])/.test(s)) s = s.replace(/(\d)(euros?|z[łl])/g, '$1 $2'); // "1000euro", "31.40zł"
+  cur ||= '$';
   if (/\b(lpa|lakhs?|crores?|cr)\b/.test(s)) cur = 'inr';
   const unitRe = /(\d+(?:\.\d+)?)[ \t]?(k|lpa|lakhs?|l|crores?|cr|mn|million)?\b/g;
   let nums = [...s.matchAll(unitRe)].map(m => ({ v: parseFloat(m[1]), u: m[2] || '' })).filter(x => x.v >= 1);
