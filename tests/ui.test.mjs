@@ -1347,6 +1347,15 @@ try {
     await js(`document.querySelector('#cSwitch').click(); return 1;`); check('...and its button opens the switches in Settings', await waitFor(`location.hash.startsWith('#settings') && document.querySelector('#srcCard [data-exp="amazon-careers"]')?.offsetParent`, 8000), await js(`return location.hash;`));
   }
 
+  // ---------------------------------------------------------------- the list, read again
+  // a window that holds the list asks for only the rows made since, with every role's id in order
+  { const full = (await api(B, '/api/jobs')).data, since = encodeURIComponent(full.since || ''), none = (await api(B, `/api/jobs?since=${since}`)).data;
+    check('the list again: with nothing changed, only the ids, in order', !!full.since && !full.ids && none.jobs.length === 0 && JSON.stringify(none.ids) === JSON.stringify(full.jobs.map(j => j.id)), `${none.jobs.length} rows, ${none.ids?.length} ids`);
+    const key = (await api(B, '/api/access')).data.extKey, add = await (await fetch(B + '/api/ext/save', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify({ page: { title: 'Backend Engineer, Read Again', company: 'Juniper Lantern', url: 'https://jobs.lever.co/juniperlantern/0a1b2c3d-1111-4222-8333-444455556666', location: 'Remote', description: 'Python and SQL.' } }) })).json(); const more = (await api(B, `/api/jobs?since=${since}`)).data, all = (await api(B, '/api/jobs')).data;
+    const held = new Map([...full.jobs, ...more.jobs].map(j => [j.id, j])); check('...a new role comes alone, and what the window then holds is the whole list, row for row', !!add.id && more.jobs.length >= 1 && more.jobs.length < 5 && more.jobs.some(j => j.id === add.id) && JSON.stringify(more.ids.map(id => held.get(id))) === JSON.stringify(all.jobs), `${more.jobs.length} rows`);
+    const odd = []; for (const s of ['x', 'abc.1', `${String(full.since).split('.')[0]}.x`, '.', '1.2.3']) { const d = (await api(B, `/api/jobs?since=${encodeURIComponent(s)}`)).data; if (d.ids || d.jobs.length !== all.jobs.length) odd.push(s); } check('...and a mark it does not know gets the whole list', !odd.length, odd.join());
+    await api(B, '/api/track', { id: add.id, status: '' }); }
+
   // ---------------------------------------------------------------- safety, at the end so every screen has been shown
   check('nothing ran from hostile data on any screen', await js(`return window.__pwned === undefined;`), String(await js(`return window.__pwned;`)));
   const csp = (await fetch(B + '/')).headers.get('content-security-policy') || '';

@@ -56,7 +56,7 @@ export function train(jobs, tracking = {}, profile = {}, blocked = []) {
   if (pos < 5 || pos + neg < 15) return { pos, neg, ready: false };
   // roles you never touched are mostly roles you passed over: a few of them count lightly against
   const want = Math.max(0, Math.min(400, pos * 3 - neg));
-  if (want) { const pool = jobs.filter(j => !tracking[j.id]).sort((a, b) => hash(a.id) - hash(b.id)).slice(0, want); for (const j of pool) rows.push([features(j, profile), 0, 0.15]); }
+  if (want) { const pool = jobs.filter(j => !tracking[j.id]).map(j => [hash(j.id), j]).sort((a, b) => a[0] - b[0]).slice(0, want); for (const [, j] of pool) rows.push([features(j, profile), 0, 0.15]); }
   const F = FEATURES.length; const w = new Float64Array(F); let b = 0; const lr = 0.4, l2 = 0.02;
   const totalW = rows.reduce((a, r) => a + r[2], 0);
   for (let it = 0; it < 400; it++) {

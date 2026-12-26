@@ -599,12 +599,16 @@ function view(job) {
 }
 // The window's list, one cached JSON row per role (kept as the bytes that are sent), rebuilt only when the role or its company changes, so the whole
 // list (tens of thousands of roles) can be handed over without redoing every row each time.
-const slimRows = new Map();
+// Each row notes at which change of the list it was made, so a window that already holds the list can ask for only the
+// rows made since (LIST_RUN: another start of Lookout counts from the beginning again).
+const slimRows = new Map(); const LIST_RUN = Date.now().toString(36); let listRev = 0;
+/** A row sent on its own, as news: made afresh, and the list's own copy of it too, the next time it is asked for. */
+const rowNow = j => { slimRows.delete(j.id); return slim(j); };
 function slimJson(j) {
   const c = store.company(j.company);
   const k = `${j.title}|${(j.sources || []).length}|${j.applyUrl}|${j.doubt?.level}|${j.closedAt}|${j.cs}|${(j.emails || []).length}|${(j.skills || []).length}|${j.postedAt}|${j.specialty}|${j.middleman ? 1 : 0}|${(c?.funding || []).length}|${c?.ycRecent}|${c?.contacts?.emails?.length}|${c?.teamSize}|${c?.website}|${c?.domain}|${(j.description || '').length}|${j.location}|${j.visa}|${j.yearsMin}|${j.workMode}|${(j.terms || []).join()}`;
   const hit = slimRows.get(j.id); if (hit && hit.k === k) return hit.s;
-  const s = Buffer.from(JSON.stringify(slim(j))); slimRows.set(j.id, { k, s }); return s;
+  const s = Buffer.from(JSON.stringify(slim(j))); slimRows.set(j.id, { k, s, rev: ++listRev }); return s;
 }
 setInterval(() => { if (slimRows.size > S.jobs.length * 1.3 + 500) { const ids = new Set(S.jobs.map(j => j.id)); for (const id of slimRows.keys()) if (!ids.has(id)) slimRows.delete(id); } }, 10 * 60e3);
 function slim(j) {
@@ -663,7 +667,7 @@ async function handleNew(newJobs, bootstrapping) {
   for (const j of newJobs) if (recordRole(S.history, normCompany(j.company), j)) store.touch(); // what funded companies go on to post
   // with them, the keywords and rules each matches for the open profile, so the window shows what they did at once
   { let hits = {}; try { hits = yrs.hitsFor(openProfile(), newJobs); } catch (e) { log('your rules failed', e.message); }
-    for (const [list, quiet] of [[newJobs.filter(j => !longListed(j)), !!bootstrapping], [newJobs.filter(longListed), true]]) if (list.length) broadcast('jobs', { added: list.map(slim), hits, quiet }); } // a board read for the first time: its roles are not news
+    for (const [list, quiet] of [[newJobs.filter(j => !longListed(j)), !!bootstrapping], [newJobs.filter(longListed), true]]) if (list.length) broadcast('jobs', { added: list.map(rowNow), hits, quiet }); } // a board read for the first time: its roles are not news
   const scopes = alertScopes();
   const eligible = newJobs.filter(j => alertEligible(j, bootstrapping)).map(view);
   // Every profile: what each rule set aside, counted as the roles arrive; then the alerts, decided by the same rules
@@ -806,7 +810,7 @@ function noteListing(b, posts, out) {
 }
 function announceClosed({ removed, updated }, label, by = 'employer') {
   if (!removed.length && !updated.length) return;
-  broadcast('jobs', { added: [], removed, updated: updated.map(slim), closedBy: by });
+  broadcast('jobs', { added: [], removed, updated: updated.map(rowNow), closedBy: by });
   log(`${label}: ${removed.length} role(s) ${by === 'list' ? 'marked closed by the list' : by === 'linkedin' ? 'no longer taking applications on LinkedIn' : 'taken down by their employer'} removed${updated.length ? `, ${updated.length} in a pipeline marked closed or reopened` : ''}`);
   S.closedCount = (S.closedCount || 0) + removed.length;
 }
@@ -1367,7 +1371,7 @@ function textCounts() { if (!textCountsWas || Date.now() - textCountsAt > 30e3) 
 if (!OFFLINE) setInterval(async () => {
   try { await textReader.step(); } catch (e) { log('posting text failed', e.message); }
   // what changed reaches the window in one message every few seconds, as an update of those rows
-  if (textPending.size && !textFlush) textFlush = setTimeout(() => { textFlush = null; const rows = [...textPending.values()].filter(j => store.byId.has(j.id)).map(slim); textPending.clear(); if (rows.length) broadcast('jobs', { updated: rows }); }, 5000);
+  if (textPending.size && !textFlush) textFlush = setTimeout(() => { textFlush = null; const rows = [...textPending.values()].filter(j => store.byId.has(j.id)).map(rowNow); textPending.clear(); if (rows.length) broadcast('jobs', { updated: rows }); }, 5000);
 }, 4000);
 if (S.rootPass !== 1 && !OFFLINE) setTimeout(async () => {
   const before = S.jobs.length; const list = S.jobs.filter(j => !j.sources.some(s => s.source === 'ats'));
@@ -1590,7 +1594,11 @@ async function route(req, res) {
   if (m === 'GET' && p === '/api/jobs') {
     // the first start of a new version has every posting still to read: other questions are answered in between
     for (let i = 0, t = performance.now(); i < S.jobs.length; i++) { readPosting(S.jobs[i]); if (performance.now() - t > 40) { await new Promise(r => setImmediate(r)); t = performance.now(); } }
-    const parts = [Buffer.from('{"jobs":[')], comma = Buffer.from(','); for (const j of S.jobs) { if (parts.length > 1) parts.push(comma); parts.push(slimJson(j)); } parts.push(Buffer.from(`],"now":${Date.now()}}`));
+    // ?since=<what the last answer said>: every role's id, in order, and only the rows made since
+    const [run, rev] = String(url.searchParams.get('since') || '').split('.'); const from = run === LIST_RUN && /^\d+$/.test(rev) ? Number(rev) : -1;
+    const parts = [Buffer.from('{"jobs":[')], comma = Buffer.from(',');
+    for (const j of S.jobs) { const row = slimJson(j); if (slimRows.get(j.id).rev <= from) continue; if (parts.length > 1) parts.push(comma); parts.push(row); }
+    parts.push(Buffer.from(`],${from >= 0 ? `"ids":${JSON.stringify(S.jobs.map(j => j.id))},` : ''}"since":"${LIST_RUN}.${listRev}","now":${Date.now()}}`));
     const body = Buffer.concat(parts);
     // made smaller for a phone; on this computer that would only take longer than sending it as it is
     if (/\bgzip\b/.test(req.headers['accept-encoding'] || '') && !isLocalReq(req)) {
@@ -1935,7 +1943,7 @@ async function route(req, res) {
       const { job, isNew } = store.ingest(raw, { keep: true }); // saved by you: kept however old, and never pruned while it is in your pipeline
       if (!job) return json(res, 400, { error: 'That role is too old to keep, or was removed from Lookout earlier.' });
       S.tracking[job.id] = { ...(S.tracking[job.id] || {}), status: S.tracking[job.id]?.status || 'saved', hidden: false, note: S.tracking[job.id]?.note || '', at: new Date().toISOString() };
-      if (isNew) broadcast('jobs', { added: [slim(job)] });
+      if (isNew) broadcast('jobs', { added: [rowNow(job)] });
       store.touch(); await store.save();
       return json(res, 200, { id: job.id, isNew, status: S.tracking[job.id].status, open: `http://127.0.0.1:${PORT}/#job:${job.id}` });
     }

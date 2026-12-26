@@ -100,6 +100,12 @@ export function normalizeFilters(f = {}) {
  *  - undated, imported on a source's first pass → unknown (30 days back)
  */
 export function freshness(job) {
+  const m = freshMemo.get(job); if (m && m.p === job.postedAt && m.f === job.firstSeen && m.x === job.precision && m.b === job.backfill) return m.r;
+  const r = freshnessNow(job); freshMemo.set(job, { p: job.postedAt, f: job.firstSeen, x: job.precision, b: job.backfill, r }); return r;
+}
+// it does not read the clock, and every sort, count and label asks for it: kept while the fields it is made of are the same
+const freshMemo = new WeakMap();
+function freshnessNow(job) {
   const p = Date.parse(job.postedAt || '');
   const f = Date.parse(job.firstSeen || '');
   if (Number.isFinite(p) && job.precision === 'minute') return { t: Math.min(p, Number.isFinite(f) ? f : p), kind: 'exact' };

@@ -26,7 +26,8 @@ export function growPlan(jobs = [], profile = {}, tracking = {}, reach = () => f
   let target = piped, basis = 'pipeline';
   if (piped.length < MIN_PIPELINE) {
     basis = 'reach'; const ids = new Set(piped.map(j => j.id));
-    const near = open.filter(j => { if (ids.has(j.id) || !reach(j)) return false; const f = fit(j, profile); return f.have.length + f.missing.length >= 2 && f.missing.length > 0; }).slice(0, MAX_REACH);
+    const near = []; // the first MAX_REACH in the list's order; the roles after them need not be weighed
+    for (const j of open) { if (near.length >= MAX_REACH) break; if (ids.has(j.id) || !reach(j)) continue; const f = fit(j, profile); if (f.have.length + f.missing.length >= 2 && f.missing.length > 0) near.push(j); }
     target = [...piped, ...near];
   }
   // Only after "Scan my links" has read your work can Lookout say a listed skill does not appear in it.

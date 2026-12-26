@@ -7,7 +7,7 @@ import { qrSvg } from './qr.mjs';
 const linkKind = (u, co) => ['copy', 'site', 'near', 'direct'][Math.max(0, linkRank(u, co))];
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
 import { NOT_KEY, filterWords, mentionsInSummary } from './filters.mjs';
-import { matches, evaluate, freshness, fit, effectiveTime, normalizeFilters, normCo, placeOptions, setCompanyAliases, EMPTY_FILTERS, FIELDS, STAGES, LEVEL_STAGES, stagesOf, VISA, WORK_MODES, DEGREES, FUND_STAGES, AGE_MS } from './filters.mjs';
+import { matches, matcher, evaluate, freshness, fit, effectiveTime, normalizeFilters, normCo, placeOptions, setCompanyAliases, EMPTY_FILTERS, FIELDS, STAGES, LEVEL_STAGES, stagesOf, VISA, WORK_MODES, DEGREES, FUND_STAGES, AGE_MS } from './filters.mjs';
 import { outcomeOf, outcomeTag, outcomeLine, orderKey, compareKeys, skillsOf, LANGUAGES, withYours } from './outcome.mjs';
 import { COUNTRY_NAMES, countryName } from './countries.mjs';
 import { roleLine, eduLine, projectLine, entriesFor, yearsOf, spanWords, eduOf, editEntry, EDU_LEVELS, eduLevelValue } from './person.mjs';
@@ -123,15 +123,22 @@ const srcName = id => S.meta?.sources.find(s => s.id === id)?.name || { ats: 'Co
 const profile = () => S.meta?.settings?.profile || {};
 // One outcome per role for the open profile (public/outcome.mjs, the same rules the server uses): from the posting's
 // facts the list carries (j.pf) and the person's facts in /api/meta. null while either is missing.
-let outMemo = new WeakMap(), outPerson = null, outHits = null;
+let outMemo = new WeakMap(), outPerson = null;
 // Your keywords and rules (RULES.md 4.9): which a role matches needs its full text, so the server says (HITS: role id to
 // { also, never, rules }), and the window applies them with the same function the server uses (withYours).
 let HITS = new Map();
 async function loadHits() { try { const d = await api('/api/yours/hits'); HITS = new Map(Object.entries(d.hits || {})); evCache = null; return true; } catch { return false; } }
 function outcome(j) {
   const P = S.meta?.person; if (!P || !j?.pf) return null;
-  if (outPerson !== P || outHits !== HITS) { outMemo = new WeakMap(); outPerson = P; outHits = HITS; }
-  let r = outMemo.get(j); if (!r) { r = withYours(outcomeOf(j, j.pf, P), HITS.get(j.id), P); outMemo.set(j, r); } return r;
+  if (outPerson !== P) { outMemo = new WeakMap(); outPerson = P; }
+  const h = HITS.get(j.id); let m = outMemo.get(j); if (!m || m.h !== h) { m = { h, r: withYours(outcomeOf(j, j.pf, P), h, P) }; outMemo.set(j, m); } return m.r;
+}
+// The outcomes nobody has asked for yet are worked out while the window has nothing to do, so Best match has them at hand.
+const whenIdle = window.requestIdleCallback ? f => window.requestIdleCallback(f) : f => setTimeout(() => f({ timeRemaining: () => 8 }), 60); let readyFor = '';
+function readyOutcomes() {
+  const jobs = S.jobs, sig = `${idOf(jobs)}|${idOf(S.meta?.person)}|${idOf(HITS)}`; if (!S.meta?.person || sig === readyFor) return; readyFor = sig; let i = 0;
+  const go = d => { if (readyFor !== sig || S.jobs !== jobs) return; while (i < jobs.length && d.timeRemaining() > 2) for (const end = Math.min(jobs.length, i + 25); i < end; i++) outcome(jobs[i]); if (i < jobs.length) whenIdle(go); };
+  whenIdle(go);
 }
 const OUT_WORD = { fit: 'Fits', close: 'Close call', aside: 'Set aside', closed: 'Not open' };
 /** Your rules' labels on a row, each a chip saying which rule put it there. */
@@ -168,6 +175,11 @@ const S = {
   sel: null, limit: 150, pending: [], sigSeg: 'news', openSecs: new Set(ls.get('lk2.secs', ['age', 'field', 'exp', 'visa'])),
 };
 let blockedCache = { src: null, set: new Set() };
+// For what is worked out once and kept: a number for each list or object (another one gets another number), and your
+// saved, applied and hidden roles as text (they are changed in place).
+const seenObj = new WeakMap(); let seenN = 0; const idOf = o => { if (!o) return 0; let n = seenObj.get(o); if (!n) seenObj.set(o, n = ++seenN); return n; };
+const trackSig = () => JSON.stringify(S.meta?.tracking || {});
+let mentionRev = 0; // goes up with every answer about words in whole postings
 // "Only roles mentioning" / "Hide roles mentioning" search whole postings, which only the scanner holds.
 // It answers once per word (and again for roles that arrive later); until then a role's summary is used.
 const mentionCache = new Map(); // word -> { hits: Set of ids, covered: Set of ids }
@@ -179,7 +191,7 @@ async function syncMentions(ids) {
   try {
     const r = await api('/api/mentions', { method: 'POST', body: JSON.stringify({ terms: need, ...(ids ? { ids } : {}) }) });
     for (const t of need) { const e = mentionCache.get(t) || { hits: new Set(), covered: new Set() }; for (const id of r.terms[t] || []) e.hits.add(id); for (const id of r.ids) e.covered.add(id); mentionCache.set(t, e); }
-    evCache = null; return true;
+    evCache = null; mentionRev++; return true;
   } catch { return false; }
 }
 const ctx = () => {
@@ -196,7 +208,7 @@ function setFilters(patch, { keepView = false } = {}) {
   if (filterWords(S.filters).some(w => !mentionCache.has(w))) syncMentions().then(ok => ok && refreshJobs());
 }
 // List first (what the user is looking at); counters right after, off the critical path.
-const deferred = debounce(() => { renderQuick(); renderViews(); }, 60);
+const deferred = debounce(() => { renderQuick(); renderViews(); readyOutcomes(); }, 60);
 const refreshJobs = () => { renderChips(); renderList(); deferred(); if ($('#sheet').classList.contains('open')) renderSheetDebounced(); };
 
 // ───────────────────────────────────────────── filtering
@@ -211,6 +223,11 @@ function model() {
   if (sig !== learnedSig) { learnedSig = sig; learned = train(S.jobs, t, profile(), S.meta.blockedCompanies || []); }
   return learned?.ready ? learned : null;
 }
+/** Newest first, in place. The list mostly comes in that order already, and then there is nothing to sort. */
+function newestFirst(out) {
+  let last = Infinity; for (const j of out) { const t = effectiveTime(j); if (!(t <= last)) return out.sort((a, b) => effectiveTime(b) - effectiveTime(a)); last = t; }
+  return out;
+}
 function filtered() {
   const out = [...ev().matched];
   if (S.sort === 'best') {
@@ -220,10 +237,10 @@ function filtered() {
     const p = profile(); const now = Date.now(); const m = model(); const tr = S.meta?.tracking || {};
     const done = id => { const st = tr[id]?.status; return !!st && st !== 'saved'; };
     const none = { o: 'fit', skills: { state: 'unknown', h: 0 }, placeIn: null };
-    const key = new Map(out.map(j => [j.id, [...orderKey(j, outcome(j) || none, now, done(j.id), 'jobs').slice(0, -1), -learnedBoost(m, j, p), -effectiveTime(j)]]));
-    out.sort((a, b) => compareKeys(key.get(a.id), key.get(b.id)));
+    const keyed = out.map(j => [j, [...orderKey(j, outcome(j) || none, now, done(j.id), 'jobs').slice(0, -1), -learnedBoost(m, j, p), -effectiveTime(j)]]);
+    return keyed.sort((a, b) => compareKeys(a[1], b[1])).map(x => x[0]);
   }
-  else out.sort((a, b) => effectiveTime(b) - effectiveTime(a));
+  else newestFirst(out);
   return out;
 }
 // Facet counts = jobs that match everything + jobs that fail only this facet (from the same pass).
@@ -485,7 +502,7 @@ function setupSteps() {
 let briefMemo = { sig: '', data: null };
 function briefingData() {
   const tr = S.meta?.tracking || {}; const p = profile();
-  const sig = `${current.length}|${current[0]?.id}|${p.skills?.length || 0}|${Object.keys(p.strength || {}).length}|${Object.keys(tr).length}|${Math.floor(Date.now() / 6e4)}|${outPerson === S.meta?.person ? 1 : 0}`;
+  const sig = `${current.length}|${current[0]?.id}|${p.skills?.length || 0}|${Object.keys(p.strength || {}).length}|${idOf(S.jobs)}|${idOf(S.meta?.person)}|${idOf(HITS)}|${trackSig()}|${Math.floor(Date.now() / 6e4)}`;
   if (briefMemo.sig === sig) return briefMemo.data;
   const now = Date.now(); let hour = 0, day = 0; const blips = [], scored = [];
   for (const j of current) {
@@ -498,9 +515,9 @@ function briefingData() {
   for (const j of current) {
     if (now - effectiveTime(j) > 7 * 864e5) continue;
     if (tr[j.id]?.status || tr[j.id]?.hidden) continue;
-    const r = outcome(j); if (r?.o === 'fit') scored.push([j, r]);
+    const r = outcome(j); if (r?.o === 'fit') scored.push([j, r, orderKey(j, r, now)]);
   }
-  scored.sort((a, b) => compareKeys(orderKey(a[0], a[1], now), orderKey(b[0], b[1], now)));
+  scored.sort((a, b) => compareKeys(a[2], b[2]));
   const open = new Set(S.jobs.map(j => j.id));
   const stale = Object.entries(tr).filter(([id, t]) => open.has(id) && !t.hidden && awaitingReply(t, now)).length;
   briefMemo = { sig, data: { hour, day, fits: scored.length, best: scored.slice(0, 4), blips, stale } };
@@ -509,7 +526,13 @@ function briefingData() {
 // Skill gaps across roles (public/grow.mjs): counts only, worked out on this computer. It states facts and gives no advice.
 // "Within your reach": roles that fit you or are a close call by the rules (R-4.6-13).
 const withinReach = j => { const r = outcome(j); return r?.o === 'fit' || r?.o === 'close'; };
+// It does not hang on the filters, so it is kept while the roles, you and your pipeline are the same.
+let growMemo = { sig: '', html: '' };
 function growHtml() {
+  const sig = `${idOf(S.jobs)}|${idOf(S.meta.person)}|${idOf(HITS)}|${trackSig()}|${JSON.stringify(profile())}`;
+  if (growMemo.sig !== sig) growMemo = { sig, html: growHtmlNow() }; return growMemo.html;
+}
+function growHtmlNow() {
   const g = growPlan(S.jobs, profile(), S.meta.tracking || {}, withinReach); if (g.total < 5 || (!g.learn.length && !g.brush.length)) return '';
   const pct = x => Math.round(x * 100) + '%';
   const from = g.basis === 'pipeline' ? `the ${fmt(g.total)} roles in your pipeline` : `${fmt(g.total)} open roles within your reach`;
@@ -1048,11 +1071,21 @@ function wireSheet() {
 function syncExpFill() { const mn = $('#expMinR'), mx = $('#expMaxR'), fill = $('#expFill'); if (!mn || !fill) return; const lo = Math.min(+mn.value, +mx.value), hi = Math.max(+mn.value, +mx.value); fill.style.left = `${lo * 10}%`; fill.style.width = `${(hi - lo) * 10}%`; }
 
 // ───────────────────────────────────────────── saved views
+// A view's roles do not hang on what is typed or chosen now, so they are kept while the roles, your pipeline, blocked
+// companies and the view itself are the same. Time is the one other thing: it can only take roles out of "in the last
+// hour" and of a view with a time window, so what was kept is asked again each time, and the answer is always today's.
+const viewMemo = new Map(); // view id -> { sig, roles, hot }
+function viewRoles(v, c, base) {
+  const f = normalizeFilters(v.filters); const sig = `${base}|${JSON.stringify(f)}`; let m = viewMemo.get(v.id);
+  if (!m || m.sig !== sig) { const roles = evaluate(S.jobs, f, c).matched; m = { sig, roles, hot: roles.filter(isHot) }; viewMemo.set(v.id, m); }
+  else { if (f.age !== 'all') { const test = matcher(f, c); m.roles = m.roles.filter(test); m.hot = m.hot.filter(test); } m.hot = m.hot.filter(isHot); }
+  return m;
+}
 function renderViews() {
-  const c = ctx(); const sets = S.meta?.filterSets || [];
+  const c = ctx(); const sets = S.meta?.filterSets || []; const base = `${idOf(S.jobs)}|${mentionRev}|${trackSig()}|${JSON.stringify(S.meta?.blockedCompanies || [])}|${idOf(S.meta?.companyAliases)}`;
+  for (const id of viewMemo.keys()) if (!sets.some(v => v.id === id)) viewMemo.delete(id);
   $('#views').innerHTML = sets.length ? sets.map(v => {
-    const m = evaluate(S.jobs, v.filters, c).matched; const n = m.length; let fresh = 0;
-    for (const j of m) if (isHot(j)) fresh++;
+    const m = viewRoles(v, c, base); const n = m.roles.length, fresh = m.hot.length;
     return `<div class="vw ${S.activeView === v.id ? 'on' : ''} ${v.alert ? 'alerting' : ''}" data-id="${v.id}" title="${esc(v.name)} · ${fmt(n)} roles${fresh ? `, ${fresh} in the last hour` : ''}${v.alert ? ` · alerts to ${v.channel ? esc(v.channel) : 'my phone'}` : ''}"><span class="dot"></span><span class="nm">${esc(v.name)}</span><span class="ct">${fresh ? `<b class="new">+${fresh}</b> ` : ''}${fmt(n)}</span>
       <span class="acts"><button class="icon-btn sm ${v.alert ? 'on' : ''}" data-bell title="${(v.alert ? `Alerts go to ${v.channel ? esc(v.channel) : 'my phone'}. Click to change` : 'Set up alerts for this view')}">${ic('bell')}</button><button class="icon-btn sm" data-del title="Delete view">${ic('trash')}</button></span></div>`;
   }).join('') : '<div class="empty-views">Set filters, then save them here.</div>';
@@ -3507,10 +3540,17 @@ function flushIncoming() {
   else updatePill();
   $('#nJobs').textContent = fmt(S.jobs.length); renderQuick(); renderViews(); renderNav();
 }
+/** Every role, as the scanner has it now. A window that holds the list gets only the rows made since, and keeps the others as they are. */
+let listSince = '';
+async function jobList() {
+  const held = new Map(S.jobs.map(j => [j.id, j])); let d = await api('/api/jobs' + (listSince && held.size ? `?since=${encodeURIComponent(listSince)}` : ''));
+  if (d.ids) { for (const j of d.jobs) held.set(j.id, j); if (d.ids.every(id => held.has(id))) d.jobs = d.ids.map(id => held.get(id)); else d = await api('/api/jobs'); }
+  listSince = d.since || ''; return d.jobs;
+}
 async function resync() {
   if (syncing) return; syncing = true;
   try {
-    const [{ jobs }] = await Promise.all([api('/api/jobs'), loadMeta()]);
+    const [jobs] = await Promise.all([jobList(), loadMeta()]);
     const had = new Set(S.jobs.map(j => j.id)); S.jobs = jobs; lastSync = Date.now(); evCache = null;
     if (mentionCache.size) await syncMentions(jobs.filter(j => !had.has(j.id)).map(j => j.id));
     const c = ctx(); const fresh = jobs.filter(j => !had.has(j.id) && matches(j, S.filters, c)).map(j => j.id);
@@ -3601,19 +3641,25 @@ function connect() {
   });
 }
 async function loadMeta() {
-  const was = S.meta?.filterSets.find(x => x.id === S.activeView && x.follows); S.meta = await api('/api/meta');
+  const was = S.meta?.filterSets.find(x => x.id === S.activeView && x.follows); const held = S.meta; S.meta = await api('/api/meta');
+  // You, your profile and the company names mostly come back as they were: the same objects are kept then, and with them all
+  // that was worked out from them. (A rule of yours about how long ago a role was posted needs a fresh look each time.)
+  const same = (a, b) => a && b && JSON.stringify(a) === JSON.stringify(b); const alike = same(held?.companyAliases, S.meta.companyAliases);
+  if (alike) S.meta.companyAliases = held.companyAliases;
+  if (same(held?.person, S.meta.person) && !JSON.stringify(held.person.yours || '').includes('"posted"')) S.meta.person = held.person;
+  if (S.meta.settings && same(held?.settings?.profile, S.meta.settings.profile)) S.meta.settings.profile = held.settings.profile;
   // the starting view moved to the country just set: what is on screen goes with it, unless its filters were changed there
   const v = was && S.meta.filterSets.find(x => x.id === was.id); const as = x => JSON.stringify(normalizeFilters(x.filters));
   if (v && as(v) !== as(was) && as(was) === JSON.stringify(S.filters)) { S.filters = normalizeFilters(v.filters); ls.set('lk2.filters', S.filters); $('#viewTitle').textContent = v.name; if (S.jobs.length) refreshJobs(); }
-  setCompanyAliases(S.meta.companyAliases); coIndex = { src: null, map: new Map() }; blockedCache = { src: null, set: new Set() }; renderNav(); renderWho(); if (S.view === 'settings') renderSetup(); syncMentions().then(ok => ok && S.jobs.length && refreshJobs()); }
+  if (!alike) { setCompanyAliases(S.meta.companyAliases); coIndex = { src: null, map: new Map() }; } blockedCache = { src: null, set: new Set() }; renderNav(); renderWho(); if (S.view === 'settings') renderSetup(); syncMentions().then(ok => ok && S.jobs.length && refreshJobs()); }
 
 async function init() {
   hydrateIcons();
   $('#list').innerHTML = Array.from({ length: 10 }, () => '<div class="skel"></div>').join('');
   detailEmpty(); renderSort();
-  await loadMeta();
+  const first = loadMeta(), rest = Promise.all([jobList(), loadHits()]); rest.catch(() => { }); await first; // asked for together
   const v = S.meta.filterSets.find(x => x.id === S.activeView); if (v) $('#viewTitle').textContent = v.name; else S.activeView = null;
-  const [{ jobs }] = await Promise.all([api('/api/jobs'), loadHits()]); S.jobs = jobs;
+  S.jobs = (await rest)[0];
   refreshJobs(); route(); renderEngine(); connect(); maybeWelcome(); maybeTour();
   if (S.openOnLoad) { select(S.openOnLoad); S.openOnLoad = null; }
   api('/api/signals').then(r => $('#nSignals').textContent = fmt(r.companies.length)).catch(() => { });
@@ -3621,6 +3667,6 @@ async function init() {
   api('/api/discovery').then(d => $('#nSources').textContent = fmt(d.boards)).catch(() => { });
   setInterval(async () => { try { await loadMeta(); renderViews(); if (S.view === 'sources') renderSources(); } catch { /* scanner unreachable; the watchdog reconnects */ } }, 30000);
   setInterval(() => { if (!document.hidden) countForYou(); }, 120000); // every role is weighed for it, so not as often
-  setInterval(() => { if (S.view === 'jobs') $$('.row .t-time', list).forEach(el => { const j = S.jobs.find(x => x.id === el.closest('.row').dataset.id); if (j) el.textContent = when(j); }); }, 60000);
+  setInterval(() => { if (S.view === 'jobs') { const at = new Map($$('.row .t-time', list).map(el => [el, el.closest('.row').dataset.id])), ids = new Set(at.values()), byId = new Map(); for (const j of S.jobs) if (ids.has(j.id)) byId.set(j.id, j); for (const [el, id] of at) if (byId.has(id)) el.textContent = when(byId.get(id)); } }, 60000);
 }
 init().catch(e => { $('#list').innerHTML = `<div class="empty"><div class="empty-in"><h3>Can’t reach the scanner</h3><p>${esc(e.message)}. Start it with <code>npm start</code>.</p></div></div>`; });
