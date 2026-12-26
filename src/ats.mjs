@@ -1,6 +1,7 @@
 // Applicant-tracking-system detection and polling. Polling a company's own ATS is the
 // fastest trustworthy signal: the posting appears there before any aggregator copies it.
 import { getText, getJson, htmlToText, toIso, precisionOf, decodeEntities, pool } from './util.mjs';
+import { inferType } from './enrich.mjs';
 
 const DETECT = [
   ['greenhouse', /(?:boards|job-boards)(?:-api)?\.greenhouse\.io\/(?:embed\/job_board(?:\/js)?\?for=|v1\/boards\/)?([A-Za-z0-9_-]+)/i],
@@ -51,7 +52,7 @@ export async function fetchBoard({ provider, board, company, known, state }) {
     const { data } = await getJson(`https://boards-api.greenhouse.io/v1/boards/${b}/jobs${light ? '' : '?content=true'}`, { timeout: 15000 });
     const jobs = data.jobs || [];
     if (light) {
-      const fresh = jobs.filter(j => j.absolute_url && !known(j.absolute_url));
+      const fresh = jobs.filter(j => j.absolute_url && !known(j.absolute_url, j.title));
       if (fresh.length > 40) { state.full = false; return fetchBoard({ provider, board, company, known, state }); }
       const detail = new Map();
       await pool(fresh, 4, async j => { try { detail.set(j.id, (await getJson(`https://boards-api.greenhouse.io/v1/boards/${b}/jobs/${j.id}`, { timeout: 15000, conditional: false })).data); } catch { } });
@@ -93,13 +94,16 @@ export async function fetchBoard({ provider, board, company, known, state }) {
   }
   if (provider === 'smartrecruiters') {
     const { data } = await getJson(`https://api.smartrecruiters.com/v1/companies/${b}/postings?limit=100`, { timeout: 15000 });
-    const all = data.content || [];
-    return Object.assign(all.map(j => ({
+    const all = data.content || [], complete = typeof data.totalFound === 'number' && data.totalFound <= all.length;
+    const posting = j => ({
       sourceJobId: `sr:${board}:${j.id}`, title: j.name, company: company || j.company?.name || board, url: `https://jobs.smartrecruiters.com/${board}/${j.id}`,
       location: [j.location?.city, j.location?.region, j.location?.country].filter(Boolean).join(', '), remote: j.location?.remote,
       typeHint: j.typeOfEmployment?.label || '', levelHint: j.experienceLevel?.label || j.experienceLevel?.id || '', description: `${j.department?.label || ''} ${j.function?.label || ''}`.trim(),
       postedAt: toIso(j.releasedDate), precision: 'minute',
-    })), { complete: typeof data.totalFound === 'number' && data.totalFound <= all.length });
+    });
+    const out = Object.assign(all.map(posting), { complete }); if (complete || !state) return out;
+    return internWalk(out, state, { size: 100, known, url: j => posting(j).url, title: j => j.name, hint: j => j.typeOfEmployment?.label, take: async j => posting(j),
+      list: async offset => (await getJson(`https://api.smartrecruiters.com/v1/companies/${b}/postings?limit=100&offset=${offset}`, { timeout: 15000, conditional: false })).data.content || [] });
   }
   if (provider === 'recruitee') {
     const { data } = await getJson(`https://${b}.recruitee.com/api/offers/`, { timeout: 15000 });
@@ -181,7 +185,7 @@ const PLATFORM = {
     return {
       size: 20,
       list: async offset => ((await fetchJson(`${api}/jobs`, { method: 'POST', body: { appliedFacets: {}, limit: 20, offset, searchText: '' } })).jobPostings || []),
-      url: p => `https://${host}/recruiting/${tenant}/${site}${p.externalPath}`,
+      url: p => `https://${host}/recruiting/${tenant}/${site}${p.externalPath}`, title: p => p.title,
       detail: async (p, company) => {
         const i = (await fetchJson(`${api}${p.externalPath}`)).jobPostingInfo || {};
         return { sourceJobId: `wd:${tenant}:${i.jobReqId || p.externalPath}`, title: i.title || p.title, company, location: i.location || p.locationsText || '', typeHint: i.timeType || '', description: htmlToText(i.jobDescription || ''), postedAt: i.startDate ? `${String(i.startDate).slice(0, 10)}T00:00:00.000Z` : workdayPosted(p.postedOn), precision: 'date' };
@@ -193,7 +197,7 @@ const PLATFORM = {
     return {
       size: 25,
       list: async offset => ((await fetchJson(`${api}/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=${site},limit=25,offset=${offset},sortBy=POSTING_DATES_DESC`)).items?.[0]?.requisitionList || []),
-      url: p => `https://${host}/hcmUI/CandidateExperience/en/sites/${site}/job/${p.Id}`,
+      url: p => `https://${host}/hcmUI/CandidateExperience/en/sites/${site}/job/${p.Id}`, title: p => p.Title,
       detail: async (p, company) => {
         const d = (await fetchJson(`${api}/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=%22${encodeURIComponent(p.Id)}%22,siteNumber=${site}`)).items?.[0] || {};
         const posted = d.ExternalPostedStartDate || p.PostedDate;
@@ -202,12 +206,41 @@ const PLATFORM = {
     };
   },
 };
+/** How the links of a board's roles start, for the boards read a page at a time; '' for the others. */
+export const boardPrefix = (provider, board) => (PLATFORM[provider] ? PLATFORM[provider](board).url({ externalPath: '', Id: '' }) : provider === 'smartrecruiters' ? `https://jobs.smartrecruiters.com/${board}/` : '');
+const WALK_EVERY = 864e5, WALK_PAGES = 5, WALK_STEP = 0.9, WALK_MOST = 10000;
+/**
+ * A board read a page at a time says at once only what is newest. So its whole list is walked once a day, a few pages a
+ * poll, for its internships: they are kept for as long as the employer lists them, however old (R-4.1-22), and these boards
+ * have no shorter list of them (their search word "intern" also finds "internal"). Rows are read by their titles; only an
+ * internship not known yet has its details asked for. Adds to `out` its new internships, `listed` (the links of every
+ * internship seen) and, at the end of a walk, `walked` (when it began). Pages overlap a little: a role taken down meanwhile
+ * moves the rest up. A walk that fails goes on from the same page at the next poll.
+ */
+async function internWalk(out, state, { size, list, url, title, hint = () => '', take, known = () => false, gap = 250 }) {
+  out.listed = []; const w = state.interns ||= {}; if (w.next === undefined && Date.now() - (w.at || 0) < WALK_EVERY) return out;
+  if (w.next === undefined) Object.assign(w, { next: 0, began: Date.now() });
+  try {
+    for (let i = 0; i < WALK_PAGES; i++) {
+      const page = await list(w.next);
+      for (const row of page) {
+        if (inferType(title(row) || '', hint(row)) !== 'Internship') continue; const u = url(row); out.listed.push(u);
+        if (known(u, title(row)) || out.some(p => p.url === u)) continue;
+        try { out.push({ ...(await take(row)), url: u }); } catch (e) { if (e.status === 429) throw e; } // (one role's page failing is no reason to stop)
+        await new Promise(r => setTimeout(r, gap));
+      }
+      if (page.length < size || w.next + size >= WALK_MOST) { out.walked = w.began; w.at = w.began; delete w.next; delete w.began; break; }
+      w.next += Math.floor(size * WALK_STEP); await new Promise(r => setTimeout(r, gap));
+    }
+  } catch { } // the board itself was read, and the walk goes on from this page next time
+  return out;
+}
 async function pagedBoard(provider, board, company, known = () => false, state = {}) {
   const P = PLATFORM[provider](board); const out = []; let budget = DETAIL_BUDGET;
   const take = async page => { // returns true when every role on the page is stored or already known
     let done = true;
     for (const p of page) {
-      const url = P.url(p); if (known(url)) continue;
+      const url = P.url(p); if (known(url, P.title(p))) continue;
       if (budget <= 0) { done = false; continue; }
       budget--; try { out.push({ ...(await P.detail(p, company || board)), url }); } catch (e) { if (e.status === 429) throw e; done = false; }
       await new Promise(r => setTimeout(r, 250));
@@ -217,7 +250,7 @@ async function pagedBoard(provider, board, company, known = () => false, state =
   // 1. newest roles first, until a page holds nothing new
   for (let off = 0; off < P.size * 5 && budget > 0; off += P.size) {
     const page = await P.list(off); if (!page.length) { state.end = true; break; }
-    const fresh = page.some(p => !known(P.url(p))); await take(page);
+    const fresh = page.some(p => !known(P.url(p), P.title(p))); await take(page);
     if (!fresh) break;
   }
   // 2. carry on into older roles where the last poll stopped
@@ -225,5 +258,5 @@ async function pagedBoard(provider, board, company, known = () => false, state =
     const page = await P.list(off); if (!page.length) { state.end = true; break; }
     if (await take(page)) state.next = off + P.size; else break;
   }
-  return out;
+  return internWalk(out, state, { size: P.size, known, url: P.url, title: P.title, list: P.list, take: p => P.detail(p, company || board) });
 }

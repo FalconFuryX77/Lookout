@@ -36,7 +36,7 @@ function itemKey(t, x) {
     x.specialty, x.field, x.cs, x.location, x.country, x.remote, x.salary, x.pay ? JSON.stringify(x.pay) : '', (x.emails || []).join(' '), (x.skills || []).map(s => s?.name || s).join(' '), textMark(x.description), (x.requirements || []).length, textMark((x.requirements || []).join('\n')),
     x.doubt?.level, (x.doubt?.reasons || []).join(), x.closedAt, x.closedBy, x.repostOf, x.middleman ? JSON.stringify(x.middleman) : '', (x.reposts || []).length, x.backfill,
     x.visa, x.workMode, x.yearsMin, x.yearsMax, (x.degrees || []).join(), (x.terms || []).join(), x.companyUrl, x.companyMeta ? JSON.stringify(x.companyMeta) : '',
-    x.textFetch ? JSON.stringify(x.textFetch) : ''].join(S1);
+    x.textFetch ? JSON.stringify(x.textFetch) : '', x.listedAt].join(S1);
   if (t === 'boards') return [x.provider, x.board, x.company, x.via, x.watched, x.lastPolled, x.polledOnce, x.errors, x.lastError, x.openRoles, x.newCount, x.lastNewAt, x.fundedAt, x.ycRecent,
     x.lv || 0, (x.listed || []).length, x.missing ? Object.keys(x.missing).length : 0, x.cursor ? JSON.stringify(x.cursor) : ''].join(S1);
   if (t === 'httpValidators') return `${x?.etag || ''}${S1}${x?.lastModified || ''}`;

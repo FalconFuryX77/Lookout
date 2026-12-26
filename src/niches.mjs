@@ -64,7 +64,7 @@ export function recordNicheDays(jobs, days = {}, now = Date.now()) {
   const byDay = new Map();
   for (const j of jobs) {
     if (j.cs === false) continue;
-    const t = Date.parse(j.firstSeen || j.postedAt); if (!(t > now - 3 * DAY)) continue; // only days Lookout watched itself
+    const t = Date.parse(j.firstSeen || j.postedAt); if (!(t > now - 3 * DAY) || (j.postedAt && t - Date.parse(j.postedAt) > 60 * DAY)) continue; // only days Lookout watched itself; an internship found months after it went up is not that day's news
     const d = dayOf(t); let m = byDay.get(d); if (!m) byDay.set(d, m = new Map());
     for (const ph of phrases(j.title)) { let s = m.get(ph); if (!s) m.set(ph, s = new Set()); s.add(coKey(j.company)); }
   }

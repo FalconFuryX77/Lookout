@@ -38,7 +38,12 @@ export class OffScope {
 
 const MAX_JOBS = 20000;        // everything that is not early-career: newest first
 const MAX_EARLY = 20000;       // internships, apprenticeships and entry-level are kept on top of that
-const MAX_AGE_DAYS = 60;
+export const MAX_AGE_DAYS = 60;
+// An internship is kept past that for as long as its employer lists it (R-4.1-22). `listedAt` on it is the last day the
+// employer's own list showed it; the word of a list counts for this many days before the newest day any list was read, so
+// a computer that was off for a month drops nothing, and a board that is gone or switched off stops counting.
+const LISTED_DAYS = 14;
+const today = () => new Date().toISOString().slice(0, 10);
 const CLOSED_KEEP_DAYS = 60;    // how long a role its employer took down is remembered, so copies of it stay out
 /**
  * Is this another field's role? By the rules (R-4.2-12), or, where they are not sure, by the employer's own category for it
@@ -391,8 +396,9 @@ export class Store {
   ingest(raw, { keep = false } = {}) { // keep: you chose this role yourself, so age and earlier removal do not apply
     if (raw?.company) { const c = cleanCompany(raw.company); if (c !== raw.company) raw = { ...raw, company: c }; } // a careers board's name: the company's own
     // Fast path: same source re-reporting a job we already have (most of every poll).
-    const quick = raw.url && this.dedupe.byUrl.get(canonicalUrl(raw.url));
+    const quick = raw.url && this.dedupe.byUrl.get(canonicalUrl(raw.url)), employer = EMPLOYER_SOURCES.has(raw.source);
     if (quick) { const j = this.byId.get(quick); if (j && j.sources.some(s => s.source === raw.source)) {
+      if (employer) this.sawListed(j);
       if (isCareers(raw.source)) this.placesSeen(j, raw);
       if (raw.otherWork && j.cs === null) { // stored before its category was read
         if (!j.otherWork) { j.otherWork = raw.otherWork; this.touch(); }
@@ -403,10 +409,13 @@ export class Store {
       return { job: j, isNew: false };
     } }
     // The employer's own board shows a link it had taken down: it was only hidden for a while (an edit, a pause).
-    if (EMPLOYER_SOURCES.has(raw.source) && raw.url) { const id = this.closedByUrl.get(canonicalUrl(raw.url)); if (id) { this.unclose(id); this.gone.delete(canonicalUrl(raw.url)); } }
+    if (employer && raw.url) { const id = this.closedByUrl.get(canonicalUrl(raw.url)); if (id) { this.unclose(id); this.gone.delete(canonicalUrl(raw.url)); } }
     // Too old to matter, or already pruned once (prevents re-adding the same postings every poll).
-    if (!keep && raw.postedAt && Date.now() - Date.parse(raw.postedAt) > MAX_AGE_DAYS * 864e5) return { job: null, isNew: false };
-    if (!keep && raw.url && this.gone.has(canonicalUrl(raw.url))) return { job: null, isNew: false };
+    // An internship is let in at any age when its employer's own list shows it now, also one dropped for its age before.
+    const old = !!raw.postedAt && Date.now() - Date.parse(raw.postedAt) > MAX_AGE_DAYS * 864e5;
+    const stays = old && employer && !!raw.url && (raw.type === 'Internship' || inferType(raw.title, raw.typeHint, raw.description) === 'Internship');
+    if (!keep && old && !stays) return { job: null, isNew: false };
+    if (!keep && raw.url && this.gone.has(canonicalUrl(raw.url))) { if (!stays) return { job: null, isNew: false }; this.gone.delete(canonicalUrl(raw.url)); }
     if (!keep && raw.url && this.offScope.has(canonicalUrl(raw.url))) return { job: null, isNew: false, offScope: true };
     // Plainly another profession by its title ("Sales Representative", "Staff Nurse"): skipped without reading the
     // posting, which is most of the work of taking in a new board. Same answer the full check would give.
@@ -415,8 +424,8 @@ export class Store {
     p.precision = honestPrecision(p.postedAt, p.precision || 'unknown');
     // A role its employer took down: another site's copy of it stays out, and the employer posting it again is noted.
     const tomb = !keep && this.closedMatch(p);
-    if (tomb && !EMPLOYER_SOURCES.has(p.source)) return { job: null, isNew: false, closed: true };
-    if (tomb) p.repostOf = tomb.closedAt;
+    if (tomb && !employer) return { job: null, isNew: false, closed: true };
+    if (tomb && !old) p.repostOf = tomb.closedAt; // (one that went up months ago is not that role posted again)
     // Another sighting of a role already kept joins it, whatever this copy says on its own (a list's copy often
     // has only a title, which can be too little to tell its field).
     const existingId = this.dedupe.match(p, id => this.byId.get(id));
@@ -425,6 +434,7 @@ export class Store {
       const before = job.sources.length;
       this.dedupe.unindex(job); mergeInto(job, p); Object.assign(job, deepAttributes(job)); this.dedupe.index(job);
       if (isCareers(p.source)) this.placesSeen(job, p);
+      if (employer) this.sawListed(job);
       if (job.sources.length !== before) this.touch();
       // A list's title-only copy looked like computing work; the full posting says otherwise: set it aside now.
       if (p.otherWork) job.otherWork = p.otherWork;
@@ -446,8 +456,21 @@ export class Store {
       firstSeen: now, lastSeen: now,
       sources: [{ source: p.source, url: p.url, postedAt: p.postedAt, precision: p.precision, seenAt: now }],
     };
-    this.state.jobs.unshift(job); this.byId.set(job.id, job); this.dedupe.index(job); this.touch();
+    this.state.jobs.unshift(job); this.byId.set(job.id, job); this.dedupe.index(job); if (employer) this.sawListed(job); this.touch();
     return { job, isNew: true };
+  }
+
+  /** The employer's own list shows this role today. Kept for internships only: they may then stay past MAX_AGE_DAYS (prune). */
+  sawListed(job) { if (job?.type !== 'Internship') return; const d = today(); if (job.listedAt !== d) { job.listedAt = d; this.touch(); } }
+  /** The same for links a list showed (a board that answered "nothing new", or whose rows were read by their titles alone). */
+  sawLinks(links = []) { for (const u of links) { const id = this.dedupe.byUrl.get(u) || this.dedupe.byUrl.get(canonicalUrl(u)); if (id) this.sawListed(this.byId.get(id)); } }
+  /**
+   * A board read a page at a time was read to its end, from `since` on: an internship past MAX_AGE_DAYS that this whole read
+   * and the one a day before did not show is no longer listed, so its age counts again. `prefix`: how the board's links start.
+   */
+  notListed(prefix, since) {
+    const p = canonicalUrl(prefix), before = new Date(since - 864e5).toISOString().slice(0, 10), old = Date.now() - MAX_AGE_DAYS * 864e5;
+    for (const j of this.state.jobs) if (j.listedAt && j.listedAt < before && Date.parse(j.postedAt || j.firstSeen) < old && (j.urls || [j.url]).some(u => u && canonicalUrl(u).startsWith(p))) { delete j.listedAt; this.touch(); }
   }
 
   /**
@@ -491,6 +514,7 @@ export class Store {
     root.urls = [...new Set([...(root.urls || [root.url]), ...(copy.urls || [copy.url])].filter(Boolean))];
     if (repost) { root.reposts ||= []; if (!root.reposts.some(r => r.company === copy.company)) root.reposts.push({ company: copy.company, source: copy.sources[0]?.source || '', url: copy.url }); }
     for (const s of copy.sources) if (!root.sources.some(x => x.source === s.source)) root.sources.push(s);
+    if (copy.listedAt > (root.listedAt || '')) root.listedAt = copy.listedAt;
     const t = this.state.tracking; if (t[copy.id] && !t[root.id]) t[root.id] = t[copy.id]; delete t[copy.id];
     this.state.jobs = this.state.jobs.filter(j => j !== copy); this.byId.delete(copy.id);
     this.dedupe.index(root); this.touch();
@@ -542,8 +566,10 @@ export class Store {
     for (const [id, t] of this.closed) if (Date.now() - Date.parse(t.closedAt) > CLOSED_KEEP_DAYS * 864e5) this.unclose(id);
     const cutoff = Date.now() - MAX_AGE_DAYS * 86400000;
     const tracked = id => this.tracked(id); // saved roles of every profile, open or not
+    const lists = this.state.jobs.reduce((d, j) => (j.listedAt > d ? j.listedAt : d), ''), lately = lists && new Date(Date.parse(lists) - LISTED_DAYS * 864e5).toISOString().slice(0, 10);
+    const inTime = j => Date.parse(j.postedAt || j.firstSeen) >= cutoff || (j.type === 'Internship' && !!j.listedAt && j.listedAt >= lately);
     // Outside the fields kept: a role that only looked like computing work until its full posting arrived.
-    const keep = j => tracked(j.id) || (Date.parse(j.postedAt || j.firstSeen) >= cutoff && this.inScope(j));
+    const keep = j => tracked(j.id) || (inTime(j) && this.inScope(j));
     let jobs = this.state.jobs.filter(keep);
     jobs.sort((a, b) => (b.postedAt || b.firstSeen).localeCompare(a.postedAt || a.firstSeen));
     // Early-career roles don't compete with the flood of senior postings for space.

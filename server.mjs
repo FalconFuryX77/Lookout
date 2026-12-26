@@ -9,11 +9,11 @@ import zlib from 'node:zlib';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store, DEFAULT_FILTER_SETS } from './src/store.mjs';
+import { Store, DEFAULT_FILTER_SETS, MAX_AGE_DAYS } from './src/store.mjs';
 import { JOB_SOURCES, genericListAdapter } from './src/sources.mjs';
 import { harvestBoards, discoverGithubLists, boardInterval, inspectList, boardAllowed, EXPERIMENTAL, WELLFOUND_GAP } from './src/discovery.mjs';
 import { FUNDING_FEEDS, fetchFundingFeed, fetchRecentYc, fetchYcHiring, guessWebsite, parseHeadline } from './src/funding.mjs';
-import { fetchBoard, detectAts, detectInText, ATS_PROVIDERS } from './src/ats.mjs';
+import { boardPrefix, fetchBoard, detectAts, detectInText, ATS_PROVIDERS } from './src/ats.mjs';
 import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.mjs';
 import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
 import { AlertPacer, DEFAULT_DAILY, dailyLimit } from './src/pacing.mjs';
@@ -23,7 +23,7 @@ import { LINKEDIN_ALERT_MAX_MIN, checkPosting, linkedinId } from './src/linkedin
 import { readDoc, parseResume, SKILL_BOUND } from './src/resume.mjs';
 import { entriesFor } from './public/person.mjs';
 import { matches, effectiveTime, fundStageOf, normCo, mentionsIn, fit, renameFilters, companyAliases, AGENCY } from './public/filters.mjs';
-import { enrich, readSkills } from './src/enrich.mjs';
+import { enrich, inferType, readSkills } from './src/enrich.mjs';
 import { normCompany, cleanCompany } from './src/dedupe.mjs';
 import { outreachPrompt } from './public/outreach.mjs';
 import { assessListing } from './src/doubt.mjs';
@@ -518,6 +518,12 @@ if (!OFFLINE) setInterval(async () => {
 }, 30 * 60e3);
 async function rawBody(req, max = 8e6) { const chunks = []; let n = 0; for await (const c of req) { n += c.length; if (n > max) throw new Error('That file is too large (8 MB is the limit).'); chunks.push(c); } return Buffer.concat(chunks); }
 
+// Once, with the first start of the version that keeps older internships (R-4.1-22): the careers boards are read in full
+// again, also those that would answer "nothing new since last time", for the internships dropped or refused for their age.
+if (!S.olderInterns) {
+  S.olderInterns = 1; const board = /^https:\/\/(boards-api\.greenhouse\.io|api\.lever\.co|api\.ashbyhq\.com|apply\.workable\.com|api\.smartrecruiters\.com|[^/]+\.recruitee\.com|www\.ycombinator\.com\/companies)\//;
+  S.httpValidators = Object.fromEntries(Object.entries(S.httpValidators || {}).filter(([u]) => !board.test(u))); store.touch();
+}
 importHttpValidators(S.httpValidators); // resume: ask feeds "anything new since last time?" instead of re-downloading
 for (const c of Object.values(S.companies)) if (c.contacts && c.contacts.v !== 2) c.contacts = null; // re-check with the cleaner v2 finder
 if (S.boardVerifyMigrated !== 1) { // drop boards that were guessed from company names (unverified), then re-detect from site links
@@ -643,12 +649,14 @@ const yrs = yoursService({ S, store, engine, allProfiles, broadcast: (t, x) => {
   setTimeout(warm, 500); }
 setInterval(() => { try { const ids = new Set(S.jobs.map(j => j.id)); agent.prune(ids, id => store.tracked(id)); } catch (e) { log('prune failed', e.message); } }, 10 * 60e3);
 
+/** Did this role go up longer ago than roles are kept? Then it is an internship still listed: new here, but no news. */
+const longListed = j => !!j.postedAt && Date.now() - Date.parse(j.postedAt) > MAX_AGE_DAYS * 864e5;
 async function handleNew(newJobs, bootstrapping) {
   if (!newJobs.length) return;
   for (const j of newJobs) if (recordRole(S.history, normCompany(j.company), j)) store.touch(); // what funded companies go on to post
   // with them, the keywords and rules each matches for the open profile, so the window shows what they did at once
   { let hits = {}; try { hits = yrs.hitsFor(openProfile(), newJobs); } catch (e) { log('your rules failed', e.message); }
-    broadcast('jobs', { added: newJobs.map(slim), hits, quiet: !!bootstrapping }); } // a board read for the first time: its roles are not news
+    for (const [list, quiet] of [[newJobs.filter(j => !longListed(j)), !!bootstrapping], [newJobs.filter(longListed), true]]) if (list.length) broadcast('jobs', { added: list.map(slim), hits, quiet }); } // a board read for the first time: its roles are not news
   const scopes = alertScopes();
   const eligible = newJobs.filter(j => alertEligible(j, bootstrapping)).map(view);
   // Every profile: what each rule set aside, counted as the roles arrive; then the alerts, decided by the same rules
@@ -838,20 +846,26 @@ async function checkLinkedInNow(j) {
 // ---------------------------------------------------------------- scheduler
 const running = new Set();
 const nextAt = {};
+/**
+ * Is this link one Lookout has, or left out? One dropped before is not asked about again, unless it is an internship by its
+ * title: that may have been for its age, and it comes back when its employer still lists it (R-4.1-22).
+ */
+const knownLink = (u, title = '') => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.offScope.has(c) || (store.gone.has(c) && inferType(title) !== 'Internship'); };
 async function runSource(src) {
   if (running.has(src.id)) return; running.add(src.id);
   const st = S.sourceStatus[src.id] ||= { cursor: {}, runs: 0 };
   const started = Date.now(); const bootstrapping = !st.runs; let idle = false;
   try {
     let postings;
-    try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, places: theirCountries(), known: u => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.gone.has(c) || store.offScope.has(c); },
+    try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, places: theirCountries(), known: knownLink,
       due: EMPLOYER_SOURCES.has(src.id) ? n => dueChecks(S.jobs, src.id, st.cursor, n, { tracked: id => store.tracked(id) }) : linkedinDue,
       wants: title => !store.skipsTitle(title), host: { 'microsoft-careers': hostNote(MICROSOFT_HOST), 'apple-careers': hostNote(APPLE_HOST) }[src.id] }); }
     catch (e) { if (!e.notModified) throw e; postings = []; } // feed unchanged since last check
     const fresh = await directLinks(await resolveRoots(await ingestAll(src.id, postings, bootstrapping)));
     // The employers' careers sites: what the pass saw open, and the roles their site no longer has.
     if (postings.openIds) {
-      const { close, reopen } = settleChecks(S.jobs, src.id, st.cursor, postings); const out = { removed: [], updated: [] };
+      const { close, reopen, shown } = settleChecks(S.jobs, src.id, st.cursor, postings); const out = { removed: [], updated: [] };
+      for (const j of shown) store.sawListed(j);
       for (const j of reopen) if (store.reopen(j)) out.updated.push(j);
       for (const j of close) { const r = store.closeJob(j, 'employer'); if (r === 'removed') out.removed.push(j.id); else if (r === 'marked') out.updated.push(j); }
       announceClosed(out, src.id);
@@ -957,15 +971,17 @@ async function runBoards() {
     await pool(due, 16, async b => {
       b.lastPolled = new Date().toISOString(); if (b.provider === 'wellfound') lastWellfoundAt = Date.now();
       try {
-        const posts = await fetchBoard({ provider: b.provider, board: b.board, company: b.company !== b.board ? b.company : undefined, state: b.cursor ||= {}, known: u => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.gone.has(c) || store.offScope.has(c); } }); fetched += posts.length;
+        const posts = await fetchBoard({ provider: b.provider, board: b.board, company: b.company !== b.board ? b.company : undefined, state: b.cursor ||= {}, known: knownLink }); fetched += posts.length;
         const firstTime = !b.polledOnce; b.polledOnce = true; b.errors = 0; b.openRoles = posts.length;
         const fresh = await ingestAll('ats', posts, firstTime); added += fresh.length;
         if (FULL_LIST.has(b.provider) || posts.complete) noteListing(b, posts, closed);
-        if (fresh.length && !firstTime) { b.lastNewAt = new Date().toISOString(); b.newCount += fresh.length; }
+        store.sawLinks(posts.listed); if (posts.walked) store.notListed(boardPrefix(b.provider, b.board), posts.walked);
+        const news = fresh.filter(j => !longListed(j)).length;
+        if (news && !firstTime) { b.lastNewAt = new Date().toISOString(); b.newCount += news; }
         if (firstTime && posts.length) b.lastNewAt = posts.map(p => p.postedAt).filter(Boolean).sort().pop() || null;
         await handleNew(fresh, firstTime);
       } catch (e) {
-        if (e.notModified) { b.errors = 0; if (b.missing && Object.keys(b.missing).length) noteListing(b, null, closed); return; } // board unchanged since last poll: only overdue removals to settle
+        if (e.notModified) { b.errors = 0; store.sawLinks(b.listed); if (b.missing && Object.keys(b.missing).length) noteListing(b, null, closed); return; } // board unchanged since last poll: only overdue removals to settle
         errors++; b.errors = (b.errors || 0) + 1; b.lastError = e.message;
         if (e.status === 404 && b.errors >= 3 && !b.watched) { delete S.boards[b.key]; const c = Object.values(S.companies).find(x => x.ats && bkey(x.ats.provider, x.ats.board) === b.key); if (c) c.ats = null; }
       }

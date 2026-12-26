@@ -69,14 +69,14 @@ function ago(t) {
   if (!Number.isFinite(t)) return '—';
   const s = Math.max(0, (Date.now() - t) / 1000);
   if (s < 45) return 'now'; if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m`; if (s < 86400) return `${Math.round(s / 3600)}h`;
-  const d = Math.round(s / 86400); return d < 45 ? `${d}d` : new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const d = Math.round(s / 86400); return d < 45 ? `${d}d` : new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(d > 180 ? { year: 'numeric' } : {}) });
 }
 const agoLong = t => { const a = ago(t); return a === 'now' ? 'just now' : /\d$/.test(a) ? a : `${a} ago`; };
 // One freshness model (see filters.mjs): exact → "12m"; date-only → "today"/"Nov 14"; undated → "seen 12m".
 function dayLabel(iso) {
   const d = new Date(iso); const today = new Date(); const y = new Date(Date.now() - 864e5);
   const same = (a, b) => a.getUTCFullYear() === b.getUTCFullYear() && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate();
-  return same(d, today) ? 'today' : same(d, y) ? 'yesterday' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return same(d, today) ? 'today' : same(d, y) ? 'yesterday' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', ...(today - d > 180 * 864e5 ? { year: 'numeric' } : {}) }); // (an internship still listed can be from another year)
 }
 const when = j => { const { t, kind } = freshness(j); return kind === 'exact' ? ago(t) : kind === 'date' ? dayLabel(j.postedAt) : kind === 'seen' ? `seen ${ago(Date.parse(j.firstSeen))}` : 'undated'; };
 const whenLong = j => { const { t, kind } = freshness(j); return kind === 'exact' ? agoLong(t) : kind === 'date' ? `${dayLabel(j.postedAt)} (date only)` : kind === 'seen' ? `Not stated · first seen ${agoLong(Date.parse(j.firstSeen))}` : 'Not stated'; };
@@ -3295,7 +3295,7 @@ function repHistory(co, where, j) {
     ...(h.record ? [['Roles posted in the last three months', fmt(h.record.last3), 'From Lookout\'s longer record, kept for companies that raised money.'], ['Roles posted three to six months ago', fmt(h.record.from3to6)]] : []),
     ['Earliest role on file', h.earliest ? esc(repMonthLong(h.earliest)) : 'None']];
   return `<div class="sub-h" id="repHist">From Lookout's own hiring history</div><ul class="rep-hist">${rows.map(([k, v, small]) => `<li>${k}<b>${v}</b>${small ? `<small>${small}</small>` : ''}</li>`).join('')}</ul>
-    <p class="fine">Counted from the roles Lookout has found for ${n} on every source it reads. Lookout keeps roles for 60 days, and a longer record only for companies that raised money, so it cannot say how many roles were open months ago.</p>`;
+    <p class="fine">Counted from the roles Lookout has found for ${n} on every source it reads. Lookout keeps roles for 60 days (an internship for as long as the employer lists it), and a longer record only for companies that raised money, so it cannot say how many roles were open months ago.</p>`;
 }
 const repSearch = co => `<div class="sub-h">Search other sites yourself</div><div class="rep-out">${co.searchLinks.map(l => `<a class="link" href="${href(l.url)}" target="_blank" rel="noreferrer">Search ${esc(l.name)}${ic('external')}</a>`).join('')}</div>
   <p class="fine">Each opens that site's own search for ${esc(co.name)}, in your browser. These sites refuse automated readers, so Lookout links to them instead of reading them.</p>`;
