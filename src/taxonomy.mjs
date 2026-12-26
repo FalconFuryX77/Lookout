@@ -2,6 +2,8 @@
 // experience, visa sponsorship, work mode, degree, normalized pay and internship term.
 import { FIELDS } from '../public/filters.mjs';
 import { sectionsOf } from '../public/skills.mjs';
+import { readingLanguage, englishLines } from '../public/languages.mjs';
+import { foreignYears, foreignPermit, foreignCitizenship, foreignMode, foreignModeWord, plainAmounts } from './foreign.mjs';
 import { classify, FIELD_OF, CS_RULES, COMPUTING_KINDS, titleRulesOut, setVocab, addComputingWords, setCompanyLean, companyLeaning, vocabWords, cleanTitle } from './kind.mjs';
 export { FIELDS, FIELD_OF, CS_RULES, titleRulesOut, setVocab, addComputingWords, setCompanyLean, companyLeaning, vocabWords, classify, cleanTitle };
 /** Every computing kind (public/filters.mjs FIELDS.Computing). */
@@ -77,6 +79,7 @@ const sentencesOf = l => l.split(/(?<=[.!?;])\s+(?=[A-Z0-9])/).map(x => x.trim()
  * byDegree. Years only implied by the level are not here (yearsImplied).
  */
 export function yearsOf(title = '', text = '') {
+  const lang = readingLanguage(text); if (lang) { const y = foreignYears(lang, title, text); if (y) return y; } // R-4.1-25
   const exp = String(text).match(/^\s*Experience:\s*([^\n]+)/im)?.[1] || '';
   if (/any \(new grads ok\)|new grads? ok|^\s*any\b/i.test(exp)) return { min: 0, max: null, sure: 'stated', quote: `Experience: ${exp.trim()}`.slice(0, 160) };
   const ent = String(text).match(/entry[- ]level to (\d+)\s*(?:years?|yrs?)/i); if (ent) return { min: 0, max: +ent[1], sure: 'stated', quote: ent[0] };
@@ -165,10 +168,12 @@ const MODE_LINE = [
 export function workModeOf(location = '', text = '', remote, title = '') {
   const tag = String(title).toLowerCase().match(/\((hybrid|remote|on-?site|in[- ]office)\)|\b(hybrid|remote|onsite|on-site)\b/)?.[0];
   if (tag) return MODE_OF(tag) || 'Not stated';
+  const said = foreignModeWord(title); if (said) return said; // "(híbrido)", "Télétravail" (R-4.1-25)
   const l = String(location).toLowerCase();
-  const fromLoc = MODE_OF(l); if (fromLoc) return fromLoc;
+  const fromLoc = MODE_OF(l) || foreignModeWord(location); if (fromLoc) return fromLoc;
   // sentences in the role, requirement and location lines (never the company's own text or benefits)
   if (text) {
+    const lang = readingLanguage(text); const own = lang && foreignMode(lang, text); if (own) return own;
     const lines = sectionsOf(text).filter(x => x.kind === 'role' || x.kind === 'required' || x.kind === 'optional' || /^\s*(?:location|work(?:place)? (?:type|mode|model)|where)\s*:/i.test(x.line)).map(x => x.line.toLowerCase()).join('\n').slice(0, 15000);
     for (const [mode, re] of MODE_LINE) if (re.test(lines)) return mode;
     const loc = lines.match(/^\s*(?:location|work(?:place)? (?:type|mode|model))\s*:\s*([^\n]+)/m)?.[1]; if (loc && MODE_OF(loc)) return MODE_OF(loc);
@@ -189,15 +194,16 @@ export function degreesOf(text = '') {
 }
 
 // Rough FX to USD so pay can be filtered on one scale. Displayed values stay in original currency.
-const FX = { usd: 1, '$': 1, eur: 1.08, '€': 1.08, gbp: 1.27, '£': 1.27, inr: 0.012, '₹': 0.012, rs: 0.012, cad: 0.73, aud: 0.66, sgd: 0.75, chf: 1.13, php: 0.017, zar: 0.055, jpy: 0.0067, pln: 0.25, sek: 0.095, nzd: 0.6, aed: 0.27 };
+const FX = { usd: 1, '$': 1, eur: 1.08, '€': 1.08, gbp: 1.27, '£': 1.27, inr: 0.012, '₹': 0.012, rs: 0.012, cad: 0.73, aud: 0.66, sgd: 0.75, chf: 1.13, php: 0.017, zar: 0.055, jpy: 0.0067, pln: 0.25, sek: 0.095, nok: 0.095, dkk: 0.145, nzd: 0.6, aed: 0.27 };
 /** -> { min, max } in USD thousands per year, or null. */
 export function payOf(salary = '', intern = false) {
   if (!salary) return null;
-  const s = salary.toLowerCase().replace(/,/g, '').replace(/\s+/g, ' ');
+  let s = plainAmounts(salary).toLowerCase().replace(/,/g, '').replace(/\s+/g, ' ');
   if (/(\d\s*(?:m|b|bn|billion|trillion)\b(?! ?per)|raised|funding|aum|valuation)/.test(s) && !/(lakh|lpa|crore|cr\b)/.test(s)) return null;
-  const code = s.match(/\b(usd|eur|gbp|inr|cad|aud|sgd|chf|php|zar|jpy|pln|sek|nzd|aed|sar|qar|kwd|hkd|cny|brl|mxn|krw|myr|thb|idr|vnd|ngn|kes|egp|try)\b/)?.[1];
+  const code = s.match(/\b(usd|eur|gbp|inr|cad|aud|sgd|chf|php|zar|jpy|pln|sek|nok|dkk|nzd|aed|sar|qar|kwd|hkd|cny|brl|mxn|krw|myr|thb|idr|vnd|ngn|kes|egp|try)\b/)?.[1];
   if (code && !(code in FX)) return null; // a currency we can't convert: don't guess
-  let cur = code || s.match(/(\brs\b\.?|[$€£₹])/)?.[1]?.replace('.', '') || '$';
+  if (/r\$/.test(s) || (/zł/.test(s) && !(s = s.replace(/zł/g, ' pln ')))) return null; // reais: no rate here
+  let cur = code || (/ pln /.test(s) && 'pln') || s.match(/(\brs\b\.?|[$€£₹])/)?.[1]?.replace('.', '') || '$';
   if (/\b(lpa|lakhs?|crores?|cr)\b/.test(s)) cur = 'inr';
   const unitRe = /(\d+(?:\.\d+)?)[ \t]?(k|lpa|lakhs?|l|crores?|cr|mn|million)?\b/g;
   let nums = [...s.matchAll(unitRe)].map(m => ({ v: parseFloat(m[1]), u: m[2] || '' })).filter(x => x.v >= 1);
@@ -230,11 +236,14 @@ export function deepAttributes(job) {
   const text = job.description || '';
   const k = classify(job);
   const yrs = yearsOf(job.title, text);
+  // what a posting in another language says about who may apply (R-4.1-25); the English words are looked for as well
+  const lang = readingLanguage(text); const permit = lang ? foreignPermit(lang, text) : null;
+  const visa = lang && foreignCitizenship(lang, job)?.k === 'citizen' ? 'Citizens only' : permit && permit.v !== 'must' ? permit.v : visaOf(`${job.title}\n${lang ? englishLines(text) : text}`);
   return {
     specialty: k.kind, field: k.field, cs: k.cs, csWhy: k.why,
     yearsMin: yrs?.min ?? null, yearsMax: yrs?.max ?? null, yearsSure: yrs?.sure || null, yearsQuote: yrs?.quote || '', yearsByDegree: yrs?.byDegree || null,
     yearsImplied: yrs ? null : yearsImplied(job.title, text, job.level),
-    visa: visaOf(`${job.title}\n${text}`),
+    visa,
     workMode: workModeOf(job.location || '', text, job.remoteBy === 'source' ? job.remote : undefined, job.title),
     degrees: degreesOf(text),
     pay: payOf(job.salary, job.type === 'Internship'),

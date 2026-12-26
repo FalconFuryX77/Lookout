@@ -7,6 +7,7 @@ import { setCompanyAliases, companyWords, DESCRIPTORS } from '../public/filters.
 import { detectInText } from './ats.mjs';
 import { EMPLOYER_SOURCES, isCareers, joinPlaces } from './careers.mjs';
 import { bestLink, linkRank } from './root.mjs';
+import { readingLanguage, titleSigns } from '../public/languages.mjs';
 import { enrich, inferCountry, inferType, relevel, extractSalary, extractPay, extractEmails, cleanSalary, requirementLines, readSkills } from './enrich.mjs';
 import { hash, domainOf, canonicalKey, canonicalUrl, honestPrecision } from './util.mjs';
 import { deepAttributes, titleRulesOut, CS_RULES, setCompanyLean, classify } from './taxonomy.mjs';
@@ -219,6 +220,22 @@ export class Store {
       }
       if (n) console.log(`store: the pay of ${n} roles was read again, from the pay part of the posting only`);
       this.state.payRules = 1; this.dirty = true;
+    }
+    if (this.state.languagesRead !== 1) { // R-4.1-25: what is stored of postings in the other languages, read again with their words
+      let n = 0;
+      for (const j of this.state.jobs) {
+        const text = j.description || '', lang = readingLanguage(text); if (!lang && !titleSigns(j.title)) continue;
+        const was = JSON.stringify([j.type, j.level, j.salary, j.skills?.length]);
+        if (j.type === 'Full-time' || !j.type) j.type = inferType(j.title); // by the title's own words
+        if (lang) {
+          j.skills = readSkills(j); j.requirements = requirementLines(text);
+          if (!j.salary) j.salary = cleanSalary(extractPay(text, { company: j.company, intern: j.type === 'Internship' })?.s || '', j.type); // (a pay that is there may be the source's own)
+          j.yearsMin = deepAttributes(j).yearsMin; // the level goes by it
+        }
+        relevel(j); if (JSON.stringify([j.type, j.level, j.salary, j.skills?.length]) !== was) n++;
+      }
+      if (n) console.log(`store: ${n} roles posted in other languages were read again (sort of job, level, skills, pay)`);
+      this.state.languagesRead = 1; this.dirty = true;
     }
     if (this.db) this.readings = this.db.beside = await openReadings(this.dir); // what each posting said when it was last read; closed with the database
     this.relabel({ why: 'load' });

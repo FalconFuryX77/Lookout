@@ -318,7 +318,7 @@ try {
   check('kinds (R-4.2-01): one list in the server and the app, the field is called "Computing" (D5)', FIELDS === CLIENT_FIELDS && FIELDS.Computing.includes('Tech Consulting') && !('Software & IT' in FIELDS));
   check('kinds (R-4.2-01): Chip Design, Robotics & Autonomy, Solutions & Pre-sales and Technical Program / Product are computing kinds; Robotics left Core Engineering', ['Chip Design', 'Robotics & Autonomy', 'Solutions & Pre-sales', 'Technical Program / Product'].every(k => FIELDS.Computing.includes(k)) && !FIELDS['Core Engineering'].includes('Robotics'));
   // R-4.2-02 cleaning the title
-  check('title (R-4.2-02): accents, gender tags and job nouns in other languages are read the same', K.cleanTitle('Développeur Logiciel (H/F)') === 'developer software' && K.cleanTitle('Ingeniero de Datos (m/w/d)') === 'engineer de data' && K.cleanTitle('Sr. Data Eng') === 'senior data engineer', `${K.cleanTitle('Développeur Logiciel (H/F)')} | ${K.cleanTitle('Ingeniero de Datos (m/w/d)')} | ${K.cleanTitle('Sr. Data Eng')}`);
+  check('title (R-4.2-02): accents, gender tags and job nouns in other languages are read the same', K.cleanTitle('Développeur Logiciel (H/F)') === 'software developer' && K.cleanTitle('Ingeniero de Datos (m/w/d)') === 'data engineer' && K.cleanTitle('Sr. Data Eng') === 'senior data engineer', `${K.cleanTitle('Développeur Logiciel (H/F)')} | ${K.cleanTitle('Ingeniero de Datos (m/w/d)')} | ${K.cleanTitle('Sr. Data Eng')}`);
   check('title (R-4.2-02): "GE Vernova - Project Engineer Intern" reads its job from the part with a job noun', cl('GE Vernova - Project Engineer Intern').step !== 'profession');
   // R-4.2-03 Rule A, both directions
   expect('another profession (R-4.2-03): recruiting, finance, health, catering and selling titles are not computing, whatever tools they name', [
@@ -3130,7 +3130,7 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
     for (const x of ['-wal', '-shm']) fs.rmSync(file + x, { force: true }); fs.writeFileSync(file, 'not a database at all '.repeat(500)); const g = await open(); const read = g.readings?.fresh.size; while (g.keepReadings(1000)); const again = g.state.jobs.every(j => shown(j) === answers(j)); await g.close();
     check('kept readings: a damaged file is made again', read === g.state.jobs.length && again && inFile().size === g.state.jobs.length, String(read));
     // 7. what the readers are made of is followed by their imports, so a change to any of those files starts the file anew
-    const made = readerFiles().map(f => path.basename(f)); check('kept readings: the version covers every file the readers use', ['taxonomy.mjs', 'posting.mjs', 'kind.mjs', 'enrich.mjs', 'skills.mjs', 'countries.mjs', 'outcome.mjs', 'filters.mjs', 'yours.mjs'].every(f => made.includes(f)), made.join(' '));
+    const made = readerFiles().map(f => path.basename(f)); check('kept readings: the version covers every file the readers use', ['taxonomy.mjs', 'posting.mjs', 'kind.mjs', 'enrich.mjs', 'skills.mjs', 'countries.mjs', 'outcome.mjs', 'filters.mjs', 'yours.mjs', 'languages.mjs', 'foreign.mjs', 'titles.mjs'].every(f => made.includes(f)), made.join(' '));
   } finally { setVocab({}); await removeDir(rdir); }
 }
 
@@ -3213,6 +3213,170 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
     check('early-career room: when two leave, two come back, and it settles on the newest', back.filter(Boolean).length === 2 && then.length <= 1 && have.join() === '1,2', JSON.stringify({ back, then, have }));
     check('early-career room full: a new internship still comes in', take(4, 2).isNew === true); st.prune(); check('...and stays, in the place of the oldest', st.state.jobs.some(j => j.company === 'Harborlight 4') && !st.state.jobs.some(j => j.company === 'Harborlight 2'));
   } finally { st.db?.close(); await removeDir(edir); }
+}
+
+// Postings in other languages (R-4.1-25): which language, the facts inside, the title, the level. The postings are made up.
+{
+  const L = await import('../public/languages.mjs'); const T = await import('../src/titles.mjs'); const K = await import('../src/kind.mjs'); const P = await import('../src/posting.mjs'); const X = await import('../src/taxonomy.mjs'); const E = await import('../src/enrich.mjs'); const O = await import('../public/outcome.mjs'); const { sectionsOf } = await import('../public/skills.mjs');
+  const POST = {
+    German: ['Softwareentwickler (m/w/d)', `Über uns
+Wir sind ein junges Team und bauen seit 15 Jahren Software für Gärtnereien. Wir freuen uns auf dich und deine Ideen.
+Deine Aufgaben
+- Du entwickelst unsere Anwendungen mit Java und Python weiter und betreust sie im Betrieb.
+Dein Profil
+- Abgeschlossenes Studium der Informatik oder eine vergleichbare Qualifikation
+- Mindestens 3 Jahre Berufserfahrung in der Softwareentwicklung
+- Sehr gute Deutschkenntnisse in Wort und Schrift und gute Englischkenntnisse
+- Erfahrung mit Kubernetes ist von Vorteil
+Wir bieten
+- Hybrides Arbeiten mit zwei Tagen im Büro
+- Jahresgehalt zwischen 55.000 € und 68.000 €`],
+    French: ['Développeur Java H/F', `Qui sommes-nous ?
+Nous sommes une petite équipe et nous créons des logiciels pour les jardins depuis 12 ans. Vous rejoignez une entreprise qui aime son métier.
+Vos missions
+- Vous développez nos applications en Java et Python avec les autres développeurs.
+Votre profil
+- De formation Bac+5 en informatique ou équivalent
+- Vous justifiez d'au moins 4 ans d'expérience dans le développement logiciel
+- Vous parlez couramment français et anglais
+- La connaissance de Kubernetes serait un plus
+Ce que nous offrons
+- Télétravail deux jours par semaine
+- Rémunération : 45 000 € à 52 000 € brut par an`],
+    Spanish: ['Desarrollador Java', `Sobre nosotros
+Somos un equipo pequeño y desde hace 10 años creamos programas para los jardines de nuestras ciudades.
+Funciones
+- Desarrollar nuestras aplicaciones con Java y Python junto con el resto del equipo.
+Requisitos
+- Grado en Ingeniería Informática o similar
+- Al menos 3 años de experiencia en desarrollo de software
+- Nivel alto de inglés para trabajar con nuestros clientes
+- Se valorará el conocimiento de Kubernetes
+Qué ofrecemos
+- Modalidad híbrida: dos días de teletrabajo por semana
+- Salario: 32.000 € - 38.000 € brutos al año`],
+    Portuguese: ['Desenvolvedor Java Pleno', `Quem somos
+Somos uma equipe pequena e há 10 anos criamos programas para os jardins das nossas cidades. Você vai trabalhar com pessoas que gostam do que fazem.
+Responsabilidades
+- Desenvolver nossas aplicações com Java e Python junto com a equipe.
+Requisitos
+- Ensino superior completo em Ciência da Computação ou áreas afins
+- Mínimo de 3 anos de experiência em desenvolvimento de software
+- Inglês avançado para falar com nossos clientes
+- Será um diferencial conhecer Kubernetes
+O que oferecemos
+- Trabalho híbrido, com dois dias por semana no escritório`],
+    Italian: ['Sviluppatore Java', `Chi siamo
+Siamo una piccola squadra e da 10 anni creiamo programmi per i giardini delle nostre città. Lavorerai con persone che amano quello che fanno.
+Cosa farai
+Attività
+- Sviluppare le nostre applicazioni con Java e Python insieme al resto della squadra.
+- Seguire il lavoro dalla prima idea alla consegna, con il cliente e con le persone che usano il programma nel loro giardino.
+Requisiti
+- Laurea in Informatica o Ingegneria
+- Almeno 3 anni di esperienza nello sviluppo software
+- Ottima conoscenza della lingua inglese
+- La conoscenza di Kubernetes costituisce un plus
+Cosa offriamo
+- Modalità di lavoro ibrida
+- RAL: 32.000 € - 38.000 €`],
+    Dutch: ['Softwareontwikkelaar', `Over ons
+Wij zijn een klein team en maken al 10 jaar programma's voor tuinen. Je werkt met mensen die van hun vak houden en die jou graag helpen.
+Wat ga je doen
+- Je ontwikkelt onze applicaties met Java en Python samen met het team.
+Wat vragen wij
+- Een afgeronde hbo-opleiding in de richting van informatica
+- Minimaal 3 jaar werkervaring in softwareontwikkeling
+- Goede beheersing van de Nederlandse en Engelse taal
+- Ervaring met Kubernetes is een pre
+Wat bieden wij
+- Hybride werken: twee dagen per week thuis
+- Een salaris tussen € 3.500 en € 4.800 bruto per maand`],
+  };
+  const read = (title, description, more = {}) => { const j = { id: 'l1', title, description, company: 'Bramblecode', location: '', country: 'Unknown', skills: [], ...more }; const e = E.enrich(j); return { e, pf: P.readPosting(e) }; };
+  const YEARS = { German: 3, French: 4, Spanish: 3, Portuguese: 3, Italian: 3, Dutch: 3 }, DEGREE = { German: 2, French: 3, Spanish: 2, Portuguese: 2, Italian: 2, Dutch: 2 }, ASKS = { German: 'English,German', French: 'English,French', Spanish: 'English', Portuguese: 'English', Italian: 'English', Dutch: 'Dutch,English' };
+  for (const [lang, [title, text]] of Object.entries(POST)) {
+    const { e, pf } = read(title, text);
+    check(`${lang}: the posting's language is known`, L.readingLanguage(text) === lang && pf.wl === lang, `${L.readingLanguage(text)} ${pf.wl}`);
+    check(`${lang}: the title is computing work`, e.cs === true, `${e.cs} ${e.specialty} ${T.englishTitle(L.fold(title))}`);
+    check(`${lang}: years asked, not the company's age`, e.yearsMin === YEARS[lang] && e.yearsSure === 'stated', `${e.yearsMin} ${e.yearsSure} ${e.yearsQuote}`);
+    check(`${lang}: the degree asked, with its line`, pf.dg?.l === DEGREE[lang] && !!pf.dg.q && text.includes(pf.dg.q), JSON.stringify(pf.dg));
+    check(`${lang}: the languages asked`, [...(pf.lg?.r || [])].sort().join() === ASKS[lang], JSON.stringify(pf.lg));
+    check(`${lang}: hybrid work`, e.workMode === 'Hybrid', e.workMode);
+    const sk = n => e.skills.find(s => s.name === n); check(`${lang}: skills by section, a plus is no requirement`, !!sk('Java') && !!sk('Python') && sk('Kubernetes')?.where === 'optional', JSON.stringify(e.skills.map(s => [s.name, s.where])));
+  }
+  const pay = lang => { const { e } = read(...POST[lang]); return X.payOf(e.salary); };
+  for (const [lang, lo, hi] of [['German', 55, 68], ['French', 45, 52], ['Spanish', 32, 38], ['Italian', 32, 38], ['Dutch', 42, 57.6]]) { const p = pay(lang); check(`${lang}: the pay, a dot or a space in thousands`, p && Math.abs(p.min / p.max - lo / hi) < 0.03 && p.min >= lo * 0.95 && p.max <= hi * 1.35, `${read(...POST[lang]).e.salary} ${JSON.stringify(p)}`); }
+  check('a dot in thousands is no decimal point, also in an English posting', X.payOf('€61.000 - €72.000')?.max < 100 && X.payOf('$61,000 - $72,000')?.max === 72 && X.payOf('$28.50 - $45.00 per hour')?.min === 59, JSON.stringify([X.payOf('€61.000 - €72.000'), X.payOf('$28.50 - $45.00 per hour')]));
+
+  // the second five, one line for each fact that the stored postings have
+  const more = {
+    Polish: ['Programista Java', 'O nas\nTworzymy oprogramowanie dla ogrodów i szukamy osoby, która dołączy do naszego zespołu na stałe.\nWymagania\n- Minimum 3 lata doświadczenia w pracy na podobnym stanowisku\n- Wykształcenie wyższe techniczne\n- Bardzo dobra znajomość języka angielskiego\nOferujemy\n- Pracę hybrydową oraz stabilne zatrudnienie w firmie z tradycją i przyjazną atmosferą dla każdego z nas'],
+    Swedish: ['Systemutvecklare', 'Om oss\nVi är ett litet team som bygger program för trädgårdar och vi söker dig som vill vara med och utveckla våra tjänster.\nDin profil\n- Minst 3 års erfarenhet av systemutveckling\n- Högskoleutbildning inom data eller motsvarande\n- Du talar och skriver svenska och engelska obehindrat\nVi erbjuder\n- Ett hybrid arbetssätt och en trygg anställning med kollektivavtal och kollegor som hjälper dig'],
+    Danish: ['Softwareudvikler', 'Om os\nVi er et lille team, der bygger programmer til haver, og vi søger dig, som vil være med til at udvikle vores løsninger.\nDine kvalifikationer\n- Mindst 3 års erfaring med softwareudvikling\n- Du har en bachelor i datalogi eller tilsvarende\n- Du taler og skriver flydende dansk og engelsk\nVi tilbyder\n- En hybrid arbejdsplads med gode kolleger og frihed til at planlægge din egen uge'],
+    Norwegian: ['Systemutvikler', 'Om oss\nVi er et lite team som lager programmer for hager, og vi ser etter deg som vil være med på å utvikle tjenestene våre.\nKvalifikasjoner\n- Minst 3 års erfaring med systemutvikling\n- Høyere utdanning på bachelornivå innen informatikk\n- Du behersker norsk og engelsk både skriftlig og muntlig\nVi tilbyr\n- Et godt arbeidsmiljø og hyggelige kolleger som du kan lære mye av hver dag'],
+    Finnish: ['Ohjelmistokehittäjä', 'Meistä\nOlemme pieni tiimi ja rakennamme ohjelmia puutarhoille. Etsimme sinua, joka haluat kehittää palvelujamme yhdessä kanssamme.\nOdotamme sinulta\n- Vähintään 3 vuoden kokemusta ohjelmistokehityksestä\n- Soveltuva korkeakoulututkinto\n- Sujuva suomen ja englannin kielen taito\nTarjoamme\n- Mukavan työyhteisön, joka on aina valmis auttamaan sinua, sekä hyvät työvälineet ja joustavan työajan'],
+  };
+  for (const [lang, [title, text]] of Object.entries(more)) {
+    const { e, pf } = read(title, text);
+    check(`${lang}: language, title, years, degree and English asked`, pf.wl === lang && e.cs === true && e.yearsMin === 3 && !!pf.dg && !!pf.lg?.r?.includes('English'), JSON.stringify([pf.wl, e.cs, e.yearsMin, pf.dg, pf.lg]));
+  }
+  check('a posting in Czech is recognised, and nothing is read from it as if it were English', L.textLanguage('Hledáme kolegu na pozici vývojáře. Jsme malý tým, který je součástí firmy a práce je pro nás radost. Pokud máte zkušenosti s vývojem nebo jste studentem, ozvěte se nám a pojďte do našeho týmu, že budeme rádi.') === 'Czech' && !L.READ.includes('Czech'));
+  const EN = 'About us\nWe are a small team and we build software for gardens. You will work with people who like their craft.\nRequirements\n- 3+ years of experience with Java\n- A good Umlaut on your keyboard: Müller, Café and jalapeño are in our data\n- Fluent English for the calls with our customers';
+  check('an English posting is read by the English rules only', L.readingLanguage(EN) === '' && L.textLanguage(EN) === '' && read('Backend Engineer', EN).e.yearsMin === 3);
+
+  // facts that set a role aside
+  const de = extra => `${POST.German[1]}\n${extra}`;
+  check('German: enrolled as a student', read('Werkstudent Softwareentwicklung (m/w/d)', de('Voraussetzung ist, dass du an einer Hochschule immatrikuliert bist.')).pf.en === 1);
+  check('French: a "convention de stage" is only for students', read('Stage développeur H/F', `${POST.French[1]}\nVotre profil\n- Stage de 6 mois avec convention de stage obligatoire`).pf.en === 1);
+  check('German: a wish is no demand', !(read('Softwareentwickler (m/w/d)', POST.German[1].replace('- Sehr gute Deutschkenntnisse in Wort und Schrift und gute Englischkenntnisse', '- Französischkenntnisse sind von Vorteil')).pf.lg?.r || []).includes('French'));
+  { const me = O.personOf({ languages: ['English'], country: 'Germany', yearsExp: 6, degree: 'Master' }); const role = read('Softwareentwickler (m/w/d)', POST.German[1], { location: 'Berlin, Germany', country: 'Germany' }); const r = O.outcomeOf(role.e, role.pf, me); check('a German posting that asks for German and English: German is missing on the profile and the role says so', [r.why, ...(r.also || []).map(x => x.why || x), ...r.open.map(x => x.line)].join(' ').includes('German'), JSON.stringify([r.o, r.why, r.open])); }
+
+  check('French: "Bac+2 et 5 ans d\'expérience" is five years, not two to five', (e => e.yearsMin === 5 && !e.yearsMax)(read('Développeur H/F', POST.French[1].replace("Vous justifiez d'au moins 4 ans d'expérience dans le développement logiciel", "De formation Bac+2 et 5 ans d'expérience")).e));
+  check('unpaid, with and without its accents, and never from leave', read('Stage développeur', POST.French[1] + '\nStage non rémunéré').pf.up === 1 && read('Stage', POST.Dutch[1] + '\nDit is een onbetaalde stage.').pf.up === 1 && !read('Développeur H/F', POST.French[1] + '\nCongé sabbatique non rémunéré possible').pf.up);
+  check('Dutch: a master (WO) is a master', read('AI Engineer', POST.Dutch[1].replace('Een afgeronde hbo-opleiding in de richting van informatica', 'Een afgeronde masteropleiding (WO) in een technische richting')).pf.dg?.l === 3);
+  check('Spanish: "la carrera profesional de tus sueños" is no degree', !read('Ejecutivo de Cuentas', POST.Spanish[1].replace('- Grado en Ingeniería Informática o similar', '- Ganas de lograr la carrera profesional de tus sueños')).pf.dg);
+  check('French: "formation souhaitée" is a wish, not a demand', !read('Développeur H/F', POST.French[1].replace("- De formation Bac+5 en informatique ou équivalent\n", '') + '\nFormation souhaitée\n- Bac +5, école d\'ingénieur').pf.dg);
+  check('German: a branch that is "ein Plus, aber kein Muss" says nothing about the years', read('Schlosser (m/w/d)', POST.German[1].replace('- Mindestens 3 Jahre Berufserfahrung in der Softwareentwicklung', '- Erfahrung in der Lebensmittelbranche ist ein Plus, aber kein Muss')).e.yearsMin === null);
+  check('Swedish: no experience needed is 0 years', read('Väktare', more.Swedish[1].replace('- Minst 3 års erfarenhet av systemutveckling', '- Du behöver inte ha tidigare erfarenhet från branschen')).e.yearsMin === 0);
+  check('Spanish: a wish in brackets does not reach the next language', (read('Ingeniero', POST.Spanish[1].replace('- Nivel alto de inglés para trabajar con nuestros clientes', '- Nivel intermedio de inglés (se valorará un nivel avanzado) y dominio fluido del español')).pf.lg?.r || []).sort().join() === 'English,Spanish');
+  check('an official security check is only something to check', (r => !r.cz && r.czs?.k === 'vetting')(read('Systemadministrator (m/w/d)', de('Eine Sicherheitsüberprüfung (Ü2) wird vor der Einstellung durchgeführt.')).pf));
+
+  // titles: computing, another profession, and not sure
+  const cs = t => K.classify({ title: t }).cs;
+  for (const [want, titles] of [[true, ['Softwareentwicklung', 'Softwareontwikkelaar', 'Ingénieur logiciel embarqué', 'Ingeniero de datos', 'Administrador de sistemas', 'Werkstudent Informatik (m/w/d)', 'Analista de segurança da informação', 'Technicien Support Informatique H/F', 'Mjukvaruutvecklare', 'IT-Systemadministrator (m/w/d)', 'Programista Python', 'Operador/a de Sistemas 24x7', 'Administrador de redes', 'Architecte solution']],
+    [false, ['Vertriebsleiter (m/w/d)', 'Verkäufer Teilzeit', 'Infirmier H/F', 'Ingénieur mécanique', 'Contable', 'Verpleegkundige', 'Auxiliaire de vie', 'Bauleiter Tiefbau', 'Lagermitarbeiter (m/w/d)', 'Engenheiro de Segurança do Trabalho', 'Junior Projektleiter | Bautechnik', 'Commis de cuisine', 'Recepcionista', 'Elektriker', 'Ausbildung zur/zum Fachlagerist/in (m/w/d/) 2027', 'Inspetor de Qualidade']],
+    [null, ['SAP Key User Logistik (m/w/d)', 'B2B-Verkaufsspezialist - KI & Software', 'Projektmitarbeiter (m/w/d)', 'Administrador de contratos']]]) for (const t of titles) check(`title "${t}": ${want === null ? 'not sure' : want ? 'computing' : 'another profession'}`, cs(t) === want, `${cs(t)} ${T.englishTitle(L.fold(t))}`);
+  const english = ['Senior Software Engineer', 'Test Center Administrator - Macon, GA', 'Stage Manager', 'Late Stage Growth Lead', 'Principal Engineer, Stage', 'AI Stylist', 'HRBP', 'Tischler Labs: Data Engineer', 'Media Manager', 'CDD Operations Associate', 'KYC/CDD Analyst', 'Temporal Workflow Engineer', 'Staff Engineer - Die Attach', 'Data Entry Clerk, Des Moines, IA', 'Student Success Manager', 'Director, Product', 'Early-Stage Investor'];
+  check('an English title is never put into other words', english.every(t => T.englishTitle(L.fold(t)) === L.fold(t)), english.filter(t => T.englishTitle(L.fold(t)) !== L.fold(t)).map(t => `${t} => ${T.englishTitle(L.fold(t))}`).join('; '));
+  check('...nor given a level or sort of job by a word of another language', english.every(t => L.titleSigns(t) === null), english.filter(t => L.titleSigns(t)).join('; '));
+
+  // level and sort of job from the title
+  for (const [t, type, level] of [['Prácticas en marketing', 'Internship', 'Intern'], ['Tirocinio curriculare', 'Internship', 'Intern'], ['Staż w dziale IT', 'Internship', 'Intern'], ['Pflichtpraktikum Einkauf', 'Internship', 'Intern'], ['Développeur - Stage 6 mois', 'Internship', 'Intern'], ['Duales Studium Informatik', 'Apprenticeship', 'Not stated'], ['Apprenti développeur', 'Apprenticeship', 'Not stated'], 
+    ['Développeur débutant', 'Full-time', 'Entry'], ['Analista Júnior', 'Full-time', 'Entry'], ['Desenvolvedor Pleno', 'Full-time', 'Mid'], ['Desarrollador Semi Senior', 'Full-time', 'Mid'], ['Desenvolvedor Sênior', 'Full-time', 'Senior'], ['Directeur technique', 'Full-time', 'Senior+'], ['Assistenz der Geschäftsführung', 'Full-time', 'Not stated'], ['Abteilungsleiter - Ausbildung', 'Full-time', 'Senior+'], ['Verkäufer in Teilzeit', 'Part-time', 'Not stated'], ['Verkäufer in Voll- oder Teilzeit', 'Full-time', 'Not stated'], ['Technicien (CDD)', 'Contract', 'Not stated'], ['Technicien CDI/CDD', 'Full-time', 'Not stated'], ['Entwickler, unbefristet', 'Full-time', 'Not stated']]) check(`title "${t}": ${type}, ${level}`, E.inferType(t) === type && E.inferLevel(t) === level, `${E.inferType(t)} ${E.inferLevel(t)}`);
+  check('the level word is shown as the title has it', O.titleLevel({ title: 'Desenvolvedor Sênior' }).word === 'Sênior' && O.titleLevel({ title: 'Direktor IT' }).word === 'Direktor' && O.titleLevel({ title: 'Senior Engineer' }).word === 'Senior');
+  check('headings in other languages cut the posting into its parts', ['required', 'optional', 'role', 'company'].every(k => sectionsOf(POST.German[1]).some(x => x.kind === k)), [...new Set(sectionsOf(POST.German[1]).map(x => x.kind))].join());
+
+  // what is stored already is read again once
+  const { dir: ldir } = await makeData(); const { Store: St } = await import('../src/store.mjs'); const log0 = console.log;
+  const quiet = async f => { console.log = () => { }; try { return await f(); } finally { console.log = log0; } };
+  try {
+    await quiet(async () => {
+      const s = new St(ldir); await s.load(); const base = s.state.jobs[0];
+      const add = (id, title, description, more) => { const j = { ...base, id, title, description, company: 'Bramblecode', url: `https://example.test/${id}`, urls: [`https://example.test/${id}`], type: 'Full-time', level: 'Not stated', levelHint: '', salary: '', skills: [], requirements: [], ...more }; s.state.jobs.push(j); s.byId.set(id, j); };
+      add('lang-de', 'Softwareentwickler (m/w/d)', POST.German[1]); add('lang-es', 'Prácticas desarrollo de software', POST.Spanish[1], { salary: '900 € al mes' }); add('lang-en', 'Backend Engineer', EN, { level: 'Senior+', type: 'Contract' });
+      delete s.state.languagesRead; s.touch(); await s.save(); await s.close();
+    });
+    const s = await quiet(async () => { const x = new St(ldir); await x.load(); return x; }); const at = id => s.byId.get(id), a = at('lang-de'), b = at('lang-es'), c = at('lang-en');
+    check('stored roles in other languages are read again once: skills, pay, years, level', a?.skills.some(x => x.name === 'Java') && /55/.test(a.salary) && a.yearsMin === 3 && a.level === 'Mid' && s.state.languagesRead === 1, JSON.stringify([a?.skills.length, a?.salary, a?.yearsMin, a?.level]));
+    check('...the sort of job too, and a pay that was there stays', b?.type === 'Internship' && b.level === 'Intern' && b.salary === '900 € al mes', JSON.stringify([b?.type, b?.level, b?.salary]));
+    check('...and an English one is left as it was', c?.level === 'Senior+' && c.type === 'Contract' && !c.skills.length, JSON.stringify([c?.level, c?.type, c?.skills.length]));
+    await quiet(() => s.close());
+  } finally { await removeDir(ldir); }
+
+  // the extension uses the same code
+  const { default: path } = await import('node:path'); const { APP } = await import('./lib.mjs'); const text = f => fs.readFileSync(path.join(APP, f), 'utf8').replaceAll('\r\n', '\n');
+  for (const f of ['skills.mjs', 'filters.mjs', 'languages.mjs']) check(`extension/lib/${f} is the same as public/${f} (node extension/sync-shared.mjs)`, text(`extension/lib/${f}`).replace(/^[^\n]*\n/, '') === text(`public/${f}`));
 }
 
 process.exitCode = done() ? 1 : 0;

@@ -1,6 +1,8 @@
 // Turns raw postings into structured, filterable records: skills, requirements, role type,
 // seniority, specialty/field, country, remote flag, salary, visa, years, pay.
 import { deepAttributes, payOf } from './taxonomy.mjs';
+import { readingLanguage, titleSigns } from '../public/languages.mjs';
+import { foreignPay } from './foreign.mjs';
 import { extractSkills, requirementLines, postingSkills, skillInfo, isKnownSkill, sectionsOf } from '../public/skills.mjs';
 // skill and requirement reading live with the shared skill vocabulary, so the browser extension uses the same code
 export { extractSkills, requirementLines };
@@ -30,7 +32,7 @@ export function cleanSalary(s, type) {
 
 // Student roles in the languages our sources actually post in (German, French, Dutch, Portuguese, Spanish).
 const INTERN_TITLE = /\b(?:interns?|internships?|intership|co-?op|working student|summer (?:analyst|associate|student)|industrial training|student (?:researcher|developer|engineer|assistant|worker)|stagiaire|estagi[aá]ri[oa]|est[aá]gio|pasant[ií]a|becari[oa])\b|\bwerkstudent|\bpraktik(?:um|ant)|\b(?:meewerk|afstudeer)stage\b|^\s*stage\b(?! manager)|\bstage (?:de |en |-|–|:|\()/i;
-const APPRENTICE_TITLE = /\b(?:apprentice(?:ship)?|trainee|jovem aprendiz|alternance|alternant(?:e)?|ausbildung|auszubildende[rn]?|azubi)\b/i;
+const APPRENTICE_TITLE = /\b(?:apprentice(?:ship)?|trainee|jovem aprendiz|alternance|alternant(?:e)?|(?<!leit(?:er|erin|ung)\b.*)ausbildung|auszubildende[rn]?|azubi)\b/i;
 // Titles that are plainly not student roles, whatever a source's "type" field claims.
 // (R-4.1-10) "lead" alone is Senior, and Senior+ only with principal, staff, director and the like; "Lead Associate" is
 // decided by the years; "architect" alone is Senior and "Associate Architect" Mid
@@ -42,7 +44,7 @@ export const LEVEL_NOT_STATED = 'Not stated';
 const ENTRY_TITLE = /\b(?:new grad(?:uate)?s?|graduate|entry[- ]level|junior|jr\.?|fresher|early[- ]career|university grad(?:uate)?|campus hire|associate (?:software |product |data |ml |ai )?(?:engineer|developer|product manager|analyst|consultant|designer|scientist)|(?:engineer|developer|analyst|scientist|designer) (?:i|1))\b/i;
 
 export function inferType(title = '', hint = '', text = '') {
-  const t = String(title), h = String(hint || '').toLowerCase(), head = String(text).slice(0, 800).toLowerCase();
+  const t = titleSigns(title)?.text ?? String(title), h = String(hint || '').toLowerCase(), head = String(text).slice(0, 800).toLowerCase();
   if (INTERN_TITLE.test(t)) return 'Internship';
   const senior = SENIOR_PLUS_TITLE.test(t) || SENIOR_TITLE.test(t) || /\bfounding\b/i.test(t);
   if (!senior && /\b(intern|internship|co-?op|working student|werkstudent|praktikum)\b/.test(h)) return 'Internship';
@@ -82,7 +84,7 @@ export function normLevel(hint = '') {
  * then wording in the posting. When nothing says, the level is "Not stated" (R-4.1-10), never a guessed "Mid".
  */
 export function inferLevel(title = '', text = '', { hint = '', years = undefined } = {}) {
-  const t = String(title);
+  const t = titleSigns(title)?.text ?? String(title);
   if (INTERN_TITLE.test(t)) return 'Intern';
   if (SENIOR_PLUS_TITLE.test(t)) return 'Senior+';
   if (SENIOR_TITLE.test(t)) return 'Senior';
@@ -206,6 +208,7 @@ const tidyPay = l => String(l).replace(/(\d)\s*(?:—|--|–)\s*(?=[$€£₹\d]
 /** The pay a posting states, read as above: { s: the amount as written, q: the line it came from }, or null. */
 export function extractPay(text = '', { company = '', intern = false } = {}) {
   if (!/\d/.test(text)) return null;
+  const lang = readingLanguage(text); if (lang) { const p = foreignPay(lang, text, company); if (p) return p; } // "3 000 € brut", "42.000 €" (R-4.1-25)
   const all = sectionsOf(text, { company });
   const said = (x, i) => PAY_WORD.test(x.line) || PERIOD_AMOUNT.test(x.line) || RANGE_LINE.test(x.line) || (i > 0 && PAY_WORD.test(all[i - 1].line) && /^[\s$€£₹A-Z]{0,6}\d/.test(x.line));
   const lines = [...all.filter(x => !x.head && x.kind === 'pay'), ...all.filter((x, i) => !x.head && x.kind !== 'pay' && said(x, i))];

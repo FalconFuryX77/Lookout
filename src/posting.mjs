@@ -31,6 +31,8 @@ import { US_STATES, US_STATE_NAMES, inferCountry } from './enrich.mjs';
 import { LANGUAGES, languageName } from '../public/outcome.mjs';
 import { sectionsOf } from '../public/skills.mjs';
 import { maySponsor } from './taxonomy.mjs';
+import { readingLanguage, textLanguage, englishLines } from '../public/languages.mjs';
+import { foreignPermit, foreignCitizenship, foreignDegree, foreignEnrolled, foreignLanguages, foreignUnpaid } from './foreign.mjs';
 
 export const TEXT_READ = 300;
 const clip = (s, n = 160) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -202,6 +204,9 @@ const OR_COUNTRY = new RegExp(String.raw`^\s*(?:,|or|and|/)\s*(?:the\s+)?(?:${CO
 export function workRightOf(job) {
   const s = String(job.description || '').toLowerCase().replace(/\s+/g, ' ');
   if (job.visa === 'Sponsors visa') return '';
+  // a posting in another language (R-4.1-25): the country it names, or the one country the role is in
+  const lang = readingLanguage(job.description || ''); const permit = lang ? foreignPermit(lang, job.description) : null;
+  if (permit?.v === 'must') { const at = [...new Set(placesOf(job).map(p => p.c).filter(Boolean))]; const c = permit.c || (at.length === 1 ? at[0] : ''); if (c) return c; }
   if (s.includes('work') && /authori[sz]|eligib|right to work|entitled|permitted|allowed to/.test(s)) {
     for (const re of WORK_RIGHT) for (const m of s.matchAll(re)) {
       const a = s.lastIndexOf('. ', m.index); const b = s.indexOf('. ', m.index + m[0].length);
@@ -243,7 +248,8 @@ const CZ_WORDS = /clearance|citizen|u\.?\s?s\.?\s+person|itar|export|polygraph|s
 const ITAR = /\bitar\b|\bexport[- ]control(?:led|s)?\b|\bear\b(?=[^a-z]*(?:regulation|controlled|99))/i;
 /** A stated citizenship or clearance requirement ({ k, c, q }), or a softer mention ({ soft: { k, q } }), or null. */
 export function citizenshipOf(job) {
-  const raw = `${job.title || ''}. ${job.location || ''}.\n${job.description || ''}`;
+  const lang = readingLanguage(job.description || ''); if (lang) { const f = foreignCitizenship(lang, job); if (f) return f; } // R-4.1-25
+  const raw = `${job.title || ''}. ${job.location || ''}.\n${lang ? englishLines(job.description) : job.description || ''}`;
   if (!CZ_WORDS.test(raw)) return null; // most postings say nothing of the kind: no need to read them by sentence
   const text = raw.replace(NO_CLEARANCE, ' ').replace(NOT_CLEARANCE, ' ');
   let soft = null;
@@ -290,6 +296,8 @@ export function degreeOf(job) {
   if (/\bbachelor'?s?\b|\bundergrad(?:uate)?\b|\b(?:bs|b\.s\.)\s*(?:\/|,|or)/i.test(title)) return null;
   if (/\(ph\.?\s?d\.?\)|\bph\.?\s?d\.?\s+(?:intern|student|candidate|resident|fellow)|\bpost[- ]?doc(?:toral)?\b/i.test(title) && !/\b(?:ms|m\.s\.|master'?s?|bs|bachelor'?s?)\s*(?:\/|or|,)/i.test(title)) return { l: 4, q: clip(title) };
   if (/\b(?:ms|m\.s\.)\s*\/\s*ph\.?\s?d\b|\(m\.?s\.?\)|\bmaster'?s\s+(?:intern|student)\b/i.test(title)) return { l: 3, q: clip(title) };
+  // a posting in another language (R-4.1-25): undefined when it says nothing there, null when training below a degree is enough
+  const lang = readingLanguage(job.description || ''); if (lang) { const f = foreignDegree(lang, job); if (f !== undefined) return f; }
   let best = null;
   if (!DEG_WORDS.test(job.description || '')) return null;
   // only the role and requirement lines (R-4.1-13): never the company's text, a team biography or a nice-to-have line
@@ -325,6 +333,7 @@ const LANG_HINT = /speak|fluen|native|bilingual|proficien|\bc1\b|\bc2\b|\bb2\b|b
 /** Human languages a posting requires ({ r }) or only prefers ({ p }), from its title and sentences. */
 export function languagesOf(job) {
   const r = new Set(), p = new Set();
+  const lang = readingLanguage(job.description || ''); if (lang) return foreignLanguages(lang, job); // R-4.1-25 (it reads the English lines of such a posting too)
   if (!LANG_HINT.test(`${job.title || ''}\n${job.description || ''}`)) return null;
   for (const s of [String(job.title || ''), ...sentences(job.description)]) {
     if (!/speak|fluen|native|bilingual|proficien|c1|c2|b2|business[- ]level|command of|written|verbal/i.test(s)) continue;
@@ -344,7 +353,7 @@ export function languagesOf(job) {
 
 // ---------------------------------------------------------------- unpaid (R-4.5-17)
 const UNPAID = /\(unpaid\)|\bunpaid\s+(?:internship|intern|position|role|opportunity|volunteer|work)\b|\btype:\s*unpaid\b|\bthis\s+(?:is\s+an?\s+|internship\s+is\s+|role\s+is\s+|position\s+is\s+)?unpaid\b|\bno\s+stipend\b|\bwithout\s+(?:a\s+)?stipend\b/i;
-export const unpaidOf = job => UNPAID.test(`${job.title || ''}\n${String(job.description || '').slice(0, 6000)}`) && !/\bunpaid\s+(?:leave|time off|parental|vacation|break)\b/i.test(String(job.title || '')) ? 1 : 0;
+export const unpaidOf = job => foreignUnpaid(job, readingLanguage(job.description || '')) || UNPAID.test(`${job.title || ''}\n${String(job.description || '').slice(0, 6000)}`) && !/\bunpaid\s+(?:leave|time off|parental|vacation|break)\b/i.test(String(job.title || '')) ? 1 : 0;
 
 // ---------------------------------------------------------------- nice-to-have skills (only where one line says so)
 // A skill is "nice to have" when every line naming it says it is a plus, preferred or nice to have. Reading whole
@@ -372,24 +381,21 @@ export function ownTextLength(job) {
   return sectionsOf(d, { company: job.company }).filter(x => x.kind !== 'company').reduce((n, x) => n + x.line.length + 1, 0);
 }
 // "Currently enrolled", "returning to school after the internship" (R-4.5-08): the posting asks that you are still a student
-const ENROLLED = /\b(?:currently enrolled|must be (?:currently )?enrolled|enrolled (?:in|at) (?:a|an|your)\b[^.]{0,40}\b(?:degree|program|programme|university|college)|currently pursuing (?:a|an|your)\b|must be (?:currently )?pursuing|returning to (?:school|university|college|your studies)|return to (?:school|university|college) (?:after|following)|continuing (?:your )?(?:studies|education) after|convention de stage|immatrikul\w*|eingeschrieben|enrolled student|active student status)\b/i;
-export const enrolledOf = job => ENROLLED.test(`${job.title || ''}\n${sectionsOf(job.description || '', { company: job.company }).filter(x => x.kind !== 'company').map(x => x.line).join('\n').slice(0, 12000)}`) ? 1 : 0;
-// The language a posting is written in, when it is not English (R-4.5-14): the most common short words of each
-const STOP = {
-  German: /\b(?:und|der|die|das|mit|für|wir|sie|ist|eine|ein|zu|von|auf|bei|ihre|ihr|werden|oder|sowie|deine|du|dich)\b/g,
-  French: /\b(?:et|les|des|une|pour|avec|vous|nous|est|dans|sur|votre|vos|du|au|aux|sont|être|ou)\b/g,
-  Spanish: /\b(?:y|los|las|una|para|con|que|del|por|nuestro|nuestra|tu|sus|es|en|como|más)\b/g,
-  Portuguese: /\b(?:e|os|as|uma|para|com|que|não|nosso|nossa|você|seu|sua|em|como|mais|são)\b/g,
-  Dutch: /\b(?:en|het|een|van|voor|met|wij|jij|je|bent|zijn|naar|ons|onze|bij|ook|als)\b/g,
-  Italian: /\b(?:e|il|gli|una|per|con|che|del|della|nostro|nostra|sei|sono|nel|come|più)\b/g,
-};
-const ENGLISH = /\b(?:the|and|with|for|you|your|our|we|are|will|of|to|in|is|on|as|this|that|be)\b/g;
+const ENROLLED = /\b(?:currently enrolled|must be (?:currently )?enrolled|enrolled (?:in|at) (?:a|an|your)\b[^.]{0,40}\b(?:degree|program|programme|university|college)|currently pursuing (?:a|an|your)\b|must be (?:currently )?pursuing|returning to (?:school|university|college|your studies)|return to (?:school|university|college) (?:after|following)|continuing (?:your )?(?:studies|education) after|enrolled student|active student status)\b/i;
+// (in a posting whose language is not read by itself: a short one, or one mostly in English)
+const ENROLLED_ABROAD = /\b(?:convention de stage|immatrikul\w*|eingeschrieben)\b/i;
+export function enrolledOf(job) {
+  const lang = readingLanguage(job.description || ''); if (lang && foreignEnrolled(lang, job)) return 1; // R-4.1-25
+  const own = `${job.title || ''}\n${sectionsOf(job.description || '', { company: job.company }).filter(x => x.kind !== 'company').map(x => x.line).join('\n').slice(0, 12000)}`;
+  return ENROLLED.test(own) || (!lang && ENROLLED_ABROAD.test(own)) ? 1 : 0;
+}
+/**
+ * The language a posting is written in, when it is not English (R-4.5-14): by the words of its own part, without the
+ * company's story, which is often in English above a job in another language (public/languages.mjs).
+ */
 export function postingLanguage(job) {
-  const t = sectionsOf(job.description || '', { company: job.company }).filter(x => x.kind !== 'company').map(x => x.line).join(' ').toLowerCase().slice(0, 6000);
-  if (t.length < TEXT_READ) return '';
-  const en = (t.match(ENGLISH) || []).length; let best = '', n = 0;
-  for (const [l, re] of Object.entries(STOP)) { const k = (t.match(re) || []).length; if (k > n) { n = k; best = l; } }
-  return n >= 15 && n > en * 1.5 ? best : '';
+  const own = sectionsOf(job.description || '', { company: job.company }).filter(x => x.kind !== 'company').map(x => x.line).join(' ');
+  return own.length < TEXT_READ ? readingLanguage(job.description || '') : textLanguage(own);
 }
 // ---------------------------------------------------------------- the smaller person rules (R-4.5-07, 15, 16, 18)
 // read only from the role's own lines (never the company's part, its benefits or its equal-opportunity paragraph)

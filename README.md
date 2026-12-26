@@ -336,6 +336,14 @@ To keep every field (nursing, sales, civil engineering and the rest), choose **S
 
 **Niches** on the Signals page shows what computing teams are hiring for, learned from role titles rather than a fixed list: the most hired-for niches in the last 14 days, and, once Lookout has watched for four weeks, the ones rising fastest. Click one to see its roles.
 
+## Postings in other languages
+
+Lookout reads postings in English, German, French, Spanish, Portuguese, Italian, Dutch, Polish, Swedish, Danish, Norwegian and Finnish. From all of them it takes the kind of work, the years, degree and languages asked for, the pay, where the work is done, whether you must still be a student, and whether you need the right to work there. It does this with fixed word lists on your computer: no AI, and nothing is sent to a translation service. The posting stays in its own language, and so do the lines Lookout quotes from it. Lookout's own screens are in English.
+
+A role that asks for a language you do not list is set aside, and a posting written in one says so ("The posting is written in German."). List your languages in **Settings → Profile**; with none listed, English is assumed.
+
+Italian, Polish, Danish, Norwegian and Finnish were checked on few real postings (5 to 27 each), so look twice at what Lookout says there. Postings in Czech, Slovak, Hungarian, Romanian, Lithuanian, Latvian and Turkish are only recognised as such; what is inside them is not read.
+
 ## Updates
 
 Once a day Lookout reads three public files of the project on GitHub. Nothing about you is sent.

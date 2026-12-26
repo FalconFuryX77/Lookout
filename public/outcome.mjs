@@ -6,6 +6,7 @@
 import { fit as skillFit, effectiveTime, AGENCY, COMPUTING_KINDS } from './filters.mjs';
 import { countryName, mayWorkIn, theCountry, REGIONS } from './countries.mjs';
 import { baseNumbers, applyLayer } from './yours.mjs';
+import { titleSigns } from './languages.mjs';
 
 export const OUTCOME_WORD = { fit: 'Fits', close: 'Close call', aside: 'Set aside', closed: 'Not open' };
 // The rules that set a role aside, in the order they run (RULES.md 3.4), each with the line Settings and For you show
@@ -32,7 +33,7 @@ export const RULES = [
 export const NOT_OPEN = [['closed', 'Taken down by the employer'], ['doubt', 'May not be a real opening']];
 export const RULE_LABEL = Object.fromEntries([...RULES, ...NOT_OPEN, ['keyword', 'Set aside by your keywords'], ['yours', 'Set aside by your rules']]);
 // Human languages a person may list and a posting may ask for (R-4.5-14)
-export const LANGUAGES = ['English', 'German', 'French', 'Spanish', 'Portuguese', 'Italian', 'Dutch', 'Japanese', 'Mandarin', 'Cantonese', 'Korean', 'Arabic', 'Hindi', 'Polish', 'Swedish', 'Turkish', 'Russian', 'Hebrew', 'Vietnamese', 'Thai', 'Indonesian', 'Danish', 'Norwegian', 'Finnish', 'Czech', 'Greek', 'Romanian', 'Hungarian', 'Ukrainian', 'Tamil', 'Telugu', 'Bengali', 'Marathi', 'Kannada', 'Malayalam', 'Urdu', 'Tagalog', 'Malay'];
+export const LANGUAGES = ['English', 'German', 'French', 'Spanish', 'Portuguese', 'Italian', 'Dutch', 'Japanese', 'Mandarin', 'Cantonese', 'Korean', 'Arabic', 'Hindi', 'Polish', 'Swedish', 'Turkish', 'Russian', 'Hebrew', 'Vietnamese', 'Thai', 'Indonesian', 'Danish', 'Norwegian', 'Finnish', 'Czech', 'Slovak', 'Lithuanian', 'Latvian', 'Greek', 'Romanian', 'Hungarian', 'Ukrainian', 'Tamil', 'Telugu', 'Bengali', 'Marathi', 'Kannada', 'Malayalam', 'Urdu', 'Tagalog', 'Malay'];
 export const languageName = l => { const s = String(l || '').trim().toLowerCase(); if (s === 'chinese') return 'Mandarin'; if (s === 'bahasa') return 'Indonesian'; return LANGUAGES.find(x => x.toLowerCase() === s) || ''; };
 export const DEGREE_RANK = { school: 0, diploma: 1, bachelor: 2, "bachelor's": 2, master: 3, "master's": 3, phd: 4 };
 const DEGREE_NAME = { 2: "a bachelor's degree", 3: "a master's degree", 4: 'a PhD' };
@@ -160,10 +161,11 @@ const TRAINEE = /\b(?:apprentice\w*|trainee)\b/i;
 const hintJunior = h => /\b(?:intern|student|entry|junior|graduate|trainee|no experience)\b/i.test(String(h || ''));
 /** What a title says about level: { top, senior, junior, word } (stated words only; the stored level is never used alone). */
 export function titleLevel(job) {
-  const t = String(job.title || '').replace(NOT_LEVEL, ' ');
+  const own = titleSigns(job.title); // the level words of the other languages (R-4.1-25), shown as the title has them
+  const t = (own?.text ?? String(job.title || '')).replace(NOT_LEVEL, ' ');
   const top = TOP.exec(t)?.[0], sen = top ? '' : SENIOR.exec(t)?.[0];
   const junior = JUNIOR.test(t) || job.type === 'Internship' || job.type === 'Apprenticeship' || hintJunior(job.levelHint);
-  return { top: !!top, senior: !!sen, junior, word: (top || sen || '').trim(), founding: /\bfounding\b/i.test(t) };
+  return { top: !!top, senior: !!sen, junior, word: own?.said.get((top || sen || '').trim()) || (top || sen || '').trim(), founding: /\bfounding\b/i.test(t) };
 }
 const isIntern = job => job.type === 'Internship' || job.level === 'Intern' || job.type === 'Apprenticeship' || TRAINEE.test(job.title || '');
 const esc = t => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -187,7 +189,7 @@ export function outcomeOf(job, pf = {}, P = personOf()) {
   const setAside = (rule, why) => { if (!off.has(rule)) aside.push({ rule, why }); };
   const check = (f, line, unsure = false) => { if (!off.has(FACT_RULE[f] || f)) open.push({ f, line, ...(unsure ? { unsure: true } : {}) }); };
   const intern = isIntern(job); const t = String(job.title || '');
-  const entryTitle = ENTRY_TITLE.test(t) && !intern;
+  const entryTitle = (ENTRY_TITLE.test(t) || !!titleSigns(t)?.said.has('junior')) && !intern;
   const may = c => P.work.some(h => mayWorkIn(h, c));
   const workList = list(P.work);
 
@@ -241,7 +243,7 @@ export function outcomeOf(job, pf = {}, P = personOf()) {
       const what = pf.cz.k === 'clearance' ? `Needs a security clearance from ${theCountry(pf.cz.c)}, which usually means its citizens only` : pf.cz.k === 'usperson' ? 'Open to US citizens and permanent residents only' : `Needs ${theCountry(pf.cz.c)} citizenship`;
       setAside('citizen', `${what}${quote(pf.cz.q)}. ${standIn ? `Your profile says you live in ${P.country} and names no citizenship: add it in Profile if you are a citizen of ${theCountry(pf.cz.c)}.` : `Your profile names ${list(P.citizenship)}.`}`);
     }
-  } else if (pf.czs) check('citizen', { trust: `It asks for a US Public Trust clearance${quote(pf.czs.q)}.`, itar: `It mentions ITAR or export control, which usually means US persons only${quote(pf.czs.q)}.`, 'clearance-preferred': `A security clearance is preferred${quote(pf.czs.q)}.`, 'citizen-preferred': `A citizenship is preferred${quote(pf.czs.q)}.` }[pf.czs.k] || `It mentions a clearance or citizenship${quote(pf.czs.q)}.`);
+  } else if (pf.czs) check('citizen', { trust: `It asks for a US Public Trust clearance${quote(pf.czs.q)}.`, itar: `It mentions ITAR or export control, which usually means US persons only${quote(pf.czs.q)}.`, 'clearance-preferred': `A security clearance is preferred${quote(pf.czs.q)}.`, 'citizen-preferred': `A citizenship is preferred${quote(pf.czs.q)}.`, vetting: `It mentions an official security check of the person hired${quote(pf.czs.q)}.` }[pf.czs.k] || `It mentions a clearance or citizenship${quote(pf.czs.q)}.`);
   if (pf.dg) {
     if (P.degreeRank === null) need.add('degree');
     else if (P.degreeRank < pf.dg.l) {
