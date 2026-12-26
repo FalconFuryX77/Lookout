@@ -299,10 +299,10 @@ export function googleOpen(html, id) {
 export function googleNote(c, places = []) {
   const { first, wide } = googleSearches(places), shown = s => prog(c, s).shown;
   const rows = [...first, ...wide].filter(s => shown(s)?.[1]).map(s => `${s.name} ${n(shown(s)[0])} of ${n(shown(s)[1])}`);
-  const wait = first.filter(s => !shown(s) && !prog(c, s).failed);
+  const wait = [...first, ...wide.filter(s => s.remote)].filter(s => !shown(s) && !prog(c, s).failed);
   const missed = first.filter(s => Date.now() - (prog(c, s).missedAt || 0) < 14 * DAY).map(s => `On ${dayOf(prog(c, s).missedAt)} more than 20 had gone up in ${theCountry(s.place)} since the read before, so some were missed.`);
   return [!places.length && noCountry('Google'), rows.length && `Google’s rules for automated readers do not allow turning the pages of its job search, so each search gives its newest 20 roles only: ${rows.join(', ')}.`,
-    ...emptyWords('Google', c, [...first, ...wide]), wait.length && `Not read yet: ${wait.map(s => s.place).join(', ')}.`, ...missed].filter(Boolean).join(' ');
+    ...emptyWords('Google', c, [...first, ...wide]), wait.length && `Not read yet: ${wait.map(s => s.place || s.name).join(', ')}.`, ...missed].filter(Boolean).join(' ');
 }
 
 export async function googleCareers({ cursor: c = {}, places = [], due = () => [], pause = G_PAUSE, now = Date.now } = {}) {
