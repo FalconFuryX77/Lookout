@@ -273,7 +273,7 @@ Press **F** to open the filter sheet. Every count updates live, and active filte
 
 **Search syntax:** `intern python | go -senior` (a space means AND, `|` means OR, `-` means NOT, and `"quotes"` match an exact phrase).
 
-**Saved views** in the sidebar store any filter combination. A view shows its total, plus a green `+N` for roles posted in the last hour. Turn on its bell to get phone alerts.
+**Saved views** in the sidebar store any filter combination. A view shows its total, plus a green `+N` for roles posted in the last hour. Turn on its bell to get phone alerts. A new profile starts with three; the first, **Software internships**, is for the country you live in once your profile names it ("Germany · software internships", with remote roles open to anyone) and changes with it, until you edit the view yourself.
 
 **Best match** sorting puts roles that fit your profile first, then close calls, then roles set aside (set in **Settings → Profile** and **How roles are chosen**).
 

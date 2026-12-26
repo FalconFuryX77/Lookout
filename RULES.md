@@ -1314,7 +1314,8 @@ Settled by rulings A, B and E, and by a later decision to keep the 0 to 100 matc
 - **Sees:** the switches.
 - **Used in:** Jobs, saved-view bells, agent `search_roles`.
 - **Code today:** `public/filters.mjs` `matches`, `evaluate` (lines 116 to 215); default views in `src/store.mjs` lines 18 to 22. Place (2026-12-11): `placeUnknown`, "Include roles that don't say where they are" under Location, on by default; a view saved before the switch existed that names countries keeps showing only roles that name them, so its bell rings for the same roles.
-- **Status:** **In the app** (2026-12-11: level, work mode, years, place and stage have their "not stated" switches; old filter values are renamed).
+- **The view for your country (2026-12-26):** a new profile starts with "Software internships", which names no country. Once the profile says where the person lives it becomes "<country> · software internships", with that country and remote roles open to anyone, and it changes with the country (`homeView`, `followCountry` in `src/store.mjs`) until the person changes its name or filters; its bell is theirs throughout. A view already saved in someone's copy is never changed. The command list offers the same country, and none while none is set.
+- **Status:** **In the app** (2026-12-11: level, work mode, years, place and stage have their "not stated" switches; old filter values are renamed; 2026-12-26: the view for your country).
 
 #### R-4.6-16 What the agent tools return
 - **For:** a connected agent sees the same facts and outcomes, and nothing that looks like a verdict.

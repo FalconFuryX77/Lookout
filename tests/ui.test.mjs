@@ -1300,6 +1300,18 @@ try {
     await live({ country: '', mayWorkIn: [] }); const nowhere = await lines(); await live({ country: 'India', mayWorkIn: ['Germany'] }); const two = await lines(); await live({ country: 'India', mayWorkIn: [] });
     check('careers sites: with no country in the profile the rows say only the newest roles worldwide are read, and how to change that', nowhere.every(t => /No profile names a country, so only the newest roles worldwide are read, one page of them\. Add the country you live in/.test(t)) && /worldwide 20 of 2,484/.test(nowhere[0]), JSON.stringify(nowhere));
     check('careers sites: a country added to the profile shows in both rows at once as not read yet, with no restart', two.every(t => /Not read yet: Germany\./.test(t)) && /India 20 of 230/.test(two[0]) && /India \(192 roles, /.test(two[1]), JSON.stringify(two));
+    { // the starting view and the command list follow the country (R-4.6-15), in the window too
+      const first = async () => (await api(B, '/api/meta')).data.filterSets[0]; const post = (v, more) => api(B, '/api/filter-sets', { id: v.id, name: v.name, alert: v.alert, filters: v.filters, ...more });
+      const look = async () => {
+        await js(`location.reload(); return 1;`).catch(() => 0); await sleep(1500); await waitFor(`document.querySelectorAll('.vw').length`, 15000);
+        return js(`document.querySelector('#openPalette').click(); await w(300); const t = document.querySelector('#palList').innerText.split('\\n').map(x => x.trim()); document.querySelector('#palBg').classList.add('hidden'); return { t, ask: document.querySelector('#liForm').searches.placeholder, views: [...document.querySelectorAll('.vw')].map(x => x.textContent.replace(/\\s+/g, ' ').trim()) };`);
+      };
+      await live({ country: 'Poland' }); const v1 = await first(), w1 = await look(); await post(v1, { loud: 'low' }); await live({ country: '' }); const v2 = await first(), w2 = await look();
+      check('starting view: it goes with the country set in the profile, also after its bell was changed', v1.name === 'Poland · software internships' && v1.filters.countries.join() === 'Poland,Remote (global)' && v2.name === 'Software internships' && v2.loud === 'low' && !v2.filters.countries?.length && w1.views.some(x => /^Poland · software internships/.test(x)) && w2.views.some(x => /^Software internships/.test(x)), JSON.stringify([v1, v2, w1.views, w2.views]));
+      check('command list: it offers the country the person lives in, and none while none is set', w1.t.includes('Poland') && !w1.t.includes('India') && !w2.t.includes('India') && !w2.t.includes('Poland') && w2.t.includes('Remote only'), JSON.stringify([w1.t.length, w2.t.filter(x => /India|Poland/.test(x))]));
+      await post(v2, { filters: { ...v2.filters, age: '30d' } }); await live({ country: 'India' }); await look(); const v3 = await first();
+      check('starting view: once the person changes its filters it is theirs, and stays as it is', v3.name === 'Software internships' && v3.filters.age === '30d' && !v3.follows, JSON.stringify(v3));
+    }
     await js(`location.hash = '#sources'; return 1;`); await waitFor(`document.querySelector('#srcTable [data-src="microsoft-careers"]')`, 15000);
     const ROW = `const row = id => { const r = document.querySelector('#srcTable [data-src="' + id + '"]')?.closest('tr'); return r && { on: r.querySelector('input').checked, link: r.querySelector('td a')?.getAttribute('href') || '', name: r.querySelector('td a')?.textContent, state: r.querySelector('.state')?.textContent, why: r.querySelector('.state')?.title || '', note: r.querySelector('.src-note')?.textContent || '', inputs: r.querySelectorAll('input,button').length }; };`;
     const cs = await js(`${ROW} return { g: row('google-careers'), m: row('microsoft-careers'), notes: document.querySelectorAll('#srcTable .src-note').length };`);
@@ -1313,13 +1325,13 @@ try {
     check('careers sites: the line stays inside its cell on a wide window and at a phone\'s width, and the page does not scroll sideways', wide.length === 2 && wide.every(Boolean) && slim.length === 2 && slim.every(Boolean) && over <= 0, JSON.stringify([wide, slim, over]));
     await js(`document.querySelector('#srcTable [data-src="google-careers"]').click(); return 1;`); await waitFor(`document.querySelector('#srcTable [data-src="google-careers"]')?.checked === false && !document.querySelector('#srcTable [data-src="google-careers"]').closest('tr').querySelector('.src-note')`, 10000);
     const off = await js(`${ROW} return row('google-careers');`);
-    check('careers sites: switched off, the row says nothing about reading', off?.on === false && off.note === '' && (await api(B, '/api/meta')).data.settings.offSources.includes('google-careers'), JSON.stringify(off));
+    check('careers sites: switched off, the row says Off, and nothing about reading', off?.on === false && off.state === 'Off' && off.note === '' && (await api(B, '/api/meta')).data.settings.offSources.includes('google-careers'), JSON.stringify(off));
     await js(`document.querySelector('#srcTable [data-src="google-careers"]').click(); return 1;`); await sleep(600);
     // the experimental ones: labelled, off, saying nothing about reading, and their row asks as Settings does
     for (const [key, name, link] of [['amazon-careers', 'Amazon careers', /^https:\/\/atoz\.amazon\//], ['apple-careers', 'Apple careers', /^https:\/\/jobs\.apple\.com\//]]) {
       const x = await js(`${ROW} const r = document.querySelector('#srcTable [data-src="${key}"]').closest('tr'); return { ...row('${key}'), tag: r.querySelector('.tag')?.textContent || '' };`);
       const q = await js(`let said = ''; window.confirm = t => { said = t; return false; }; const b = document.querySelector('#srcTable [data-src="${key}"]'); b.click(); await w(600); return (b.checked ? 'ON ' : 'off ') + said.slice(0, 200);`);
-      check(`careers sites: ${name} is labelled experimental and off, and its switch on the Sources screen asks first too`, x?.on === false && x.tag === 'experimental' && x.name === name && link.test(x.link) && x.note === '' && /^off .*(terms|conditions) of use/.test(q) && (await api(B, '/api/meta')).data.settings.experimental[key] === false, JSON.stringify([x, q.slice(0, 90)]));
+      check(`careers sites: ${name} is labelled experimental and says Off, and its switch on the Sources screen asks first too`, x?.on === false && x.state === 'Off' && x.tag === 'experimental' && x.name === name && link.test(x.link) && x.note === '' && /^off .*(terms|conditions) of use/.test(q) && (await api(B, '/api/meta')).data.settings.experimental[key] === false, JSON.stringify([x, q.slice(0, 90)]));
     }
   }
 

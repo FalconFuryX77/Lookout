@@ -9,7 +9,7 @@ import zlib from 'node:zlib';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Store, DEFAULT_FILTER_SETS, MAX_AGE_DAYS } from './src/store.mjs';
+import { Store, DEFAULT_FILTER_SETS, MAX_AGE_DAYS, followCountry, isHomeView } from './src/store.mjs';
 import { JOB_SOURCES, genericListAdapter } from './src/sources.mjs';
 import { harvestBoards, discoverGithubLists, boardInterval, inspectList, boardAllowed, EXPERIMENTAL, WELLFOUND_GAP } from './src/discovery.mjs';
 import { FUNDING_FEEDS, fetchFundingFeed, fetchRecentYc, fetchYcHiring, guessWebsite, parseHeadline } from './src/funding.mjs';
@@ -379,6 +379,8 @@ const allProfiles = () => S.profiles.map(e => e.id === S.activeProfile ? { id: e
 const openProfile = () => allProfiles().find(p => p.open);
 /** The countries the people on this computer live in, then those they may also work in: the careers sites are read for these. */
 const theirCountries = () => { const all = allProfiles().map(p => p.profile || {}); return [...new Set([...all.map(p => countryName(p.country)), ...all.flatMap(p => (p.mayWorkIn || []).map(countryName))].filter(Boolean))]; };
+/** Each profile's starting view follows the country that profile names (R-4.6-24), whoever set it: asked before views are shown or ring. */
+const viewsFollow = () => { for (const p of allProfiles()) if (followCountry(p.open ? S.filterSets : p.entry.filterSets, countryName(p.profile?.country))) store.touch(); };
 // The kinds of work the open profile's fit profile names (How roles are chosen), for the role window's "This is an
 // Operations role" line. Empty when nothing is known (a fit profile built by fixed rules names none).
 function workKinds() {
@@ -466,6 +468,7 @@ const blankProfile = () => cleanProfile({});
 /** The part of a title that says what the job is, for grouping corrections ("senior data engineer ii" reads as "data engineer"). */
 const titlePattern = t => cleanTitle(t).split(/\s*[,|:(\[]\s*|\s+-\s+|\s+\/\s+/)[0].replace(/\b(?:senior|junior|lead|staff|principal|associate|intern|i{1,3}|iv|\d+)\b/g, ' ').replace(/\s+/g, ' ').trim();
 function alertScopes() {
+  viewsFollow();
   // own: that profile's alert settings, so its matches go to its own channel and keep its own quiet hours
   // smart: whether Lookout's own alerts (a Fit by the rules) or the saved views' bells send for this profile; both obey
   // the same rules (src/fit.mjs decideAlerts)
@@ -1598,6 +1601,7 @@ async function route(req, res) {
     return json(res, 200, { total: all.length, page, per, phone: !!S.settings.ntfyTopic, rows });
   }
   if (m === 'GET' && p === '/api/meta') {
+    viewsFollow();
     const { ntfyToken, extKey, deviceKey, githubToken, geminiKey, agentKey, ...settings } = S.settings;
     return json(res, 200, { sourceInfo: await sourcesInfo(), profiles: S.profiles.map(p => ({ id: p.id, label: p.label, active: p.id === S.activeProfile })), settings: { ...settings, profile: publicProfile(settings.profile), hasToken: !!ntfyToken, hasGithubToken: !!githubToken, hasGeminiKey: !!geminiKey, aiModels: GEMINI_MODELS }, scanState: publicScanState(), updates: publicUpdates(), learn: S.settings.learn !== false, filterSets: S.filterSets, tracking: S.tracking, blockedCompanies: S.blockedCompanies, companyAliases: companyAliases(), workKinds: workKinds(), person: personNow(), sources: sourcesMeta(), watch: S.watch, alerts: S.alerts.slice(0, 50), funding: S.funding.slice(0, 300), stats: { jobs: S.jobs.length, companies: Object.keys(S.companies).length, boards: boards().length, funded: Object.values(S.companies).filter(c => fundingInfo(c)).length } });
   }
@@ -1620,6 +1624,8 @@ async function route(req, res) {
     // loud: the view's own step on ntfy's scale ('min', 'low', 'default', 'high', 'max'), or '' for the one in Settings → Phone alerts
     const loud = 'loud' in b ? loudLevel(b.loud) : loudLevel(existing?.loud);
     const rec = { id: existing?.id || `fs-${Date.now().toString(36)}`, name, alert: !!b.alert, channel, loud, filters: renameFilters(b.filters || {}) }; // old field names are stored as today's (D5)
+    // the starting view goes on following the country while only its bell is changed, and when a deleted one is put back
+    if (existing?.follows || b.follows === true) { const f = isHomeView(rec, countryName(S.settings.profile.country)); if (f) rec.follows = true; else if (existing) delete existing.follows; }
     if (existing) Object.assign(existing, rec); else S.filterSets.push(rec);
     store.touch(); await store.save(); return json(res, 200, rec);
   }

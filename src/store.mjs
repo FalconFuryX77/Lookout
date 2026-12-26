@@ -10,7 +10,7 @@ import { bestLink, linkRank } from './root.mjs';
 import { enrich, inferCountry, inferType, relevel, extractSalary, extractPay, extractEmails, cleanSalary, requirementLines, readSkills } from './enrich.mjs';
 import { hash, domainOf, canonicalKey, canonicalUrl, honestPrecision } from './util.mjs';
 import { deepAttributes, titleRulesOut, CS_RULES, setCompanyLean, classify } from './taxonomy.mjs';
-import { renameFilters, renamed } from '../public/filters.mjs';
+import { normalizeFilters, renameFilters, renamed } from '../public/filters.mjs';
 import { openDb } from './db.mjs';
 
 /**
@@ -52,11 +52,26 @@ const CLOSED_KEEP_DAYS = 60;    // how long a role its employer took down is rem
 export const offField = j => j.cs === false || (j.cs === null && !!j.otherWork);
 const isEarly = j => j.type === 'Internship' || j.type === 'Apprenticeship' || j.level === 'Intern' || j.level === 'Entry';
 
+/**
+ * The internships view every new profile starts with: for the country the person lives in (and remote roles open to anyone),
+ * or for everywhere while none is set. It `follows` the country until the person changes the view.
+ */
+export const homeView = country => ({ name: `${country ? `${country} · s` : 'S'}oftware internships`, filters: { stages: ['Internship'], fields: ['Computing'], ...(country ? { countries: [country, 'Remote (global)'] } : {}), age: '7d' } });
+/** Is this view still as Lookout made it for this country? */
+export const isHomeView = (v, country) => { const h = homeView(country); return v.name === h.name && JSON.stringify(normalizeFilters(v.filters)) === JSON.stringify(normalizeFilters(h.filters)); };
+/** Bring the views that follow the person's country up to it. Did any change? */
+export function followCountry(views, country) {
+  let moved = false; for (const v of views || []) if (v.follows && !isHomeView(v, country)) { Object.assign(v, homeView(country)); moved = true; }
+  return moved;
+}
 export const DEFAULT_FILTER_SETS = [
-  { id: 'fs-india-intern', name: 'India · software internships', alert: true, filters: { stages: ['Internship'], fields: ['Computing'], countries: ['India', 'Remote (global)'], age: '7d' } },
+  { id: 'fs-intern', ...homeView(''), alert: true, follows: true },
   { id: 'fs-fresh-early', name: 'Fresh software roles, 0–2 yrs', alert: true, filters: { fields: ['Computing'], stages: ['Internship', 'Apprenticeship', 'Entry'], age: '1h' } },
   { id: 'fs-funded', name: 'Just-funded startups', alert: false, filters: { fundedOnly: true, excludeFields: ['Core Engineering'], expMax: 3, age: '7d' } },
 ];
+
+// What the untouched views of version 1 became, by their ids (saved views are the person's: only those three are replaced).
+const FROM_V1 = [{ id: 'fs-india-intern', ...homeView('India'), alert: true }, ...DEFAULT_FILTER_SETS.slice(1)];
 
 export function emptyState() {
   return {
@@ -64,7 +79,7 @@ export function emptyState() {
     jobs: [],               // deduplicated job records
     companies: {},          // normCompany -> { name, domain, website, funding: [...], yc, founders, contacts, ats }
     funding: [],            // funding news items
-    filterSets: DEFAULT_FILTER_SETS,
+    filterSets: structuredClone(DEFAULT_FILTER_SETS),
     tracking: {},           // jobId -> { status: saved|applied|contacted|interview|rejected|hidden, note, at }
     watch: [],              // user-added ATS boards { id, name, provider, board }
     settings: { ntfyServer: 'https://ntfy.sh', ntfyTopic: '', ntfyToken: '', desktopNotify: true, quietHours: '', scope: 'computing', profile: { name: '', pitch: '', skills: [], link: '' } },
@@ -101,7 +116,7 @@ export class Store {
       this.state = { ...emptyState(), ...saved, settings: { ...emptyState().settings, ...(saved.settings || {}) } };
       // upgrade untouched v1 default sets to the new defaults
       const OLD = ['India internships', 'Fresh early-career roles (last hour)', 'Recently funded startups'];
-      this.state.filterSets = this.state.filterSets.map(fs => OLD.includes(fs.name) ? (DEFAULT_FILTER_SETS.find(d => d.id === fs.id) || fs) : fs);
+      this.state.filterSets = this.state.filterSets.map(fs => OLD.includes(fs.name) ? (structuredClone(FROM_V1.find(d => d.id === fs.id)) || fs) : fs);
     } catch { /* first run */ }
     this.gone = new Set([...(this.loadedSets?.gone || this.state.gone || [])].map(canonicalKey)); delete this.state.gone; // saved links, written as they are now
     if (this.loadedSets?.offScope) this.offScope = new OffScope(this.loadedSets.offScope); // roles in other fields stay skipped after a restart

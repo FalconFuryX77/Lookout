@@ -18,7 +18,7 @@ Written 2026-12-08 from the in-app Guide (Settings → Guide) and the Settings s
 - **Search**: `/` or the search box. **Command bar**: `Ctrl K`.
 - **Quick filters**: Last hour, Today, Funded, Sponsors visa, Remote, Has email.
 - **Filters** (`F`): the full set of role filters.
-- **Saved views**: a named set of filters. Each view can alert your phone.
+- **Saved views**: a named set of filters. Each view can alert your phone. The internships view a new profile starts with follows the country you live in, until you change it.
 - **Sort**: Newest, Best match (fits first, then close calls, then roles set aside).
 - **Outcome and skills**: each role is **Fits**, **Close call** (one open fact, named) or **Set aside** (the stated fact that rules it out, quoted; "Outside India" for a role only in countries where you may not work). On the right, "3 of 6": how many of the skills a posting names are on your profile, technical and general alike. "Names few skills" under three, "Skills not known" when Lookout has under 300 characters of the posting. No 0 to 100 number, and nothing called a chance.
 - **Doubtful listings**: talent pools, general applications and re-posted roles are kept out of the list and counted at the bottom.

@@ -1145,7 +1145,7 @@ function paletteCommands() {
     { g: 'Filter', l: 'New grad: 0–1 years', i: 'sliders', run: () => setFilters({ expMin: null, expMax: 1 }) },
     { g: 'Filter', l: 'I need visa sponsorship', i: 'sliders', run: () => setFilters({ visa: ['Sponsors visa', 'Not stated'] }) },
     { g: 'Filter', l: 'Remote only', i: 'sliders', run: () => setFilters({ workModes: ['Remote'], modeUnknown: false }) },
-    { g: 'Filter', l: 'India', i: 'sliders', run: () => setFilters({ countries: ['India'] }) },
+    ...(countryName(profile().country) ? [{ g: 'Filter', l: countryName(profile().country), i: 'sliders', run: () => setFilters({ countries: [countryName(profile().country)] }) }] : []), // the country the person lives in
     { g: 'Filter', l: 'Posted in the last hour', i: 'sliders', run: () => setFilters({ age: '1h' }) },
     { g: 'Filter', l: 'Recently funded startups', i: 'sliders', run: () => setFilters({ fundedOnly: true }) },
     { g: 'Filter', l: 'Has a contact email', i: 'sliders', run: () => setFilters({ hasContact: true }) },
@@ -1662,7 +1662,7 @@ async function renderSources() {
   $('#discLog').innerHTML = d.log.length ? d.log.map(l => `<li><time>${ago(Date.parse(l.at))}</time><div><span class="k ${l.kind}">${l.kind === 'board' ? 'board' : l.kind === 'source' ? 'new list' : 'retired'}</span>${esc(l.text)} <small>via ${esc(l.via)}</small></div></li>`).join('') : '<li class="log-none"><div class="muted">Discoveries will appear here.</div></li>';
   // sources table
   const yieldOf = id => d.yield.find(y => y.id === id) || { seen: 0, unique: 0 };
-  const srcRows = (S.meta?.sources || []).map(s => { const y = yieldOf(s.id); const pct = y.seen ? Math.round(100 * y.unique / y.seen) : 0; const resting = !s.running && s.rest && Date.parse(s.rest) > Date.now(); const state = s.running ? '<span class="state live">Polling</span>' : resting ? `<span class="state" title="${esc(s.restWhy || '')}">Waiting</span>` : s.ok === false ? `<span class="state bad" title="${esc(s.error || '')}">Error</span>` : s.at ? '<span class="state ok">OK</span>' : '<span class="state">Queued</span>';
+  const srcRows = (S.meta?.sources || []).map(s => { const y = yieldOf(s.id); const pct = y.seen ? Math.round(100 * y.unique / y.seen) : 0; const resting = !s.running && s.rest && Date.parse(s.rest) > Date.now(); const state = s.running ? '<span class="state live">Polling</span>' : s.off ? '<span class="state" title="Switched off: nothing is read from it">Off</span>' : resting ? `<span class="state" title="${esc(s.restWhy || '')}">Waiting</span>` : s.ok === false ? `<span class="state bad" title="${esc(s.error || '')}">Error</span>` : s.at ? '<span class="state ok">OK</span>' : '<span class="state">Queued</span>';
     return `<tr class="${s.off ? 'src-off' : ''}" title="${esc(s.trust || '')}"><td>${s.id === 'ats' || s.kind !== 'jobs' ? '' : `<input type="checkbox" class="switch" data-src="${esc(s.id)}" ${s.off ? '' : 'checked'} title="${s.off ? 'Switched off' : 'Checking'}">`}</td><td>${s.home ? `<a class="u" href="${href(s.home)}" target="_blank" rel="noreferrer">${esc(s.name)}</a>` : esc(s.name)}${s.dynamic ? ' <span class="tag good" title="Lookout found this list on its own">auto</span>' : ''}${s.experimental ? ' <span class="tag warn" title="This site’s terms do not allow automated reading: off unless you switch it on">experimental</span>' : ''}${srcWords(s, resting)}</td><td>${state}</td><td class="mono muted">${s.every >= 3600 ? Math.round(s.every / 3600) + 'h' : s.every >= 60 ? Math.round(s.every / 60) + 'm' : s.every + 's'}</td><td class="mono muted">${s.at ? ago(Date.parse(s.at)) : '—'}</td><td class="num">${s.id === 'ats' || s.id === 'funding' ? fmt(s.totalAdded || s.added || 0) : `<span class="yieldbar"><span style="width:${pct}%"></span></span>${fmt(y.unique)}`}</td></tr>`; }).join('');
   $('#srcTable').innerHTML = `<thead><tr><th style="width:44px">On</th><th>Source</th><th>Status</th><th>Every</th><th>Last check</th><th class="num">Roles found first</th></tr></thead><tbody>${srcRows}</tbody>`;
   $('#watchList').innerHTML = (S.meta?.watch || []).map(w => `<span class="chip"><span class="k">${esc(w.provider)}</span><span class="v">${esc(w.name)}</span><button data-unwatch="${w.id}">${ic('x')}</button></span>`).join('');
@@ -1704,6 +1704,7 @@ function renderSettings() {
     $('#pushWho').innerHTML = `For the profile <b>${esc(open?.label || 'Me')}</b>.${many ? ' Each profile has its own, even while another is open.' : ' Each profile you add gets its own.'}${s.ntfyTopic ? '' : ' <b>No topic is set, so this profile sends nothing to a phone yet.</b>'}${s.profile?.country ? '' : ' Tell Lookout where you live (Profile) to get phone alerts for roles that fit you; a saved view’s bell works without it.'}`; }
   renderLoud();
   if (document.activeElement !== $('#liForm').searches) $('#liForm').searches.value = (s.linkedinSearches || []).map(x => [x.keywords, x.location || 'Worldwide', x.remote ? 'remote' : ''].filter(Boolean).join(' | ')).join('\n');
+  $('#liForm').searches.placeholder = `software engineer intern | ${countryName(s.profile?.country) || 'Worldwide'}`;
   renderLiOff();
   if (!$('#topicIdea').textContent) $('#topicIdea').textContent = 'lookout-' + crypto.getRandomValues(new Uint32Array(2)).reduce((a, n) => a + n.toString(36), '');
   renderProfile(); renderSourcesCard(); renderAccess(); renderReadCard(); renderLearn(); renderAi(); renderChoose(); renderAgent(); renderApplying(); renderYours(); renderAgentChanges(); renderTuning(); renderSetup();
@@ -3598,7 +3599,12 @@ function connect() {
     else if (S.view === 'settings') renderScan();
   });
 }
-async function loadMeta() { S.meta = await api('/api/meta'); setCompanyAliases(S.meta.companyAliases); coIndex = { src: null, map: new Map() }; blockedCache = { src: null, set: new Set() }; renderNav(); renderWho(); if (S.view === 'settings') renderSetup(); syncMentions().then(ok => ok && S.jobs.length && refreshJobs()); }
+async function loadMeta() {
+  const was = S.meta?.filterSets.find(x => x.id === S.activeView && x.follows); S.meta = await api('/api/meta');
+  // the starting view moved to the country just set: what is on screen goes with it, unless its filters were changed there
+  const v = was && S.meta.filterSets.find(x => x.id === was.id); const as = x => JSON.stringify(normalizeFilters(x.filters));
+  if (v && as(v) !== as(was) && as(was) === JSON.stringify(S.filters)) { S.filters = normalizeFilters(v.filters); ls.set('lk2.filters', S.filters); $('#viewTitle').textContent = v.name; if (S.jobs.length) refreshJobs(); }
+  setCompanyAliases(S.meta.companyAliases); coIndex = { src: null, map: new Map() }; blockedCache = { src: null, set: new Set() }; renderNav(); renderWho(); if (S.view === 'settings') renderSetup(); syncMentions().then(ok => ok && S.jobs.length && refreshJobs()); }
 
 async function init() {
   hydrateIcons();
