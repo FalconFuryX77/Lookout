@@ -651,7 +651,7 @@ function layerCtxFor(p) {
 const yrs = yoursService({ S, store, engine, allProfiles, broadcast: (t, x) => { layerMemo.clear(); broadcast(t, x); }, log, ctxFor: p => layerCtxFor(p),
   fitOf: p => engine.ensureFit(p), setFit: (p, set) => { const { fit: next, errors } = editFit(engine.ensureFit(p), { set }); if (errors.length) throw new Error(errors.join('; ')); p.entry.fit = next; store.touch(); } });
 // What each posting states (src/posting.mjs) is read once per role and kept in memory: about 1 ms a role, so after a
-// start the stored roles are read in the background, 200 at a time, before the window or For you asks for them.
+// start the stored roles are read in the background, a few at a time, before the window or For you asks for them.
 // (with keywords or rules on any profile, each posting's own text is made ready for them too: R-4.9-04)
 // What was read is kept between starts (src/readings.mjs), so after the first start this has little left to do.
 let readingsBusy = true; const keepReadings = () => { readingsBusy = store.keepReadings(12); if (readingsBusy) setTimeout(keepReadings, 15); };
