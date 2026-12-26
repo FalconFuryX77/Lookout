@@ -60,6 +60,15 @@ export function renameFilters(f = {}) {
   for (const k of ['visa', 'notVisa']) if (Array.isArray(out[k]) && out[k].includes('Citizens / clearance only')) out[k] = [...new Set(out[k].flatMap(v => (v === 'Citizens / clearance only' ? ['Citizens only', 'US persons only', 'Security clearance'] : [v])))];
   return out;
 }
+// The older reading of a role's place (`country`) knows many countries only as a part of the world. Saved views may still name
+// those three; the filter's list names them only for a role whose place says no more than that.
+const PART_OF_WORLD = { 'Europe (other)': 'Europe, country not named', 'Latin America': 'Latin America, country not named', 'Southeast Asia': 'Southeast Asia, country not named' };
+/** What a role stands under in the Location filter (R-4.1-15): every country its place names, or what is known without one. */
+export const placeNames = j => (j.countries?.length ? j.countries : [PART_OF_WORLD[j.country] || j.country || 'Unknown']);
+const remoteAnywhere = j => j.country === 'Remote (global)' || (j.workMode === 'Remote' && j.country === 'Unknown');
+/** ...and everything it is counted under: with "Remote (global)", and a part of the world when these filters name one (`chosen`). */
+export const placeOptions = (j, chosen = []) => [...new Set([...placeNames(j), ...(remoteAnywhere(j) ? ['Remote (global)'] : []), ...(PART_OF_WORLD[j.country] && chosen.includes(j.country) ? [j.country] : [])])];
+
 export function normalizeFilters(f = {}) {
   const out = { ...EMPTY_FILTERS, ...renameFilters(f) };
   // migrate v1 keys
@@ -216,7 +225,7 @@ function checks(f, ctx) {
   // every country the location names counts (R-4.1-15), not only the first
   // a role that does not say where it is passes while "include roles that don't say where they are" is on (R-4.6-15)
   const placeSaid = j => (j.countries || []).length > 0 || (!!j.country && j.country !== 'Unknown');
-  if (f.countries.length) add('countries', j => f.countries.includes(j.country) || (j.countries || []).some(c => f.countries.includes(c)) || (f.countries.includes('Remote (global)') && j.workMode === 'Remote' && (j.country === 'Remote (global)' || j.country === 'Unknown')) || (!placeSaid(j) && f.placeUnknown));
+  if (f.countries.length) add('countries', j => placeOptions(j, f.countries).some(c => f.countries.includes(c)) || (!placeSaid(j) && f.placeUnknown));
   else if (!f.placeUnknown) add('countries', placeSaid);
   if (f.degrees.length) add('degrees', j => !j.degrees?.length || j.degrees.some(d => f.degrees.includes(d)));
   if (f.payMin !== null) add('pay', j => !j.pay ? f.payUnknown : (j.pay.max ?? j.pay.min) >= f.payMin);
@@ -234,14 +243,14 @@ function checks(f, ctx) {
     const want = f.skills.map(skillKey);
     add('skills', j => { const have = new Set((j.skills || []).map(s => skillKey(skillName(s)))); return f.skillsAll ? want.every(s => have.has(s)) : want.some(s => have.has(s)); });
   }
-  // Excluded options. Single-valued facets drop a role that has the value; multi-valued ones (degree, term,
-  // source) drop it only when every value it has is excluded, since the role is still open to you otherwise.
+  // Excluded options. Single-valued facets drop a role that has the value; multi-valued ones (country,
+  // degree, term, source) drop it only when every value it has is excluded, since the role is still open to you otherwise.
   { const not = k => new Set(f[k] || []);
     if (f.notSpecialties.length) { const x = not('notSpecialties'); add('specialties', j => !x.has(j.specialty)); }
     if (f.notStages.length) { const x = not('notStages'); add('stages', j => !stagesOf(j).some(s => x.has(s))); }
     if (f.notVisa.length) { const x = not('notVisa'); add('visa', j => !x.has(j.visa || 'Not stated')); }
     if (f.notWorkModes.length) { const x = not('notWorkModes'); add('workModes', j => (modeSaid(j) ? !x.has(modeSaid(j)) : f.modeUnknown)); }
-    if (f.notCountries.length) { const x = not('notCountries'); add('countries', j => !x.has(j.country)); }
+    if (f.notCountries.length) { const x = not('notCountries'); add('countries', j => !placeNames(j).every(c => x.has(c)) && !(PART_OF_WORLD[j.country] && x.has(j.country))); }
     if (f.notDegrees.length) { const x = not('notDegrees'); add('degrees', j => !(j.degrees?.length && j.degrees.every(d => x.has(d)))); }
     if (f.notTerms.length) { const x = not('notTerms'); add('terms', j => !(j.terms?.length && j.terms.every(t => x.has(t)))); }
     if (f.notFundStages.length) { const x = not('notFundStages'); add('fundStages', j => !x.has(fundStageOf(j))); }

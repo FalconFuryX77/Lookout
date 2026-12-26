@@ -14,7 +14,7 @@
 // it is rebuilt. The fit profile is built by fixed rules only.
 //
 // No AI judges roles (RULES.md R-4.7-08): a role the rules cannot settle is a Close call, with its open fact named.
-import { FIELDS, matches, renamed, AGENCY } from '../public/filters.mjs';
+import { FIELDS, matches, placeNames, renamed, AGENCY } from '../public/filters.mjs';
 import { outcomeOf, personOf, alertable, RULE_LABEL, skillsOf } from '../public/outcome.mjs';
 import { readPosting } from './posting.mjs';
 import { kindsOf } from '../public/person.mjs';
@@ -305,7 +305,7 @@ export function decideAlerts({ jobs, scopes, outcomeFor, personFor }) {
       if (r.o === 'close' || !computing) continue;           // a bell never pushes a Close call, or a role not surely computing work
       for (const fs of (sc.filterSets || []).filter(f => f.alert)) {
         if (!matches(v, fs.filters, sc.ctx)) continue;
-        const named = (fs.filters?.countries || []).some(c => c === v.country || (v.countries || []).includes(c));
+        const named = (fs.filters?.countries || []).some(c => c === v.country || placeNames(v).includes(c));
         if (r.o === 'aside' && !(named && (r.rules || [r.rule]).every(x => x === 'place'))) continue;
         sets.push({ ...base, name: label(fs.name), channel: fs.channel || '', loud: loud || fs.loud || '', fit: r.o === 'fit', view: fs.name, why: [mine, r.o === 'fit' && !loud ? fitWhy(v) : ''].filter(Boolean).join(' ') });
       }

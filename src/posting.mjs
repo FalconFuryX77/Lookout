@@ -27,7 +27,7 @@
 // }
 // Readers that wait for later work say so beside them (the rule ID they wait for).
 import { COUNTRY_PATTERN, countryName, countryOfWord, mayWorkIn } from './countries.mjs';
-import { inferCountry } from './enrich.mjs';
+import { US_STATES, US_STATE_NAMES, inferCountry } from './enrich.mjs';
 import { LANGUAGES, languageName } from '../public/outcome.mjs';
 import { sectionsOf } from '../public/skills.mjs';
 import { maySponsor } from './taxonomy.mjs';
@@ -68,13 +68,34 @@ const REMOTE_WORD = /\b(?:remote|remotely|work from home|wfh|telecommute|home[- 
 const ANYWHERE_WORD = /\b(?:anywhere|worldwide|world[- ]wide|global(?:ly)?|any country|all countries|international)\b/i;
 const US_WORD = /\bU\.?S\.?A?\b(?![a-z])|\bUnited States\b|\bAmerica\b/;
 const US_REMOTE_STATE = /\b(?:remote|us|usa)\s*[-–,:]\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b/i;
-/** The countries one part of a location names (most name one). */
-function countriesIn(part) {
-  const out = new Set();
+// Georgia is a country and a US state. The country only where the text makes it plain: a Georgian city, "Georgia (country)",
+// "Republic of Georgia", or a place of its own in a list of countries (georgiaAmong). In every other place it is the state.
+const GEORGIA = /\b(?:tbilisi|batumi|kutaisi|rustavi|sakartvelo)\b|\bgeorgia\s*\(\s*(?:the\s+)?(?:country|europe|caucasus)\s*\)|\brepublic of georgia\b/i;
+const bareCountry = t => countryOfWord(String(t).replace(/^\s*remote\s*[-–,:]?\s*/i, '').trim());
+/** Is a bare "Georgia" in this list of places the country? Yes when two others are bare countries too (the United States aside) and none is a US state or city. */
+function georgiaAmong(parts) {
+  const all = parts.map(p => { const names = p.split(/\s*,\s*/).filter(Boolean); return names.every(bareCountry) ? names.map(bareCountry) : null; }); const named = new Set(all.flat().filter(c => c && c !== 'Georgia' && c !== 'United States'));
+  return named.size >= 2 && !parts.some((p, i) => !all[i] && inferCountry(p) === 'United States');
+}
+/**
+ * A city that shares its name with one abroad, by what is written after it: 'us' for one in a US state ("Vienna, VA",
+ * "Dublin, Ohio"), 'own' when the letters are the country's own ("Medellín, CO"), '' for all others, also when a country
+ * follows the letters ("Barcelona, CT, ES").
+ */
+const STATE_AFTER = new RegExp(`^\\s*,\\s*(${US_STATES})\\b(?:\\s*,\\s*([A-Za-z.]{2,})\\b)?`), STATE_NAME_AFTER = new RegExp(`^\\s*,\\s*${US_STATE_NAMES.source.replace(/^\\b/, '')}`, 'i');
+function cityIn(part, m, name) {
+  const next = part.slice(m.index + m[0].length), s = next.match(STATE_AFTER); if (!s) return STATE_NAME_AFTER.test(next) ? 'us' : '';
+  const after = s[2] && countryOfWord(s[2]); if (after && after !== 'United States') return ''; return countryOfWord(s[1]) === name && !after ? 'own' : 'us';
+}
+/** The countries one part of a location names (most name one). `georgia`: a bare "Georgia" in it is the country. */
+function countriesIn(part, georgia = false) {
+  const out = new Set(); let own = false;
+  if (/\bgeorgia\b/i.test(part) ? GEORGIA.test(part) || georgia : GEORGIA.test(part)) { out.add('Georgia'); part = part.replace(/\b(?:republic of )?georgia\b(?:\s*\([^)]*\))?/gi, ' '); }
   const c = inferCountry(part); part = part.replace(/\bnew (?:south wales|mexico)\b/gi, ' '); // states, not the countries in their names
   const named = countryName(c);
   if (named) out.add(named);
-  for (const [name, re] of CITY) if (re.test(part)) out.add(name);
+  for (const [name, re] of CITY) { const m = re.exec(part); if (!m) continue; const how = countryOfWord(m[0]) === name ? '' : cityIn(part, m, name); if (how !== 'us') out.add(name); if (how === 'own') own = true; }
+  if (own && !US_WORD.test(part)) out.delete('United States'); // ("CO" there is Colombia, not Colorado)
   // "Remote (US/Canada)", "Remote - US or UK": every country named in words
   for (const m of part.matchAll(new RegExp(`(?:^|[^a-z])(${COUNTRY_PATTERN})(?![a-z])`, 'gi'))) {
     const w = m[1]; if (/^(?:us|uk)$/i.test(w) && w !== w.toUpperCase()) continue; // "us" in running words is not the US
@@ -91,7 +112,7 @@ function countriesIn(part) {
 export function placesOf(job) {
   const loc = String(job.location || '').trim();
   const parts = loc ? loc.split(/\s*(?:;|\||\s\/\s|\s+or\s+|·|\n)\s*/i).map(s => s.trim()).filter(Boolean) : [];
-  const out = [];
+  const out = [], georgia = /\bgeorgia\b/i.test(loc) && georgiaAmong(parts);
   for (let i = 0; i < parts.length; i++) {
     const t = parts[i];
     // "Gurugram, India · Hybrid", "Israel · Remote": a bare work mode belongs to the place before it
@@ -101,7 +122,7 @@ export function placesOf(job) {
     }
     const r = REMOTE_WORD.test(t) ? 1 : 0;
     const a = r && ANYWHERE_WORD.test(t) && !/\b(?:in|within|from)\s+(?:the\s+)?(?:us|u\.s|usa|united states|uk|canada|europe|eu|india)\b/i.test(t) ? 1 : 0;
-    const cs = countriesIn(t.replace(/\bremote\b/ig, ' '));
+    const cs = countriesIn(t.replace(/\bremote\b/ig, ' '), georgia);
     let g = '';
     if (!cs.length) for (const [re, name] of REGION_RE) if (re.test(t)) { g = name; break; }
     if (cs.length > 1) for (const c of cs) out.push({ t, c, r, a: 0 });

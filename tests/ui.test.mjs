@@ -411,14 +411,14 @@ try {
       const shown = [...document.querySelectorAll('#setScroll > [data-nav]')].filter(x => !x.classList.contains('sx-off')).sort((a, b) => (+a.style.order) - (+b.style.order)).map(x => x.id); c.remove(); return { group: c.dataset.group, last: shown.at(-1) };`);
     check('...a card missing from the map still shows, last in This app, and the console names it', probe.group === 'app' && probe.last === 'sxProbeCard' && pageWarnings.some(x => /"sxProbeCard" is not in SET_CARDS/.test(x)), JSON.stringify([probe, pageWarnings.slice(-2)]));
     // columns: three on a wide window, two below 1,600 px, one below 1,100 px and on a phone; nothing wider than the screen
-    const cols = []; let fits = true;
+    const cols = []; let wide = [];
     for (const [wd, ht] of [[1900, 1000], [1400, 900], [1000, 800], [420, 860]]) {
       await br.send('Emulation.setDeviceMetricsOverride', { width: wd, height: ht, deviceScaleFactor: 1, mobile: wd < 500 }); await sleep(600);
       cols.push(await js(`return getComputedStyle(document.querySelector('#setScroll')).gridTemplateColumns.split(' ').length;`));
-      if (wd === 420) fits = await js(`let ok = true; for (const b of document.querySelectorAll('#setTabs button')) { b.click(); await w(250); const s = document.querySelector('#setScroll'); ok = ok && document.documentElement.scrollWidth <= innerWidth + 1 && s.scrollWidth <= s.clientWidth + 1; } const t = document.querySelector('#setTabs'); return ok && [...t.querySelectorAll('button')].every(b => b.getBoundingClientRect().right <= innerWidth + 1);`);
+      if (wd === 420) wide = await js(`const out = []; const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.split(' ')[0] : ''); for (const b of document.querySelectorAll('#setTabs button')) { b.click(); await w(250); const s = document.querySelector('#setScroll'); if (document.documentElement.scrollWidth <= innerWidth + 1 && s.scrollWidth <= s.clientWidth + 1) continue; const over = [...document.querySelectorAll('body *')].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > innerWidth + 1); out.push([b.dataset.group, document.documentElement.scrollWidth, s.scrollWidth, s.clientWidth, ...over.slice(0, 6).map(e => name(e) + ' ' + Math.round(e.getBoundingClientRect().right))].join(' ')); } for (const b of document.querySelectorAll('#setTabs button')) if (b.getBoundingClientRect().right > innerWidth + 1) out.push('tab ' + b.dataset.group); return out;`);
     }
     await br.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(500);
-    check('the cards are in three columns at 1,900 px, two at 1,400 px, one at 1,000 px and at 420 px; on a phone every group and every tab fits the screen', cols.join() === '3,2,1,1' && fits, `${cols.join()} ${fits}`);
+    check('the cards are in three columns at 1,900 px, two at 1,400 px, one at 1,000 px and at 420 px; on a phone every group and every tab fits the screen', cols.join() === '3,2,1,1' && !wide.length, `${cols.join()} ${JSON.stringify(wide)}`);
     // a link to a card from anywhere (data-to) opens the card's group and scrolls to it
     await js(`location.hash = '#jobs'; return 1;`); await sleep(900);
     const dt = await js(`const a = document.createElement('a'); a.href = '#'; a.dataset.to = 'keysCard'; a.textContent = 'Keyboard'; document.querySelector('#v-jobs').append(a); a.click(); a.remove(); await w(1200);
@@ -1284,6 +1284,10 @@ try {
     await js(`document.querySelector('#chips #clearAll')?.click(); await w(400); document.querySelector('#openFilters').click(); await w(500); document.querySelectorAll('#sheetBody details').forEach(d => d.open = true); return 1;`); await sleep(500);
     const loc = await js(`const i = document.querySelector('#sheetBody input[data-bool="placeUnknown"]'); return { on: i?.checked, text: i?.closest('label')?.textContent.trim() || '' };`);
     check('R-4.6-15: Location has "Include roles that don\'t say where they are", on by default', loc.on === true && loc.text === 'Include roles that don’t say where they are', JSON.stringify(loc));
+    { // Location lists real countries, each with the number of roles it gives (R-4.1-15)
+      const opts = await js(`return [...document.querySelectorAll('#sheetBody [data-list="loc"] .opt')].map(o => [o.dataset.v, Number((o.querySelector('.n')?.textContent || '').replace(/\\D/g, ''))]);`); const real = opts.filter(([v]) => !/^(Unknown|Remote \(global\))$|country not named$/.test(v)); const { COUNTRY_NAMES } = await import('../src/countries.mjs');
+      check('Location lists real countries only, no "Europe (other)", "Latin America" or "Southeast Asia"', real.length >= 2 && real.every(([v]) => COUNTRY_NAMES.includes(v)), JSON.stringify(opts));
+    }
     await js(`document.querySelector('#sheetBody input[data-bool="placeUnknown"]').click(); return 1;`); await sleep(700);
     const chip = await js(`return document.querySelector('#chips')?.textContent || '';`);
     check('R-4.6-15: ...switched off, a chip says only roles that say where they are are shown', /Location stated only/.test(chip), chip.slice(0, 200));
@@ -1298,7 +1302,7 @@ try {
     const profileNow = (await api(B, '/api/meta')).data.settings.profile; const live = p => api(B, '/api/settings', { profile: { ...profileNow, ...p } });
     const lines = async () => { const s = (await api(B, '/api/meta')).data.sources; return ['google-careers', 'microsoft-careers'].map(id => s.find(x => x.id === id)?.note || ''); };
     await live({ country: '', mayWorkIn: [] }); const nowhere = await lines(); await live({ country: 'India', mayWorkIn: ['Germany'] }); const two = await lines(); await live({ country: 'India', mayWorkIn: [] });
-    check('careers sites: with no country in the profile the rows say only the newest roles worldwide are read, and how to change that', nowhere.every(t => /No profile names a country, so only the newest roles worldwide are read, one page of them\. Add the country you live in/.test(t)) && /worldwide 20 of 2,484/.test(nowhere[0]), JSON.stringify(nowhere));
+    check('careers sites: with no country in the profile the rows say only the remote roles are read, and how to change that', nowhere.every(t => /No profile names a country from Lookout’s list, so only (?:Google|Microsoft)’s remote roles are read\. Set the country you live in on your profile/.test(t)) && /remote anywhere 20 of 40/.test(nowhere[0]) && !nowhere.some(t => /India|worldwide/.test(t)), JSON.stringify(nowhere));
     check('careers sites: a country added to the profile shows in both rows at once as not read yet, with no restart', two.every(t => /Not read yet: Germany\./.test(t)) && /India 20 of 230/.test(two[0]) && /India \(192 roles, /.test(two[1]), JSON.stringify(two));
     { // the starting view and the command list follow the country (R-4.6-15), in the window too
       const first = async () => (await api(B, '/api/meta')).data.filterSets[0]; const post = (v, more) => api(B, '/api/filter-sets', { id: v.id, name: v.name, alert: v.alert, filters: v.filters, ...more });

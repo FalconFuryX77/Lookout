@@ -7,7 +7,7 @@ import { qrSvg } from './qr.mjs';
 const linkKind = (u, co) => ['copy', 'site', 'near', 'direct'][Math.max(0, linkRank(u, co))];
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
 import { NOT_KEY, filterWords, mentionsInSummary } from './filters.mjs';
-import { matches, evaluate, freshness, fit, effectiveTime, normalizeFilters, normCo, setCompanyAliases, EMPTY_FILTERS, FIELDS, STAGES, LEVEL_STAGES, stagesOf, VISA, WORK_MODES, DEGREES, FUND_STAGES, AGE_MS } from './filters.mjs';
+import { matches, evaluate, freshness, fit, effectiveTime, normalizeFilters, normCo, placeOptions, setCompanyAliases, EMPTY_FILTERS, FIELDS, STAGES, LEVEL_STAGES, stagesOf, VISA, WORK_MODES, DEGREES, FUND_STAGES, AGE_MS } from './filters.mjs';
 import { outcomeOf, outcomeTag, outcomeLine, orderKey, compareKeys, skillsOf, LANGUAGES, withYours } from './outcome.mjs';
 import { COUNTRY_NAMES, countryName } from './countries.mjs';
 import { roleLine, eduLine, projectLine, entriesFor, yearsOf, spanWords, eduOf, editEntry, EDU_LEVELS, eduLevelValue } from './person.mjs';
@@ -947,8 +947,9 @@ function renderSheet() {
   { const c = open('mode') ? countsFor('workModes', j => WORK_MODES.includes(j.workMode) ? j.workMode : 'Not stated') : new Map();
     parts.push(sec('mode', 'Work mode', [triNames('workModes'), !f.modeUnknown && 'stated only'].filter(Boolean).join(', '), `<div class="opts">${WORK_MODES.map(v => opt('workModes', v, v, c.get(v) || 0, f.workModes.includes(v))).join('')}</div><label class="mini-check"><input type="checkbox" data-bool="modeUnknown" ${f.modeUnknown ? 'checked' : ''}>Include roles that don’t say${open('mode') ? ` <span class="muted">(${fmt(c.get('Not stated') || 0)})</span>` : ''}</label>`)); }
   // location
-  { const c = open('loc') ? countsFor('countries', j => j.country) : new Map();
-    const list = [...c].sort((a, b) => (a[0] === 'Unknown') - (b[0] === 'Unknown') || b[1] - a[1]); for (const x of [...f.countries, ...f.notCountries]) if (!c.has(x)) list.push([x, 0]);
+  { const c = open('loc') ? countsFor('countries', j => placeOptions(j, [...f.countries, ...f.notCountries])) : new Map();
+    // the countries by how many roles they have, then the roles whose place names no country
+    const last = v => (v === 'Unknown' ? 2 : / country not named$/.test(v) ? 1 : 0), list = [...c].sort((a, b) => last(a[0]) - last(b[0]) || b[1] - a[1]); for (const x of [...f.countries, ...f.notCountries]) if (!c.has(x)) list.push([x, 0]);
     parts.push(sec('loc', 'Location', [triNames('countries', x => x === 'Unknown' ? 'not stated' : x), !f.placeUnknown && 'stated only'].filter(Boolean).join(', '), `<input class="fs-search" data-search="loc" placeholder="Filter countries…"><div class="scroll-opts opts" data-list="loc">${list.map(([v, n]) => opt('countries', v, v === 'Unknown' ? 'Location not stated' : v, n, f.countries.includes(v))).join('')}</div><label class="mini-check"><input type="checkbox" data-bool="placeUnknown" ${f.placeUnknown ? 'checked' : ''}>Include roles that don’t say where they are</label>`)); }
   // pay
   { const v = f.payMin ?? 0;

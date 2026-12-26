@@ -134,6 +134,8 @@ const triedAt = (c, l) => prog(c, l).turn || prog(c, l).at || 0;
 /** A country's own two or three letters as Lookout's name for it; one Lookout does not list stays as the letters. */
 const NAME2 = new Intl.DisplayNames(['en'], { type: 'region' }), BY3 = Object.fromEntries(Object.entries(ISO3).map(([name, code]) => [code, name]));
 const byLetters = code => { const s = String(code || '').trim().toUpperCase(); if (/^[A-Z]{3}$/.test(s)) return BY3[s] || s; if (!/^[A-Z]{2}$/.test(s)) return ''; try { return countryName(s) || countryName(NAME2.of(s)) || s; } catch { return s; } };
+/** A country's name as these sites give it, in a field of its own: Georgia is then the country, which its name alone does not say (src/posting.mjs). */
+const said = name => (/^georgia$/i.test(name || '') ? 'Georgia (country)' : name);
 const countriesOf = codes => [...new Set((codes || []).map(byLetters).filter(Boolean))];
 /** Is a role in the country its list was asked for? One whose countries the site does not give is taken at the list's word. */
 const isThere = (countries, l) => !l.place || !countries.length || countries.includes(l.place);
@@ -248,7 +250,7 @@ const seconds = t => (Array.isArray(t) && Number(t[0]) > 0 ? Number(t[0]) : null
 
 /** One role of Google's list as a posting, or null when it lacks its number or title. */
 // ("Quebec, CA": a few places end with the country's two letters, which would be read as a state, so they are written out)
-const googlePlace = l => { const t = String(l?.[0] || '').trim(), cc = l?.[5]; return cc && cc !== 'US' && t.endsWith(`, ${cc}`) ? `${t.slice(0, -2)}${NAME2.of(cc)}` : t; };
+const googlePlace = l => { const t = String(l?.[0] || '').trim(), cc = l?.[5]; return cc && cc !== 'US' && t.endsWith(`, ${cc}`) ? `${t.slice(0, -2)}${NAME2.of(cc)}` : cc === 'GE' ? t.replace(/georgia$/i, said) : t; };
 /**
  * A role's places, the remote ones written "Remote, Poland". The role's text says which they are ("In-office locations: …
  * Remote location(s): …"); so one that can be done at home in Poland is not taken for one open to everybody.
@@ -365,6 +367,7 @@ async function microsoftJson(url) {
 export function microsoftPlace(s = '') {
   const parts = String(s).split(',').map(x => x.trim()).filter(Boolean); const real = parts.filter(x => !/^multiple locations$/i.test(x));
   const asWritten = !countryName(real[0]) && !!countryName(real.at(-1)); // ("Mexico City, México" has its country last already)
+  if (!asWritten && real.length) real[0] = said(real[0]);
   return `${(asWritten ? [...new Set(real)] : [...new Set(real)].reverse()).join(', ')}${real.length && real.length < parts.length ? ' (multiple locations)' : ''}`;
 }
 /** The countries of one of Microsoft's roles: the two letters its places in short end with ("Hyderabad, TS, IN"), or their first words. */
@@ -502,7 +505,7 @@ const amazonPlaces = j => (Array.isArray(j?.locations) ? j.locations : []).map(l
 export function amazonPosting(j) {
   const id = String(j?.id_icims || ''); if (!/^\d{5,}$/.test(id) || !String(j.title || '').trim()) return null;
   const places = amazonPlaces(j);
-  const far = l => l.type === 'VIRTUAL', place = l => [...new Set([far(l) ? 'Remote' : '', l.normalizedCityName || (far(l) ? '' : l.city), l.normalizedStateName, l.normalizedCountryName].filter(Boolean))].join(', ');
+  const far = l => l.type === 'VIRTUAL', place = l => [...new Set([far(l) ? 'Remote' : '', l.normalizedCityName || (far(l) ? '' : l.city), l.normalizedStateName, said(l.normalizedCountryName)].filter(Boolean))].join(', ');
   const part = (head, v) => { const t = htmlToText(v || ''); return t ? `${head}\n${t}` : ''; };
   // the date is a day in words ("December  3, 2026"), read as that day wherever this computer is
   const day = Date.parse(`${String(j.posted_date || '').replace(/\s+/g, ' ').trim()} UTC`);
@@ -582,7 +585,7 @@ export async function appleRole(url) {
   return x;
 }
 // ("Home Office" is Apple's word for a role done from home, in the place it names)
-const applePlaces = (list, far) => [...new Set((list || []).map(l => [...new Set([far ? 'Remote' : '', l?.level === 1 ? '' : l?.city || l?.name, l?.stateProvince, l?.countryName].filter(Boolean))].join(', ')).filter(Boolean))].join('; ');
+const applePlaces = (list, far) => [...new Set((list || []).map(l => [...new Set([far ? 'Remote' : '', l?.level === 1 ? '' : l?.city || l?.name, l?.stateProvince, said(l?.countryName)].filter(Boolean))].join(', ')).filter(Boolean))].join('; ');
 const applePosted = v => { const at = v && !Number.isNaN(Date.parse(v)) ? toIso(v) : null; return { postedAt: at, precision: at ? precisionOf(v) : 'unknown' }; };
 /**
  * One role of Apple's list as a posting (without its text), or null when it lacks its number or title. On the roles Apple
