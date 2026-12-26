@@ -516,6 +516,14 @@ Reading never uses AI. For each fact it gives stated, not stated (or not read), 
 - **Code today:** `src/careers.mjs` `listsFor`, `askable`, `one`, `firstOf`, `isThere`, `emptyWords`.
 - **Status:** **In the app** since 2026-12-26 (not released).
 
+#### R-4.1-24 Many countries at once
+- **For:** the same four careers sites. A profile may name the country it lives in and 20 more, and the pace of each site stays what it is, so the countries take turns.
+- **Decides:** (2026-12-26) whose newest page is read next. (1) A list never read comes first: the country somebody lives in, then the remote roles, then the others. (2) After that the home country has at least every fourth turn (home countries of several profiles share it), the remote roles every sixth but not more often than every three hours, and the others take the rest in order. With up to four countries that is no different from strict turns. (3) Of the pages further down, every other one is the home country's while its list is not read whole. (4) A refusal is the site's and not the country's, so the country asked for keeps its turn, once. Google's other searches (internships, early career, remote anywhere) follow the same order among themselves. The row says in words how often each is read, worked out from the same order.
+- **Measured:** the readers' real code on a clock run ahead by eight days, against made-up sites, 21 countries (Germany, and 20 more in Europe). Newest roles at home, elsewhere, remote; in brackets with strict turns, as it was before. Google: every 2 hours, 13.4 hours, 6 hours (10.5, 10.5, 39). Microsoft, refusing half the requests as it does: 1.5, 10.4, 3.3 (7.1, 7.5, 7.5); the longest single wait there was 30 hours, both ways. Amazon: 1.9, 10.4, 2.8 (7.9, 7.8, 7.9). Apple: 1.8, 10.4, 3.0 (8.1, 7.7, 7.7). As many requests a day as before.
+- **Sees:** "The countries take turns: the newest roles in Germany are read about every 2 hours, those in each of the other 20 countries about every 10 hours, the remote roles about every 3 hours."
+- **Code today:** `src/careers.mjs` `turnsOf`, `furtherOf`, `one`, `waitsOf`, `turnWords`, `wideWords`; `theirHomes` in `server.mjs`.
+- **Status:** **In the app** since 2026-12-26 (not released).
+
 ### 4.2 What a role is
 
 One decision gives the kind of work, and every kind is either computing or not, so a role can never again be "Sales" and computing at once. Computing has three answers: yes, no, unsure. Only rules that read the title may answer no (ruling E).

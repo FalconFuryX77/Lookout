@@ -378,6 +378,8 @@ const ai = makeAi({ config: () => ({ key: S.settings.geminiKey, model: S.setting
 const allProfiles = () => S.profiles.map(e => e.id === S.activeProfile ? { id: e.id, label: e.label, profile: S.settings.profile, own: S.settings, entry: e, open: true } : { id: e.id, label: e.label, profile: e.profile, own: { ...blankOwn(), ...e.own }, entry: e, open: false });
 const openProfile = () => allProfiles().find(p => p.open);
 /** The countries the people on this computer live in, then those they may also work in: the careers sites are read for these. */
+/** The countries somebody on this computer lives in: their lists come ahead of those where someone may also work (src/careers.mjs). */
+const theirHomes = () => [...new Set(allProfiles().map(p => countryName(p.profile?.country)).filter(Boolean))];
 const theirCountries = () => { const all = allProfiles().map(p => p.profile || {}); return [...new Set([...all.map(p => countryName(p.country)), ...all.flatMap(p => (p.mayWorkIn || []).map(countryName))].filter(Boolean))]; };
 /** Each profile's starting view follows the country that profile names (R-4.6-15), whoever set it: asked before views are shown or ring. */
 const viewsFollow = () => { for (const p of allProfiles()) if (followCountry(p.open ? S.filterSets : p.entry.filterSets, countryName(p.profile?.country))) store.touch(); };
@@ -860,7 +862,7 @@ async function runSource(src) {
   const started = Date.now(); const bootstrapping = !st.runs; let idle = false;
   try {
     let postings;
-    try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, places: theirCountries(), known: knownLink,
+    try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, places: theirCountries(), homes: theirHomes(), known: knownLink,
       due: EMPLOYER_SOURCES.has(src.id) ? n => dueChecks(S.jobs, src.id, st.cursor, n, { tracked: id => store.tracked(id) }) : linkedinDue,
       wants: title => !store.skipsTitle(title), host: { 'microsoft-careers': hostNote(MICROSOFT_HOST), 'apple-careers': hostNote(APPLE_HOST) }[src.id] }); }
     catch (e) { if (!e.notModified) throw e; postings = []; } // feed unchanged since last check
@@ -1138,7 +1140,7 @@ async function runInvestors() {
 }
 const publicInvestors = () => INVESTORS.map(v => { const r = S.investors[v.id] || {}; return { id: v.id, name: v.name, page: v.page || v.url, experimental: !!v.experimental, on: investorAllowed(v, S.settings.experimental) && S.settings.discover !== false, at: r.at || null, ok: r.ok !== false, error: r.error || '', companies: r.companies || 0, added: r.added || 0, lastAdded: r.lastAdded || [] }; });
 
-function publicStatus(id) { const { cursor, ...rest } = S.sourceStatus[id] || {}; const note = careersNote(id, cursor, theirCountries(), S.settings.scope === 'computing' ? store.offScope.settledBy(id) : []); return { ...rest, ...(note ? { note } : {}), nextAt: nextAt[id] || null, running: running.has(id) }; }
+function publicStatus(id) { const { cursor, ...rest } = S.sourceStatus[id] || {}; const note = careersNote(id, cursor, theirCountries(), S.settings.scope === 'computing' ? store.offScope.settledBy(id) : [], theirHomes()); return { ...rest, ...(note ? { note } : {}), nextAt: nextAt[id] || null, running: running.has(id) }; }
 
 let scanAllRequested = false;
 async function tick() {
