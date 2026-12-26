@@ -379,7 +379,7 @@ const allProfiles = () => S.profiles.map(e => e.id === S.activeProfile ? { id: e
 const openProfile = () => allProfiles().find(p => p.open);
 /** The countries the people on this computer live in, then those they may also work in: the careers sites are read for these. */
 const theirCountries = () => { const all = allProfiles().map(p => p.profile || {}); return [...new Set([...all.map(p => countryName(p.country)), ...all.flatMap(p => (p.mayWorkIn || []).map(countryName))].filter(Boolean))]; };
-/** Each profile's starting view follows the country that profile names (R-4.6-24), whoever set it: asked before views are shown or ring. */
+/** Each profile's starting view follows the country that profile names (R-4.6-15), whoever set it: asked before views are shown or ring. */
 const viewsFollow = () => { for (const p of allProfiles()) if (followCountry(p.open ? S.filterSets : p.entry.filterSets, countryName(p.profile?.country))) store.touch(); };
 // The kinds of work the open profile's fit profile names (How roles are chosen), for the role window's "This is an
 // Operations role" line. Empty when nothing is known (a fit profile built by fixed rules names none).
@@ -890,6 +890,7 @@ async function runSource(src) {
     if (!sourceAllowed(src.id)) postings.problem = ''; // switched off while it was being read: it stops there, and that is no fault
     Object.assign(st, { ok: !postings.problem, at: postings.idle && st.at ? st.at : new Date().toISOString(), ms: Date.now() - started, fetched: postings.length, added: fresh.length, error: postings.problem || '' });
     if (postings.problem || (postings.restWhy && !postings.idle)) log(`${src.id}: ${postings.problem || postings.restWhy}`);
+    if (postings.failed?.length) log(`${src.id}: could not read ${postings.failed.join('; ')}`); // (one list; the others were read)
     if (postings.length) { st.dataRuns = (st.dataRuns || 0) + 1; st.seen = (st.seen || 0) + postings.length; st.unique = (st.unique || 0) + fresh.length; }
     if (src.dynamic) { const d = S.dynamicSources.find(x => x.id === src.id); if (d && !d.imported && st.dataRuns >= 2 && !st.unique) { d.disabled = true; (S.rejectedRepos ||= []).push(d.repo.toLowerCase()); S.discoveryLog.unshift({ at: new Date().toISOString(), kind: 'retired', text: d.name, via: 'no unique jobs' }); log(`retired ${d.name}: everything it lists is already covered`); } }
     st.runs = (st.runs || 0) + 1; st.totalAdded = (st.totalAdded || 0) + fresh.length;
