@@ -3088,4 +3088,48 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   check('careers sites: Google\'s and Microsoft\'s are sources like the others, on from the start, read every 30 and every 10 minutes, and counted as the employer\'s own word', src('google-careers')?.every === 1800 && src('microsoft-careers')?.every === 600 && C.EMPLOYER_SOURCES.has('google-careers') && C.EMPLOYER_SOURCES.has('microsoft-careers') && C.EMPLOYER_SOURCES.has('ats') && /^https:\/\/www\.google\.com\/about\/careers/.test(src('google-careers').home));
 }
 
+// What was read from each posting is kept between starts (src/readings.mjs): the same answers as reading it again, and
+// never an old answer.
+{
+  const { READ_FROM, readerFiles, roleMark } = await import('../src/readings.mjs'); const { deepAttributes, setVocab } = await import('../src/taxonomy.mjs'); const { readPosting, hasOwnText } = await import('../src/posting.mjs');
+  const { default: path } = await import('node:path'); const { DatabaseSync } = await import('node:sqlite'); const { dir: rdir } = await makeData(); const file = path.join(rdir, 'readings.db');
+  const inFile = () => { const d = new DatabaseSync(file, { readOnly: true }); const r = new Map(d.prepare('SELECT id, v FROM role').all().map(x => [x.id, x.v])); d.close(); return r; };
+  const answers = j => { const x = structuredClone(j); return JSON.stringify([deepAttributes(x), readPosting(Object.assign(x, deepAttributes(x)))]); }; // read again, from nothing kept
+  const shown = j => JSON.stringify([Object.fromEntries(Object.keys(deepAttributes(j)).map(k => [k, j[k]])), readPosting(j)]);
+  const open = async () => { const s = new Store(rdir); const log0 = console.log; console.log = () => { }; try { await s.load(); } finally { console.log = log0; } return s; };
+  const more = [{ title: 'Software Engineer Intern', description: 'You must be a U.S. citizen. 2+ years of Python. Graduating in 2027. We do not sponsor visas. Fluent German required. GPA of 3.5. ' + 'We build things together. '.repeat(20), location: 'Berlin, Germany; Remote', salary: '$40/hour', type: 'Internship' }, { title: 'Sales Engineer', description: '', location: '' }];
+  try {
+    const a = await open(); for (const [i, m] of more.entries()) a.ingest({ source: 'ats', company: `Readings ${i}`, url: `https://boards.greenhouse.io/readings/jobs/${880000 + i}`, postedAt: new Date().toISOString(), precision: 'minute', ...m });
+    // 1. everything a reader looks at is in the mark, or is an answer that follows from it
+    const seen = new Set(), facts = new Set(); const watch = j => new Proxy(j, { get: (t, k) => { if (typeof k === 'string') seen.add(k); return t[k]; }, ownKeys: t => { seen.add('every field'); return Reflect.ownKeys(t); } });
+    let empty = 0; for (const j of a.state.jobs) { const x = structuredClone(j); const f = deepAttributes(watch(x)); for (const [k, v] of Object.entries(f)) { facts.add(k); if (v === undefined) empty++; } readPosting(watch(Object.assign(x, f))); }
+    const missed = [...seen].filter(k => !READ_FROM.includes(k) && !facts.has(k));
+    check('kept readings: every field of a role the readers look at is in its mark, so no change to a role goes unseen', !missed.length && !empty && seen.size > 12, missed.join(', ') || `${seen.size} fields`);
+    const base = a.state.jobs.find(j => j.company === 'Readings 0'); const m0 = roleMark(base); const unseen = READ_FROM.filter(k => roleMark({ ...base, [k]: k === 'skills' ? [] : k === 'remote' ? !base.remote : `${base[k]}x` }) === m0);
+    check('kept readings: a change to any one of those fields changes the mark', !unseen.length && roleMark({ ...base, notes: 'x', url: 'y' }) === m0, unseen.join(', '));
+    check('kept readings: whether a posting has its own text is answered the same without reading it', a.state.jobs.every(j => hasOwnText(structuredClone(j)) === (readPosting(j).rd === 1)));
+    // 2. a second start takes them from the file, with the same answers
+    a.touch(); await a.save(); while (a.keepReadings(1000)); await a.close(); const n = a.state.jobs.length;
+    check('kept readings: every stored role is written to data/readings.db', inFile().size === n, `${inFile().size} of ${n}`);
+    const b = await open(); const bad = b.state.jobs.filter(j => shown(j) !== answers(j));
+    check('kept readings: at the next start no posting is read again, and every answer is the one a new reading gives', b.readings.fresh.size === 0 && b.readings.due.size === 0 && b.state.jobs.length === n && !bad.length, `${b.readings.fresh.size} read again, ${bad.length} differ`);
+    // 3. a role that changed is read again; one that left goes
+    const j1 = b.state.jobs.find(j => j.company === 'Readings 0'), j2 = b.state.jobs.find(j => j.company === 'Readings 1'); const was = inFile().get(j1.id);
+    j1.description = j1.description.replace('2+ years', '7+ years'); b.closeJob(j2); b.touch(); await b.save(); while (b.keepReadings(1000)); const f2 = inFile();
+    check('kept readings: when a role\'s text changes its answers are written again, and a role that left the list leaves the file', f2.get(j1.id) !== was && /"yearsMin":7/.test(f2.get(j1.id)) && !f2.has(j2.id) && f2.size === n - 1); await b.close();
+    // 4. changed while Lookout was closed (a restored backup, another version): only that role is read again
+    { const d = new DatabaseSync(path.join(rdir, 'lookout.db')); const r = d.prepare("SELECT v FROM item WHERE t = 'jobs' AND id = ?").get(j1.id); d.prepare("UPDATE item SET v = ? WHERE t = 'jobs' AND id = ?").run(r.v.replace('7+ years', '4+ years'), j1.id); d.close(); }
+    const c = await open(); check('kept readings: a role changed outside is read again at the start, and only that one', c.readings.fresh.size === 1 && c.byId.get(j1.id).yearsMin === 4 && c.state.jobs.every(j => shown(j) === answers(j)), `${c.readings.fresh.size} read again`);
+    // 5. other word lists: nothing kept counts any more
+    while (c.keepReadings(1000)); const before = inFile(); setVocab({ notComputing: ['software engineer intern'] }); c.relabel({ why: 'vocab', log: () => { } }); const none = inFile().size; while (c.keepReadings(1000));
+    check('kept readings: new word lists empty the file, and every role is read with them', none === 0 && inFile().size === before.size && c.state.jobs.every(j => shown(j) === answers(j)), `${none}, ${inFile().size}`);
+    await c.close(); setVocab({}); const e = await open(); check('kept readings: a start with other word lists than the file was written with reads every role again', e.readings.fresh.size === e.state.jobs.length && e.state.jobs.every(j => shown(j) === answers(j))); await e.close();
+    // 6. a damaged or missing file costs a slower start, nothing else
+    for (const x of ['-wal', '-shm']) fs.rmSync(file + x, { force: true }); fs.writeFileSync(file, 'not a database at all '.repeat(500)); const g = await open(); const read = g.readings?.fresh.size; while (g.keepReadings(1000)); const again = g.state.jobs.every(j => shown(j) === answers(j)); await g.close();
+    check('kept readings: a damaged file is made again', read === g.state.jobs.length && again && inFile().size === g.state.jobs.length, String(read));
+    // 7. what the readers are made of is followed by their imports, so a change to any of those files starts the file anew
+    const made = readerFiles().map(f => path.basename(f)); check('kept readings: the version covers every file the readers use', ['taxonomy.mjs', 'posting.mjs', 'kind.mjs', 'enrich.mjs', 'skills.mjs', 'countries.mjs', 'outcome.mjs', 'filters.mjs', 'yours.mjs'].every(f => made.includes(f)), made.join(' '));
+  } finally { setVocab({}); await removeDir(rdir); }
+}
+
 process.exitCode = done() ? 1 : 0;

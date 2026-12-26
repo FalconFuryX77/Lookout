@@ -12,6 +12,7 @@ import { hash, domainOf, canonicalKey, canonicalUrl, honestPrecision } from './u
 import { deepAttributes, titleRulesOut, CS_RULES, setCompanyLean, classify } from './taxonomy.mjs';
 import { normalizeFilters, renameFilters, renamed } from '../public/filters.mjs';
 import { openDb } from './db.mjs';
+import { openReadings } from './readings.mjs';
 
 /**
  * Links of roles set aside as not computing work (R-4.2-12), each with the title and company it had, so a role set
@@ -204,7 +205,9 @@ export class Store {
       if (n) console.log(`store: the pay of ${n} roles was read again, from the pay part of the posting only`);
       this.state.payRules = 1; this.dirty = true;
     }
+    if (this.db) this.readings = this.db.beside = await openReadings(this.dir); // what each posting said when it was last read; closed with the database
     this.relabel({ why: 'load' });
+    this.readings?.settled(new Set(this.byId.keys()));
     if (this.state.levelRules !== 2) { // R-4.1-10: "Not stated" instead of a guessed "Mid"; "lead" alone is Senior
       let n = 0; for (const j of this.state.jobs) { const was = j.level; relevel(j); if (j.level !== was) n++; }
       if (n) console.log(`store: the level of ${n} roles was read again (a level nothing states is now "not stated", not "Mid")`);
@@ -224,9 +227,10 @@ export class Store {
     // the company's other roles, as the title rules read them (R-4.2-10): stored roles and the titles set aside
     setCompanyLean([...st.jobs, ...[...this.offScope.entries()].filter(([, x]) => x?.t).map(([, x]) => ({ title: x.t, company: x.c }))]);
     let changed = 0, across = 0;
+    if (why !== 'load') this.readings?.renew();
     for (const j of st.jobs) {
       const was = `${j.specialty}|${j.cs}`; const wasCs = j.cs;
-      Object.assign(j, deepAttributes(j));
+      if (this.readings) this.readings.read(j); else Object.assign(j, deepAttributes(j)); // read again only where something it was read from changed
       if (`${j.specialty}|${j.cs}` !== was && j.specialty !== undefined) changed++;
       if ((wasCs === true) !== (j.cs === true) && wasCs !== undefined) across++;
     }
@@ -367,7 +371,7 @@ export class Store {
     if (!this.dirty) return; this.dirty = false;
     if (this.db) {
       this.state.closedRoles = [...this.closed.values()];
-      try { this.db.save(this.state, { gone: this.gone, offScope: this.offScope.rows() }); } catch (e) { this.dirty = true; throw e; } finally { delete this.state.closedRoles; }
+      try { this.db.save(this.state, { gone: this.gone, offScope: this.offScope.rows() }, (id, gone) => this.readings?.changed(id, gone)); } catch (e) { this.dirty = true; throw e; } finally { delete this.state.closedRoles; }
       if (this.migrating) { this.migrating = false; try { await fs.rename(this.file, this.file + '.migrated'); console.log('store: moved db.json into lookout.db (the old file is kept as db.json.migrated)'); } catch { } }
       return;
     }
@@ -383,7 +387,9 @@ export class Store {
   touch() { this.dirty = true; }
   /** A consistent copy of everything in one file, for backing up or moving to another computer. */
   async backup(file) { if (this.db) { await this.save(); return this.db.backupTo(file); } this.touch(); await this.save(); await fs.copyFile(this.file, file); return file; }
-  async close() { this.touch(); await this.save(); this.db?.close(); }
+  /** Bring the kept readings (src/readings.mjs) up to the roles as they are saved, for at most `ms`. Is there more to do? */
+  keepReadings(ms) { try { return this.readings?.step(this.byId, ms) || false; } catch (e) { console.log('readings: not kept', e.message); this.readings.close(); this.readings = null; return false; } }
+  async close() { this.touch(); await this.save(); this.keepReadings(500); this.db?.close(); }
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit(type, data) { for (const fn of this.listeners) try { fn(type, data); } catch { } }
 

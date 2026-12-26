@@ -649,8 +649,10 @@ const yrs = yoursService({ S, store, engine, allProfiles, broadcast: (t, x) => {
 // What each posting states (src/posting.mjs) is read once per role and kept in memory: about 1 ms a role, so after a
 // start the stored roles are read in the background, 200 at a time, before the window or For you asks for them.
 // (with keywords or rules on any profile, each posting's own text is made ready for them too: R-4.9-04)
+// What was read is kept between starts (src/readings.mjs), so after the first start this has little left to do.
+let readingsBusy = true; const keepReadings = () => { readingsBusy = store.keepReadings(12); if (readingsBusy) setTimeout(keepReadings, 15); };
 { let i = 0; const words = () => S.profiles.some(e => e.yours && (e.yours.also?.length || e.yours.never?.length || e.yours.rules?.length)); let text = null;
-  const warm = () => { text ??= words(); const end = Math.min(S.jobs.length, i + 200); for (; i < end; i++) { try { readPosting(S.jobs[i]); if (text) textOf(S.jobs[i]); } catch { } } if (i < S.jobs.length) setImmediate(warm); };
+  const warm = () => { text ??= words(); const end = performance.now() + 25; for (; i < S.jobs.length && performance.now() < end; i++) { try { readPosting(S.jobs[i]); if (text) textOf(S.jobs[i]); } catch { } } if (i < S.jobs.length) setImmediate(warm); else keepReadings(); };
   setTimeout(warm, 500); }
 setInterval(() => { try { const ids = new Set(S.jobs.map(j => j.id)); agent.prune(ids, id => store.tracked(id)); } catch (e) { log('prune failed', e.message); } }, 10 * 60e3);
 
@@ -1374,7 +1376,7 @@ if (S.rootPass !== 1 && !OFFLINE) setTimeout(async () => {
   log(`root: checked ${list.length} stored roles, folded ${before - S.jobs.length} re-posts, marked ${S.jobs.filter(j => j.middleman).length}`);
 }, 15000);
 if (!OFFLINE) { setInterval(tick, 3000); tick(); } // test mode: nothing is polled
-setInterval(() => { store.prune(); if (S.discoveryLog.length > 500) S.discoveryLog.length = 500; S.httpValidators = exportHttpValidators(); store.save().catch(e => log('save failed', e.message)); }, 15e3);
+setInterval(() => { store.prune(); if (S.discoveryLog.length > 500) S.discoveryLog.length = 500; S.httpValidators = exportHttpValidators(); store.save().then(() => { if (!readingsBusy) keepReadings(); }).catch(e => log('save failed', e.message)); }, 15e3);
 setInterval(() => { for (const res of sse) res.write('event: ping\ndata: {}\n\n'); }, 25e3); // heartbeat the page can see
 
 // ---------------------------------------------------------------- For you (the window and the agent)
@@ -1581,6 +1583,8 @@ async function route(req, res) {
     res.write('retry: 3000\n\n'); sse.add(res); req.on('close', () => sse.delete(res)); return;
   }
   if (m === 'GET' && p === '/api/jobs') {
+    // the first start of a new version has every posting still to read: other questions are answered in between
+    for (let i = 0, t = performance.now(); i < S.jobs.length; i++) { readPosting(S.jobs[i]); if (performance.now() - t > 40) { await new Promise(r => setImmediate(r)); t = performance.now(); } }
     const body = `{"jobs":[${S.jobs.map(slimJson).join(',')}],"now":${Date.now()}}`;
     if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
       const gz = await new Promise((ok, bad) => zlib.gzip(body, { level: 1 }, (e, b) => e ? bad(e) : ok(b)));

@@ -448,11 +448,16 @@ export function programmeOf(job) {
   return null;
 }
 const memo = new WeakMap();
+const memoKey = job => `${String(job.description || '').length}|${job.title}|${job.location}|${job.visa}|${job.yearsMin}|${job.yearsSure}|${(job.skills || []).length}|${job.workMode}`;
+const memoOf = job => { const hit = memo.get(job); return hit && hit.key === memoKey(job) ? hit.pf : null; };
+/** The facts of a role read at an earlier start (src/readings.mjs), so it is not read again while it stays as it is. */
+export const rememberPosting = (job, pf) => { memo.set(job, { key: memoKey(job), pf }); };
+/** Does Lookout hold the posting's own text (R-4.1-02)? The same answer as readPosting(job).rd, without reading the rest. */
+export const hasOwnText = job => { const pf = memoOf(job); return pf ? pf.rd === 1 : ownTextLength(job) >= TEXT_READ; };
 /** Every fact above for one role, read once per posting text (the window asks for it for every role). */
 export function readPosting(job) {
+  const known = memoOf(job); if (known) return known;
   const d = String(job.description || '');
-  const key = `${d.length}|${job.title}|${job.location}|${job.visa}|${job.yearsMin}|${job.yearsSure}|${(job.skills || []).length}|${job.workMode}`;
-  const hit = memo.get(job); if (hit && hit.key === key) return hit.pf;
   const pf = {};
   if (ownTextLength(job) >= TEXT_READ) pf.rd = 1;
   const pl = placesOf(job); if (pl.length) pf.pl = pl;
@@ -482,7 +487,7 @@ export function readPosting(job) {
   if (job.visa === 'Sponsors visa') pf.sp = 1;
   else if (maySponsor(d)) pf.msp = 1; // "may sponsor in some cases" (R-4.5-05): a check for the person
   if (RELOCATION.test(d)) pf.rl = 1;
-  memo.set(job, { key, pf });
+  rememberPosting(job, pf);
   return pf;
 }
 export { mayWorkIn };

@@ -97,8 +97,8 @@ class SqliteStore {
     state.jobs.sort((a, b) => String(b.postedAt || b.firstSeen || '').localeCompare(String(a.postedAt || a.firstSeen || ''))); // newest first
     return { state, sets };
   }
-  /** Write what changed since the last save. `sets` maps a set's name to its Set. Returns rows written or removed. */
-  save(state, sets = {}) {
+  /** Write what changed since the last save. `sets` maps a set's name to its Set; `onRole(id, gone)` is told of each role written or removed. Returns rows written or removed. */
+  save(state, sets = {}, onRole = null) {
     let n = 0;
     this.db.exec('BEGIN');
     try {
@@ -114,13 +114,13 @@ class SqliteStore {
         for (const [id, x] of items) {
           if (!id) continue; const key = `${t}:${id}`; keys.add(key);
           const d = itemKey(t, x);
-          if (this.seen.get(key) !== d) { this.q.itemPut.run(t, String(id), JSON.stringify(x)); this.seen.set(key, d); n++; }
+          if (this.seen.get(key) !== d) { this.q.itemPut.run(t, String(id), JSON.stringify(x)); this.seen.set(key, d); n++; if (t === 'jobs') onRole?.(id, false); }
         }
       }
       for (const key of [...this.seen.keys()]) {
         if (keys.has(key)) continue;
         const i = key.indexOf(':'); const t = key.slice(0, i), id = key.slice(i + 1);
-        if (t === 'kv') this.q.kvDel.run(id); else this.q.itemDel.run(t, id);
+        if (t === 'kv') this.q.kvDel.run(id); else this.q.itemDel.run(t, id); if (t === 'jobs') onRole?.(id, true);
         this.seen.delete(key); n++;
       }
       for (const s of SETS) {
@@ -136,5 +136,5 @@ class SqliteStore {
   }
   /** A consistent copy of everything, for a backup, while Lookout keeps running. */
   backupTo(file) { try { fs.rmSync(file, { force: true }); } catch { } this.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`); return file; }
-  close() { try { this.db.close(); } catch { } }
+  close() { this.beside?.close(); try { this.db.close(); } catch { } }
 }

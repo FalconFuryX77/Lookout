@@ -294,7 +294,7 @@ Lookout never sends email for you, and never uses data brokers or breach data.
 
 ## Memory and storage
 
-Everything lives in **`data/lookout.db`**, a SQLite database (SQLite is built into Node.js, so nothing is installed for it). Every 15 seconds Lookout writes only what changed: a role, a board, a setting. Close Lookout or reboot, and it picks up exactly where it left off. A `db.json` from an earlier version is moved into the database on first start and kept beside it as `db.json.migrated`.
+Everything lives in **`data/lookout.db`**, a SQLite database (SQLite is built into Node.js, so nothing is installed for it). Every 15 seconds Lookout writes only what changed: a role, a board, a setting. Close Lookout or reboot, and it picks up exactly where it left off. Beside it, `data/readings.db` holds what Lookout read from each posting, so a start does not read them all again (about 30 MB for 34,000 roles). It holds nothing that is not worked out from `lookout.db`: it is left out of backups, and if you delete it, or install a new version, Lookout makes it again, and that one start takes longer. A `db.json` from an earlier version is moved into the database on first start and kept beside it as `db.json.migrated`.
 
 | Remembered | Details |
 |---|---|

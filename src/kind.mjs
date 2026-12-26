@@ -244,7 +244,12 @@ export function setCompanyLean(roles = []) {
   }
   companyLean = m; return m;
 }
-const leanOf = company => companyLean.get(coKey(company));
+// how much of a company's settled work is computing: 2 (85% or more of 5 or more roles), 1 (80% or more), else 0
+const leaning = l => (!l || l.n < 5 ? 0 : l.yes / l.n >= 0.85 ? 2 : l.yes / l.n >= 0.8 ? 1 : 0);
+/** What a company's other roles say about one more role there: all that classify takes from them. */
+export const companyLeaning = company => leaning(companyLean.get(coKey(company)));
+/** The vocabulary in use now, as text: two that read every title the same way are the same text. */
+export const vocabWords = () => JSON.stringify(Object.entries(VOCAB).map(([k, l]) => [k, l.map(v => [v.word, v.kind])]));
 
 // ---------------------------------------------------------------- the decision
 const KIND_WORDS = { 'HR / Recruiting': 'recruiting', 'Customer Success': 'customer success', 'Biotech / Life Sciences': 'health or life sciences', Other: 'AI training or data', 'Civil / Construction': 'civil or construction', 'Hardware / Electrical': 'hardware or electrical', 'Chemical / Materials': 'chemical or materials', Product: 'product management', Research: 'scientific research' };
@@ -383,12 +388,12 @@ export function classify(job = {}) {
   // Rule E: business words with a desk or boss noun, unless the posting asks for 3 or more strong skills
   if (d?.open && cls !== 'eng' && NOT_LEAN.test(t) && ev.strong < 3) return no(leanKind(t), 'business-words');
   // Rules F, G and H: only toward computing
-  const lean = leanOf(job.company);
+  const lean = companyLeaning(job.company);
   const textSays = postingLines(text) || postingBalance(text);
   if (d?.presales) {
     if (textSays === 'computing') return yes('Solutions & Pre-sales', 'posting', 'The posting is about software work.');
     if (ev.strong >= 2) return yes('Solutions & Pre-sales', 'skills', `The posting asks for ${ev.strong} programming or infrastructure skills.`);
-    if (lean && lean.n >= 5 && lean.yes / lean.n >= 0.8) return yes('Solutions & Pre-sales', 'company', 'A pre-sales role at a company whose other roles are software roles.');
+    if (lean >= 1) return yes('Solutions & Pre-sales', 'company', 'A pre-sales role at a company whose other roles are software roles.');
     return out('Solutions & Pre-sales', null, 'unsure', PRESALES_WHY);
   }
   const primary = d?.primary || t;
@@ -396,7 +401,7 @@ export function classify(job = {}) {
   if (textSays === 'computing') return yes(guess, 'posting', 'The posting is about software work.');
   const need = cls === 'eng' ? 2 : 3;
   if (ev.strong >= need && ev.strong > ev.making * 2) return yes(guess, 'skills', `The posting asks for ${ev.strong} programming or infrastructure skills.`);
-  if (lean && lean.n >= 5 && lean.yes / lean.n >= 0.85 && cls === 'eng') return yes(guess, 'company', 'An engineering role at a company whose other roles are software roles.');
+  if (lean === 2 && cls === 'eng') return yes(guess, 'company', 'An engineering role at a company whose other roles are software roles.');
   return out(guess, null, 'unsure', UNSURE_WHY);
 }
 /**

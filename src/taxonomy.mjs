@@ -2,8 +2,8 @@
 // experience, visa sponsorship, work mode, degree, normalized pay and internship term.
 import { FIELDS } from '../public/filters.mjs';
 import { sectionsOf } from '../public/skills.mjs';
-import { classify, FIELD_OF, CS_RULES, COMPUTING_KINDS, titleRulesOut, setVocab, addComputingWords, setCompanyLean, cleanTitle } from './kind.mjs';
-export { FIELDS, FIELD_OF, CS_RULES, titleRulesOut, setVocab, addComputingWords, setCompanyLean, classify, cleanTitle };
+import { classify, FIELD_OF, CS_RULES, COMPUTING_KINDS, titleRulesOut, setVocab, addComputingWords, setCompanyLean, companyLeaning, vocabWords, cleanTitle } from './kind.mjs';
+export { FIELDS, FIELD_OF, CS_RULES, titleRulesOut, setVocab, addComputingWords, setCompanyLean, companyLeaning, vocabWords, classify, cleanTitle };
 /** Every computing kind (public/filters.mjs FIELDS.Computing). */
 export const COMPUTING_SPECIALTIES = COMPUTING_KINDS;
 /** The kind of work a title (and posting text) names. */

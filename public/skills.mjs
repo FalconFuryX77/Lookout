@@ -109,6 +109,8 @@ export function addSkillWords(list = []) {
   if (n) { buildIndex(); cache.clear(); }
   return n;
 }
+/** Every skill word known now (built in, from the vocabulary, from tuning reviews), as text: two that know the same are the same text. */
+export const skillWords = () => JSON.stringify([[...BY_NAME].map(([k, v]) => `${k}|${v?.name}|${v?.group}`).sort(), SKILL_INDEX.map(s => `${s.name}|${s.group}|${s.re}`).sort()]);
 /** The words that are skills only in some places (R-4.1-04), for the tuning review's "ambiguous" changes. */
 export const AMBIGUOUS_SKILLS = () => [...WORD_SKILLS];
 /** The groups a new skill may join. */

@@ -15,7 +15,7 @@
 // reading (YC's pages and Wellfound are left out; see what the routes below cover), except Apple's careers site while the
 // person has that experimental source switched on (`allowed`).
 import { getText, htmlToText } from './util.mjs';
-import { readPosting, TEXT_READ } from './posting.mjs';
+import { readPosting, hasOwnText, TEXT_READ } from './posting.mjs';
 import { APPLE_HOST, MICROSOFT_HOST, appleDetail, appleRole, microsoftApi, microsoftDetail } from './careers.mjs';
 import { mayWorkIn, REGIONS } from '../public/countries.mjs';
 
@@ -108,7 +108,7 @@ export function textFrom(provider, d) {
 
 // ---------------------------------------------------------------- which roles, in what order
 /** Does this role still lack its posting's text (under 300 characters of its own)? */
-export const lacksText = job => !readPosting(job).rd;
+export const lacksText = job => !hasOwnText(job);
 const isEarly = j => j.type === 'Internship' || j.type === 'Apprenticeship' || j.level === 'Intern' || j.level === 'Entry';
 /** 0 in or near a country the person may work in, 1 not known (or no country on the profile), 2 only elsewhere. */
 export function placeRank(job, work = []) {

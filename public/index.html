@@ -489,7 +489,7 @@
         </div>
         <div class="card form" id="dataCard" data-nav="Your data">
           <div class="card-h"><h3>Your data</h3><span class="muted" id="dataSummary"></span></div>
-          <p class="fine" style="margin-top:0">Everything Lookout knows lives in one file on this computer: <code id="dataFile">data/lookout.db</code>. Nothing is kept anywhere else.</p>
+          <p class="fine" style="margin-top:0">Everything Lookout knows lives in one file on this computer: <code id="dataFile">data/lookout.db</code>. Nothing is kept anywhere else, except <code>readings.db</code> beside it: what was read from each posting, so that Lookout starts faster. It can be deleted at any time.</p>
           <div class="list-row"><div><b>Back up everything</b><span>Roles, pipeline, notes, profiles, boards and settings in one file. <button type="button" class="link sx-gl" data-guide="Your data and what leaves this computer">Moving to another computer</button></span></div><a class="btn sm" id="backupBtn" href="/api/backup" download>Download</a></div>
           <div class="list-row"><div><b>Share only your boards and lists</b><span>A small file for a friend, with no roles, notes or settings in it.</span></div><button type="button" class="btn sm" id="dataShare">Open</button></div>
           <div class="list-row"><div><b>Companies' reputations</b><span id="repDataN">What was looked up about companies, with the pages it came from. Kept in the backup too.</span></div><button type="button" class="btn sm ghost danger" data-clear="reputation" title="Remove everything looked up about companies' reputations, in one click. Can be undone.">Clear</button></div>
