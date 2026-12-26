@@ -35,7 +35,9 @@ import { maySponsor } from './taxonomy.mjs';
 export const TEXT_READ = 300;
 const clip = (s, n = 160) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
 // sentences, not cut after "U.S." or an initial
-const sentences = text => String(text || '').slice(0, 12000).split(/(?<=[.!?;])(?<!\b[A-Z]\.)(?<!\be\.g\.)(?<!\bi\.e\.)\s+|\n+|\s•\s/).map(s => s.trim()).filter(Boolean);
+const sentencesNow = text => String(text || '').slice(0, 12000).split(/(?<=[.!?;])(?<!\b[A-Z]\.)(?<!\be\.g\.)(?<!\bi\.e\.)\s+|\n+|\s•\s/).map(s => s.trim()).filter(Boolean);
+const cutMemo = new Map(); // the readers below cut the same lines one after another
+function sentences(text) { let r = cutMemo.get(text); if (!r) { r = sentencesNow(text); if (cutMemo.size > 400) cutMemo.clear(); cutMemo.set(text, r); } return r; }
 
 // ---------------------------------------------------------------- places (R-4.1-15, for the location field)
 // regions a posting may name instead of countries (public/countries.mjs REGIONS says which countries each holds)

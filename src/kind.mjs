@@ -189,6 +189,7 @@ export function setVocab(v = {}) {
     }
     VOCAB[k] = out;
   }
+  withVocab = null;
   return { added, dropped: [...twice], refused };
 }
 /** The older way in: words that mark a title as computing work (kept for callers and tests). */
@@ -234,11 +235,12 @@ let companyLean = new Map(); // company key -> { n, yes }: its roles settled by 
 const coKey = c => String(c || '').toLowerCase().replace(/\b(inc|llc|ltd|corp|co|gmbh|pvt|limited)\b\.?/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 /** Set the lean from a list of { company, title } (every role the store holds, and the titles it set aside). */
 export function setCompanyLean(roles = []) {
-  const m = new Map();
+  const m = new Map(), says = new Map(), keys = new Map(); // (the same titles and companies come many times: each is read once)
   for (const r of roles) {
-    const k = coKey(r.company); if (!k) continue;
-    const d = byTitle(cleanTitle(r.title)); if (!d || !TITLE_STEPS.has(d.step)) continue;
-    const l = m.get(k) || { n: 0, yes: 0 }; l.n++; if (d.cs === true) l.yes++; m.set(k, l);
+    let k = keys.get(r.company); if (k === undefined) keys.set(r.company, k = coKey(r.company)); if (!k) continue;
+    let cs = says.get(r.title); if (cs === undefined) { const d = byTitle(cleanTitle(r.title)); says.set(r.title, cs = !d || !TITLE_STEPS.has(d.step) ? 'open' : d.cs === true); }
+    if (cs === 'open') continue;
+    const l = m.get(k) || { n: 0, yes: 0 }; l.n++; if (cs) l.yes++; m.set(k, l);
   }
   companyLean = m; return m;
 }
@@ -251,21 +253,26 @@ const TITLE_STEPS = new Set(['profession', 'domain', 'title', 'title-word', 'qua
 const out = (kind, cs, step, why) => ({ kind, field: FIELD_OF[kind] || 'Other', cs, step, why });
 const yes = (kind, step, why = 'The title names computing work.') => out(kind, true, step, why);
 const no = (kind, step, why) => out(kind, false, step, why || (step === 'domain' || step === 'qualifier-domain' ? `The title names ${kindWords(kind)} work.` : `The job is ${kindWords(kind)} work.`));
-const lastIndex = (re, s) => { let i = -1; const g = new RegExp(re.source, 'g'); for (const m of s.matchAll(g)) i = m.index; return i; };
+// (the same pattern with the flag that finds every match, made once: making it for each title took longer than using it)
+const GLOBAL = new WeakMap();
+const lastMatch = (re, s) => { let g = GLOBAL.get(re); if (!g) GLOBAL.set(re, g = new RegExp(re.source, 'g')); g.lastIndex = 0; let last = null; for (let m; (m = g.exec(s));) { last = m; if (!m[0]) g.lastIndex++; } return last; };
+const lastIndex = (re, s) => lastMatch(re, s)?.index ?? -1;
 const findKind = (list, s) => { let best = null; for (const [k, re] of list) { const i = lastIndex(re, s); if (i >= 0 && (!best || i > best.i)) best = { k, i }; } return best; };
 const firstKind = (list, s) => { for (const [k, re] of list) if (re.test(s)) return k; return null; };
-const physicalList = () => [...PHYSICAL, ...VOCAB.physical.map(v => [v.kind, v.re])];
-const professionList = () => [...PROFESSION, ...PROFESSION_MORE, ...VOCAB.notComputing.map(v => [v.kind, v.re])];
+let withVocab = null; // with the vocabulary's words; made again when it changes (setVocab)
+const allLists = () => (withVocab ||= { physical: [...PHYSICAL, ...VOCAB.physical.map(v => [v.kind, v.re])], profession: [...PROFESSION, ...PROFESSION_MORE, ...VOCAB.notComputing.map(v => [v.kind, v.re])] });
+const physicalList = () => allLists().physical;
+const professionList = () => allLists().profession;
 function refine(kind, t) {
   if (kind !== 'Software Engineering') return kind;
   for (const v of VOCAB.refine) if (v.re.test(t)) return v.kind;
   for (const [k, re] of SPECIFIC) if (re.test(t)) return k;
   return kind;
 }
+const HEADISH = new RegExp(`${ENG_HEAD.source}|${DESK_HEAD.source}|${BOSS_HEAD.source}|\\b(recruit\\w*|nurse|accountant|designer|writer|technician|operator|coordinator|representative|executive|assistant|agent|contributor|partner|strategist|advisor|investigator)\\b`);
 function pickPrimary(t) {
   // the first part that carries a job noun is the job; a leading company or programme name is skipped
   const parts = t.split(/\s*[,|:(\[\]@)]\s*|\s+-\s+|\s+\/\s+|\s+for\s+|\s+at\s+/).map(s => s.trim()).filter(Boolean);
-  const HEADISH = new RegExp(`${ENG_HEAD.source}|${DESK_HEAD.source}|${BOSS_HEAD.source}|\\b(recruit\\w*|nurse|accountant|designer|writer|technician|operator|coordinator|representative|executive|assistant|agent|contributor|partner|strategist|advisor|investigator)\\b`);
   const i = parts.findIndex(p => HEADISH.test(p));
   if (i < 0) return { primary: parts[0] || t, rest: parts.slice(1).join(' , ') };
   return { primary: parts[i], rest: [...parts.slice(0, i), ...parts.slice(i + 1)].join(' , ') };
@@ -284,15 +291,15 @@ function byTitle(t) {
   const { primary, rest } = pickPrimary(t);
   const cls = headClass(primary);
   const sureP = firstKind(SURE, primary);
-  const sureM = sureP ? [...primary.matchAll(new RegExp(SURE.find(x => x[0] === sureP)[1].source, 'g'))].pop() : null;
+  const sureM = sureP ? lastMatch(SURE.find(x => x[0] === sureP)[1], primary) : null;
   const surePos = sureM ? sureM.index : -1, sureEnd = sureM ? sureM.index + sureM[0].length : -1;
   // Rule A: another profession (a computing job noun after it, or containing it, wins: "Sales Software Engineer";
   // a profession phrase containing the computing word wins: "Business Developer")
   for (const [k, re] of professionList()) {
-    const i = lastIndex(re, primary); if (i < 0) continue;
+    const pm = lastMatch(re, primary); if (!pm) continue; const i = pm.index;
     if (k === 'Product' && TECH_PM.test(t)) return yes('Technical Program / Product', 'title', 'The title names technical product or programme work.');
     if (k === 'Operations' && /cutover|transformation/.test(primary) && /\b(sap|erp|oracle|salesforce|servicenow|workday|it|cloud|data migration)\b/.test(t)) return yes('Tech Consulting', 'title', 'The title names an IT system rollout.');
-    const pm = [...primary.matchAll(new RegExp(re.source, 'g'))].pop(); const pEnd = pm.index + pm[0].length;
+    const pEnd = i + pm[0].length;
     const profContainsSure = sureP && surePos >= i && sureEnd <= pEnd;
     if (sureP && !profContainsSure && (surePos > i || (surePos <= i && i < sureEnd))) break;
     // the computing job noun comes first and the profession word only names its domain: "Data Analyst, Supply Chain &

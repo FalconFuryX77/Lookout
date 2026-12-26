@@ -174,12 +174,15 @@ const lineSplit = text => String(text || '').split(/\n|(?:\s•\s)/).map(l => l.
  * 'role'). A line under a required or role heading that says it is a plus is 'optional' for that line. With no
  * headings at all, every line is 'role'. [{ line, kind }]
  */
-const secMemo = new Map(); // the same posting is cut several times in a row (skills, years, work mode, degree...)
+// the same posting is cut several times in a row (skills, years, work mode, degree...), with its company's name or without.
+// Kept by the text itself and then the company: one long key of both had to be made and read through on every call.
+const secMemo = new Map();
 export function sectionsOf(text = '', { company = '' } = {}) {
-  const key = `${company}\u0001${text}`; const hit = secMemo.get(key); if (hit) return hit;
+  let by = secMemo.get(text); const hit = by?.get(company); if (hit) return hit;
   const r = sectionsNow(text, company);
-  if (secMemo.size > 64) secMemo.delete(secMemo.keys().next().value);
-  secMemo.set(key, r); return r;
+  if (!by) { if (secMemo.size > 64) secMemo.delete(secMemo.keys().next().value); secMemo.set(text, by = new Map()); }
+  if (by.size > 8) by.clear(); // (one text at many companies: an agency's)
+  by.set(company, r); return r;
 }
 function sectionsNow(text, company) {
   const lines = lineSplit(text); const out = []; let kind = 'unknown'; let any = false;
