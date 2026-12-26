@@ -246,9 +246,9 @@ export class FitEngine {
     p.entry.fit = buildFit({ profile: p.profile || {}, prev: p.entry.fit, full, now: this.now() }); this.onChange();
     return p.entry.fit;
   }
-  /** The outcome of one role for one profile, now (public/outcome.mjs). */
-  judgeNow(p, job) {
-    const P = this.personFor(p); const base = outcomeOf(job, job.pf || readPosting(job), P);
+  /** The outcome of one role for one profile, now (public/outcome.mjs). For many roles in a row, give the person's facts (personFor) once. */
+  judgeNow(p, job, P = this.personFor(p)) {
+    const base = outcomeOf(job, job.pf || readPosting(job), P);
     const hits = this.hitsFor(p, job, base, P); return hits ? applyLayer(base, hits, P) : base;
   }
   count(pid, fn) { const d = dayKey(this.now()); const day = (this.S.fitCounts[d] ||= {}); fn(day[pid] ||= { seen: 0, passed: 0, rules: {}, alerts: 0 }); const days = Object.keys(this.S.fitCounts).sort(); for (const k of days.slice(0, Math.max(0, days.length - 30))) delete this.S.fitCounts[k]; this.onChange(); }

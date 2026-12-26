@@ -3179,4 +3179,17 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   } finally { await removeDir(sdir); }
 }
 
+// Plain search instead of a pattern per company, and tests made once for many roles.
+{
+  const { companyIn } = await import('../public/skills.mjs'); const { matcher, companyKey, setCompanyAliases, companyAliases } = await import('../public/filters.mjs');
+  const ends = '(?![a-z0-9\\u00c0-\\u024f])', pattern = c => { const s = `(?:^|[^a-z0-9\\u00c0-\\u024f])${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${ends}`; return { test: l => new RegExp(s, 'i').test(l), out: l => l.replace(new RegExp(s, 'gi'), ' ') }; };
+  const bits = ['Acme', 'acme', 'ACME', ' ', '.', 'A&', 'a&', '\u00df', '\u1e9e', '\u0131', 'i', 'I', '\u0130', '\u017f', 's', 'S', '\u00e9', '\u00c9', '\u0253', '\u0181', '\u00b5', '\u212a', 'k', '\u{10428}', '\u{10400}', '\u{1f600}', '\ufb01', '\u0149', '-', '1', '\u01c6', '\u01c5', '\u03a3', '\u03c2', '\n', 'x']; let seed = 7; const r = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n; const word = n => Array.from({ length: 1 + r(n) }, () => bits[r(bits.length)]).join('');
+  let wrong = '', found = 0; for (let i = 0; i < 4000 && !wrong; i++) { const name = word(3); const co = companyIn(name); if (!co) continue; const kept = name.replace(/\b(inc|llc|ltd|limited|corp|corporation|co|gmbh|labs?|technologies|technology|ai|plc|pvt|sa|ag|bv|group|holdings)\b\.?/gi, ' ').replace(/[^\p{L}\p{N}&.+ -]/gu, ' ').replace(/\s+/g, ' ').trim(); const p = pattern(kept); for (let k = 0; k < 3; k++) { const l = word(5) + (r(2) ? ' ' : '') + name + (r(2) ? name.toUpperCase() : ' ') + word(3) + (r(2) ? name.toLowerCase() : name); if (p.test(l)) found++; if (co.test(l) !== p.test(l) || co.out(l) !== p.out(l)) wrong = JSON.stringify([name, l]); } }
+  check('a company\'s name is found in a line by plain search exactly as a pattern would find it, also with odd letters', !wrong && found > 500, wrong || `${found} found`);
+  // For you and the counts ask this of every stored role itself, without making the window's view of it first
+  const seen = new Set(); const watch = new Proxy({ id: 'a', company: 'Made-up', url: 'x' }, { get: (t, k) => { if (typeof k === 'string') seen.add(k); return t[k]; } }); for (const f of [{}, { showDoubtful: true }]) matcher(f, { tracking: {}, blocked: new Set(['other']), mentions: () => false })(watch);
+  check('with no filter set, only fields a stored role has are looked at', [...seen].every(k => ['id', 'company', 'closedAt', 'doubt', 'middleman'].includes(k)) && seen.size >= 4, [...seen].join(', '));
+  const had = companyAliases(); const k0 = companyKey('Bramble Labs'); setCompanyAliases({ bramblelabs: 'bramble' }); const k1 = companyKey('Bramble Labs'); setCompanyAliases(had); check('a company\'s key follows a new proof that two names are one company', k0 === 'bramblelabs' && k1 === 'bramble' && companyKey('Bramble Labs') === 'bramblelabs' && companyKey(null) === '' && companyKey(undefined) === '');
+}
+
 process.exitCode = done() ? 1 : 0;

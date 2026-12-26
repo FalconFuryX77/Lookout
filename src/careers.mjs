@@ -714,7 +714,7 @@ export async function appleCareers({ cursor: c = {}, places = [], homes = [], kn
 export function careersNote(source, c, places = [], leftOut = [], homes = []) {
   const say = { 'google-careers': googleNote, 'microsoft-careers': microsoftNote, 'amazon-careers': amazonNote, 'apple-careers': appleNote }[source];
   if (!say || !c?.pass && !c?.lists && !c?.count) return ''; // (nothing read yet)
-  carryOver(c); return say(c, places, leftOut.map(u => ID_OF[source](`https://${u}`)).filter(id => Date.now() - (c.seen?.[id] || 0) < 3 * DAY).length, homes); // (left out, and shown by the site lately)
+  carryOver(c); return say(c, places, (typeof leftOut === 'function' ? leftOut() : leftOut).map(u => ID_OF[source](`https://${u}`)).filter(id => Date.now() - (c.seen?.[id] || 0) < 3 * DAY).length, homes); // (left out, and shown by the site lately)
 }
 
 // ---------------------------------------------------------------- roles their employer took down

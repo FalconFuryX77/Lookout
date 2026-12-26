@@ -22,7 +22,7 @@ import { APPLE_HOST, EMPLOYER_SOURCES, EXPERIMENTAL_CAREERS, MICROSOFT_HOST, car
 import { LINKEDIN_ALERT_MAX_MIN, checkPosting, linkedinId } from './src/linkedin.mjs';
 import { readDoc, parseResume, SKILL_BOUND } from './src/resume.mjs';
 import { entriesFor } from './public/person.mjs';
-import { matches, effectiveTime, fundStageOf, normCo, mentionsIn, fit, renameFilters, companyAliases, AGENCY } from './public/filters.mjs';
+import { matches, matcher, effectiveTime, fundStageOf, normCo, mentionsIn, fit, renameFilters, companyAliases, AGENCY } from './public/filters.mjs';
 import { enrich, inferType, readSkills } from './src/enrich.mjs';
 import { normCompany, cleanCompany } from './src/dedupe.mjs';
 import { outreachPrompt } from './public/outreach.mjs';
@@ -597,14 +597,14 @@ function view(job) {
   if (!v.pf.rd && !job.closedAt && job.cs !== false && S.settings.textPause !== true && textDue(job.textFetch) && textRoute(job, { boardOf: textBoardOf, allowed: textAllowed })) v.textWait = true;
   return v;
 }
-// The window's list, one cached JSON row per role, rebuilt only when the role or its company changes, so the whole
+// The window's list, one cached JSON row per role (kept as the bytes that are sent), rebuilt only when the role or its company changes, so the whole
 // list (tens of thousands of roles) can be handed over without redoing every row each time.
 const slimRows = new Map();
 function slimJson(j) {
   const c = store.company(j.company);
   const k = `${j.title}|${(j.sources || []).length}|${j.applyUrl}|${j.doubt?.level}|${j.closedAt}|${j.cs}|${(j.emails || []).length}|${(j.skills || []).length}|${j.postedAt}|${j.specialty}|${j.middleman ? 1 : 0}|${(c?.funding || []).length}|${c?.ycRecent}|${c?.contacts?.emails?.length}|${c?.teamSize}|${c?.website}|${c?.domain}|${(j.description || '').length}|${j.location}|${j.visa}|${j.yearsMin}|${j.workMode}|${(j.terms || []).join()}`;
   const hit = slimRows.get(j.id); if (hit && hit.k === k) return hit.s;
-  const s = JSON.stringify(slim(j)); slimRows.set(j.id, { k, s }); return s;
+  const s = Buffer.from(JSON.stringify(slim(j))); slimRows.set(j.id, { k, s }); return s;
 }
 setInterval(() => { if (slimRows.size > S.jobs.length * 1.3 + 500) { const ids = new Set(S.jobs.map(j => j.id)); for (const id of slimRows.keys()) if (!ids.has(id)) slimRows.delete(id); } }, 10 * 60e3);
 function slim(j) {
@@ -1142,7 +1142,7 @@ async function runInvestors() {
 }
 const publicInvestors = () => INVESTORS.map(v => { const r = S.investors[v.id] || {}; return { id: v.id, name: v.name, page: v.page || v.url, experimental: !!v.experimental, on: investorAllowed(v, S.settings.experimental) && S.settings.discover !== false, at: r.at || null, ok: r.ok !== false, error: r.error || '', companies: r.companies || 0, added: r.added || 0, lastAdded: r.lastAdded || [] }; });
 
-function publicStatus(id) { const { cursor, ...rest } = S.sourceStatus[id] || {}; const note = careersNote(id, cursor, theirCountries(), S.settings.scope === 'computing' ? store.offScope.settledBy(id) : [], theirHomes()); return { ...rest, ...(note ? { note } : {}), nextAt: nextAt[id] || null, running: running.has(id) }; }
+function publicStatus(id) { const { cursor, ...rest } = S.sourceStatus[id] || {}; const note = careersNote(id, cursor, theirCountries(), () => (S.settings.scope === 'computing' ? store.offScope.settledBy(id) : []), theirHomes()); return { ...rest, ...(note ? { note } : {}), nextAt: nextAt[id] || null, running: running.has(id) }; }
 
 let scanAllRequested = false;
 async function tick() {
@@ -1387,12 +1387,16 @@ function followedCos() { return new Set(S.watch.flatMap(w => [normCo(w.name), no
  * seen in the last 7 days that the lists would show otherwise; [] for any other role. The counts in Settings ("What
  * this set aside this week") and the list each count opens both come from here, so they always agree. A role with two
  * reasons counts on both (R-4.5-22).
+ * `open` is what asideOpen made for this pass.
  */
-function asideNow(j, r, ctx, weekAgo) {
+const asideOpen = ctx => ({ ctx: { ...ctx, tracking: {} }, plain: null, doubtful: null });
+function asideNow(j, r, open, weekAgo) {
   if (Date.parse(j.firstSeen || 0) < weekAgo) return [];
   const rules = r.o === 'aside' ? r.rules : r.o === 'closed' ? [r.rule] : [];
-  if (!rules.length || !matches(view(j), { showDoubtful: rules.includes('doubt') }, { ...ctx, tracking: {} })) return [];
-  return rules;
+  if (!rules.length) return [];
+  // with no filter set, only fields every stored role has are looked at, so no view of it has to be made (a test watches this)
+  const test = rules.includes('doubt') ? (open.doubtful ||= matcher({ showDoubtful: true }, open.ctx)) : (open.plain ||= matcher({}, open.ctx));
+  return test(j) ? rules : [];
 }
 // What the banner at the top of For you says for each profile fact a rule needed and did not have (R-4.5-21)
 const NEED_SAID = { country: 'Add the country you live in', gradYear: 'Add your graduation year', years: 'Add your years of work', degree: 'Add your highest degree', grade: 'Add your grade (CGPA, GPA or percentage) to your degree in Education' };
@@ -1410,11 +1414,12 @@ function forYouList(op, rule = '') {
   // first, then (with "All roles") their other computing roles at the person's level, each with its reason. Roles that
   // are not open never come back here.
   const fol = rule ? new Set() : followedCos(); const follow = []; const followShow = engine.ensureFit(op).followRoles === 'fits' ? 'fits' : 'all';
-  const LEVEL_RULES = new Set(['years', 'senior', 'overqualified']);
+  const LEVEL_RULES = new Set(['years', 'senior', 'overqualified']); const listed = matcher({}, ctx), open = asideOpen(ctx); // (see asideNow)
+  const P = engine.personFor(op);
   for (const j of S.jobs) {
-    const r = engine.judgeNow(op, j);
-    if (rule) { if (asideNow(j, r, ctx, weekAgo).includes(rule)) all.push({ j, r }); continue; }
-    if (!matches(view(j), {}, ctx)) continue; onFile++;
+    const r = engine.judgeNow(op, j, P);
+    if (rule) { if (asideNow(j, r, open, weekAgo).includes(rule)) all.push({ j, r }); continue; }
+    if (!listed(j)) continue; onFile++;
     by[r.o === 'close' && r.notSettled ? 'notSettled' : r.o]++;
     for (const n of r.need) need[n] = (need[n] || 0) + 1;
     const st = tr[j.id]?.status; const done = !!st && st !== 'saved';
@@ -1585,8 +1590,10 @@ async function route(req, res) {
   if (m === 'GET' && p === '/api/jobs') {
     // the first start of a new version has every posting still to read: other questions are answered in between
     for (let i = 0, t = performance.now(); i < S.jobs.length; i++) { readPosting(S.jobs[i]); if (performance.now() - t > 40) { await new Promise(r => setImmediate(r)); t = performance.now(); } }
-    const body = `{"jobs":[${S.jobs.map(slimJson).join(',')}],"now":${Date.now()}}`;
-    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    const parts = [Buffer.from('{"jobs":[')], comma = Buffer.from(','); for (const j of S.jobs) { if (parts.length > 1) parts.push(comma); parts.push(slimJson(j)); } parts.push(Buffer.from(`],"now":${Date.now()}}`));
+    const body = Buffer.concat(parts);
+    // made smaller for a phone; on this computer that would only take longer than sending it as it is
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '') && !isLocalReq(req)) {
       const gz = await new Promise((ok, bad) => zlib.gzip(body, { level: 1 }, (e, b) => e ? bad(e) : ok(b)));
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-encoding': 'gzip', 'cache-control': 'no-store' }); return res.end(gz);
     }
@@ -2054,7 +2061,7 @@ async function route(req, res) {
     const sum = blank(); for (const d of out) { sum.seen += d.seen; sum.passed += d.passed; sum.alerts += d.alerts; for (const [r, n] of Object.entries(d.rules)) sum.rules[r] = (sum.rules[r] || 0) + n; }
     // what each rule sets aside now, with the settings as they are now, among roles first seen in the last 7 days: the
     // same count the list behind each number shows; a role with two reasons counts on both, and `distinct` once
-    const now = {}; let distinct = 0; { const ctx = ctxFor(); const weekAgo = Date.now() - 7 * 864e5; for (const j of S.jobs) { const rs = asideNow(j, engine.judgeNow(op, j), ctx, weekAgo); if (rs.some(x => x !== 'closed' && x !== 'doubt')) distinct++; for (const r of rs) now[r] = (now[r] || 0) + 1; } }
+    const now = {}; let distinct = 0; { const open = asideOpen(ctxFor()), P = engine.personFor(op); const weekAgo = Date.now() - 7 * 864e5; for (const j of S.jobs) { if (Date.parse(j.firstSeen || 0) < weekAgo) continue; const rs = asideNow(j, engine.judgeNow(op, j, P), open, weekAgo); if (rs.some(x => x !== 'closed' && x !== 'doubt')) distinct++; for (const r of rs) now[r] = (now[r] || 0) + 1; } }
     return json(res, 200, { profile: op.id, days: out, today: said, total: sum, now, distinct, ruleSaid: RULE_SAID, rules: [...RULES, ['keyword', 'Your keywords (Never show)'], ['yours', 'Your rules']], notOpen: NOT_OPEN });
   }
   if (m === 'GET' && p === '/api/fit/foryou') {

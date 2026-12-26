@@ -451,10 +451,10 @@ export function programmeOf(job) {
   return null;
 }
 const memo = new WeakMap();
-const memoKey = job => `${String(job.description || '').length}|${job.title}|${job.location}|${job.visa}|${job.yearsMin}|${job.yearsSure}|${(job.skills || []).length}|${job.workMode}`;
-const memoOf = job => { const hit = memo.get(job); return hit && hit.key === memoKey(job) ? hit.pf : null; };
+/** What was read from this role, while the fields it hangs on are the same (the text by its length, the skills by their number). */
+const memoOf = job => { const m = memo.get(job); return m && m.n === String(job.description || '').length && m.title === job.title && m.location === job.location && m.visa === job.visa && m.min === job.yearsMin && m.sure === job.yearsSure && m.skills === (job.skills || []).length && m.mode === job.workMode ? m.pf : null; };
 /** The facts of a role read at an earlier start (src/readings.mjs), so it is not read again while it stays as it is. */
-export const rememberPosting = (job, pf) => { memo.set(job, { key: memoKey(job), pf }); };
+export const rememberPosting = (job, pf) => { memo.set(job, { n: String(job.description || '').length, title: job.title, location: job.location, visa: job.visa, min: job.yearsMin, sure: job.yearsSure, skills: (job.skills || []).length, mode: job.workMode, pf }); };
 /** Does Lookout hold the posting's own text (R-4.1-02)? The same answer as readPosting(job).rd, without reading the rest. */
 export const hasOwnText = job => { const pf = memoOf(job); return pf ? pf.rd === 1 : ownTextLength(job) >= TEXT_READ; };
 /** Every fact above for one role, read once per posting text (the window asks for it for every role). */

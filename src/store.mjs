@@ -37,7 +37,7 @@ export class OffScope {
   /** [link, { t, c } | null] for every link. */
   entries() { return this.m.entries(); }
   /** The links of roles this source's own category settled. */
-  settledBy(source) { return [...this.m].filter(([, x]) => x?.by === source).map(([u]) => u); }
+  settledBy(source) { const out = []; for (const [u, x] of this.m) if (x?.by === source) out.push(u); return out; }
   /** Keep only the newest n links. */
   trim(n) { let over = this.m.size - n; for (const u of this.m.keys()) { if (over-- <= 0) break; this.delete(u); } }
   /** Every row, as it is saved. */

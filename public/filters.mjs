@@ -177,13 +177,14 @@ export function companyWords(name) {
 }
 let COMPANY_ALIAS = new Map();
 /** Proven joins of a name with a descriptor word to the name without it ({ variantKey: baseKey }), from the store. */
-export function setCompanyAliases(map) { COMPANY_ALIAS = new Map(Object.entries(map || {}).filter(([a, b]) => typeof b === 'string' && b && a !== b)); }
+export function setCompanyAliases(map) { keyMemo.clear(); COMPANY_ALIAS = new Map(Object.entries(map || {}).filter(([a, b]) => typeof b === 'string' && b && a !== b)); }
 export const companyAliases = () => Object.fromEntries(COMPANY_ALIAS);
+const keyMemo = new Map(); // name -> its key: a few thousand names, asked for on every screen and with every role
 /** The one company key (R-4.3-04). */
 export function companyKey(name) {
-  const k = companyWords(name).join('');
-  if (!k) return String(name ?? '').toLowerCase().trim();
-  return COMPANY_ALIAS.get(k) || k;
+  const had = keyMemo.get(name); if (had !== undefined) return had;
+  const k = companyWords(name).join(''); const key = k ? COMPANY_ALIAS.get(k) || k : String(name ?? '').toLowerCase().trim();
+  if (keyMemo.size > 50000) keyMemo.clear(); keyMemo.set(name, key); return key;
 }
 // (normCo is the name the window and the server used for the block list before; it is the same key now, R-4.3-10)
 export const normCo = s => companyKey(s);
@@ -280,10 +281,9 @@ function checks(f, ctx) {
   return out;
 }
 
-export function matches(job, f, ctx = {}) {
-  for (const [, test] of checks(normalizeFilters(f), ctx)) if (!test(job)) return false;
-  return true;
-}
+/** The test these filters make, to ask about many roles: matcher(f, ctx)(job). */
+export function matcher(f, ctx = {}) { const tests = checks(normalizeFilters(f), ctx).map(x => x[1]); return job => { for (const test of tests) if (!test(job)) return false; return true; }; }
+export const matches = (job, f, ctx = {}) => matcher(f, ctx)(job);
 
 /**
  * One pass over all jobs: the matching list, plus for each filter key the jobs that would match
