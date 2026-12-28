@@ -3047,6 +3047,21 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
     st.db?.close();
   } finally { fs.rmSync(cdir, { recursive: true, force: true }); }
 
+  // ---- the whole app with a platform whose boards all have many new postings, as after days away: the others do not wait for it
+  {
+    const os = await import('node:os'); const path = await import('node:path'); const { dir } = await makeData(path.join(os.tmpdir(), `lookout-test-busy-${process.pid}`)); const log = path.join(dir, 'web.log'); fs.writeFileSync(log, '');
+    const st = new Store(dir); await st.load(); const ago = h => new Date(Date.now() - h * 36e5).toISOString();
+    for (const n of ['bigpush', ...Array.from({ length: 40 }, (_, i) => `calmriver${i}`)]) st.state.boards[`greenhouse:${n}`] = { key: `greenhouse:${n}`, provider: 'greenhouse', board: n, company: n, via: 'starter list', addedAt: ago(900), newCount: 0, polledOnce: true, errors: 0, cursor: { full: true }, lastPolled: ago(n === 'bigpush' ? 200 : 100) };
+    st.dirty = true; await st.save(); st.db?.close();
+    const sv = await startServer(dir, testPort(), { env: { LOOKOUT_OFFLINE: '', LOOKOUT_FAKE_WEB_LOG: log, LOOKOUT_FAKE_BUSY: '1' }, args: ['--import', new URL('./fake-web.mjs', import.meta.url).href] });
+    try {
+      const row = async () => (await api(sv.url, '/api/meta')).data.sources.find(s => s.id === 'ats'); let r = await row(); const t0 = Date.now(); while (!(r?.at && Date.parse(r.at) > t0 - 6e4 && r.polled) && Date.now() - t0 < 50e3) { await new Promise(z => setTimeout(z, 500)); r = await row(); }
+      const asked = fs.readFileSync(log, 'utf8').split('\n').filter(l => /boards-api\.greenhouse\.io/.test(l)); const boards = new Set(asked.map(l => l.split('/')[5])).size;
+      check('platforms, the running app: 41 boards that need over 500 requests do not hold up a round: it ends within 50 seconds, and the boards not reached keep their turn without being called failed', r?.ms > 0 && r.ms < 50e3 && r.polled >= 8 && boards >= 8 && boards < 41 && !r.error, JSON.stringify([r?.ms, r?.polled, boards, r?.error, asked.length]));
+      const big = asked.filter(l => /\/bigpush\//.test(l)); check('...a board with 13 new postings is read whole in one request, one with 12 by posting', /content=true/.test(big[1]) /* (the reader of posting texts may ask for some later, on its own) */ && asked.filter(l => /\/calmriver0\/jobs\/\d+/.test(l)).length >= 12, JSON.stringify([big, asked.filter(l => /calmriver0\//.test(l)).length]));
+    } finally { await sv.stop(); await removeDir(dir); }
+  }
+
   // ---- the whole app, running as it does for a person but with the internet replaced (tests/fake-web.mjs): nothing at all
   // goes to an experimental careers site while its switch is off
   {

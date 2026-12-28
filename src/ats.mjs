@@ -49,13 +49,14 @@ export async function fetchBoard({ provider, board, company, known, state }) {
   if (provider === 'greenhouse') {
     // A big company's whole board with every description runs to megabytes (Stripe's: 2 MB); the list alone is
     // tens of kilobytes. After the first full read, read the list and fetch descriptions only for roles not
-    // seen before. Many new roles at once (a big hiring push) make one full read the cheaper choice again.
+    // seen before. Many new roles at once (a big hiring push, or days away) make one full read the cheaper choice again:
+    // each description is a request of its own, and those leave a fifth of a second apart (src/hosts.mjs).
     const light = !!(state?.full && known);
     const { data } = await getJson(`https://boards-api.greenhouse.io/v1/boards/${b}/jobs${light ? '' : '?content=true'}`, { timeout: 15000 });
     const jobs = data.jobs || [];
     if (light) {
       const fresh = jobs.filter(j => j.absolute_url && !known(j.absolute_url, j.title));
-      if (fresh.length > 40) { state.full = false; return fetchBoard({ provider, board, company, known, state }); }
+      if (fresh.length > 12) { state.full = false; return fetchBoard({ provider, board, company, known, state }); }
       const detail = new Map();
       await pool(fresh, 4, async j => { try { detail.set(j.id, (await getJson(`https://boards-api.greenhouse.io/v1/boards/${b}/jobs/${j.id}`, { timeout: 15000, conditional: false })).data); } catch { } });
       for (const j of jobs) { const d = detail.get(j.id); if (d) Object.assign(j, { content: d.content, first_published: d.first_published || j.first_published }); }

@@ -17,6 +17,11 @@ globalThis.fetch = async (input, init) => {
   if (u.hostname === 'bit.ly') return new Response(null, { status: 302, headers: { location: 'https://www.amazon.jobs/en/jobs/10600009/x' } });
   if (u.hostname === 'tinyurl.com') return new Response(null, { status: 302, headers: { location: 'https://jobs.apple.com/en-us/details/200600009/x' } });
   if (u.hostname === 'amazonrobotics.com') return new Response(null, { status: 302, headers: { location: 'https://www.amazon.com/robotics' } }); // a company's likely address that leads to Amazon's own
+  // a platform whose boards all have new postings, as after days away: 12 each, and 13 at "bigpush"
+  if (u.hostname === 'boards-api.greenhouse.io' && process.env.LOOKOUT_FAKE_BUSY) {
+    const [, , , board, , id] = u.pathname.split('/'); const job = i => ({ id: i, title: `Software Engineer ${i}`, absolute_url: `https://boards.greenhouse.io/${board}/jobs/${i}`, location: { name: 'Bengaluru, India' }, updated_at: new Date().toISOString(), ...(id || u.search ? { content: 'You will write Python services.' } : {}) });
+    return new Response(JSON.stringify(id ? job(Number(id)) : { jobs: Array.from({ length: board === 'bigpush' ? 13 : 12 }, (_, i) => job(1000 + i)) }), { status: 200 });
+  }
   if (u.hostname === 'boards-api.greenhouse.io') return new Response('slow down', { status: 429 }); // a platform that refuses this computer for a while
   if (u.pathname === '/en/search.json') return new Response(JSON.stringify({ error: null, hits: 0, jobs: [] }), { status: 200 });
   return new Response('not here', { status: 404 });
