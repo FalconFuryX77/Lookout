@@ -13,7 +13,7 @@ import { Store, DEFAULT_FILTER_SETS, MAX_AGE_DAYS, followCountry, isHomeView } f
 import { JOB_SOURCES, genericListAdapter } from './src/sources.mjs';
 import { harvestBoards, discoverGithubLists, afterFailure, afterSuccess, isGone, MOST_WAIT, MOST_WAIT_LIST, boardInterval, inspectList, boardAllowed, EXPERIMENTAL, WELLFOUND_GAP } from './src/discovery.mjs';
 import { FUNDING_FEEDS, fetchFundingFeed, fetchRecentYc, fetchYcHiring, guessWebsite, parseHeadline } from './src/funding.mjs';
-import { hosts, PLATFORM_HOSTS } from './src/hosts.mjs';
+import { hosts } from './src/hosts.mjs';
 import { boardHost, boardPrefix, fetchBoard, detectAts, detectInText, ATS_PROVIDERS } from './src/ats.mjs';
 import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.mjs';
 import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
@@ -993,7 +993,7 @@ async function runBoards() {
     const due = boards().filter(b => boardAllowed(b, S.settings.experimental)).map(b => { const iv = paced(boardInterval(b, now)); return { b, ratio: (now - Date.parse(b.lastPolled || 0)) / iv }; }).filter(x => x.ratio >= 1 && !hosts.restUntil(boardHost(x.b.provider))) // (a platform that asked for a rest is left alone: its boards keep their turn)
       .sort((x, y) => y.ratio - x.ratio).filter(x => x.b.provider !== 'wellfound' || (!wellfoundTaken && (wellfoundTaken = true))); const batch = Math.max(50, Math.min(240, Math.ceil(boards().length / 40)));
     // No more of one platform in a round than it may be asked in 12 seconds (src/hosts.mjs): the places go to boards of others.
-    { const n = {}; for (let i = 0; i < due.length; i++) { const h = boardHost(due[i].b.provider), gap = PLATFORM_HOSTS[h]; if (gap && (n[h] = (n[h] || 0) + 1) > 12e3 / gap) { due.splice(i, 1); i--; backlogged = true; } } }
+    { const n = {}; for (let i = 0; i < due.length; i++) { const h = boardHost(due[i].b.provider), gap = hosts.gap(h); if (gap && (n[h] = (n[h] || 0) + 1) > Math.max(1, 12e3 / gap)) { due.splice(i, 1); i--; backlogged = true; } } }
     // A board read for the first time brings all its roles at once; at most 12 of those per round, so thousands of
     // newly added boards are taken in over an hour or two in the background instead of burying the computer.
     { let first = 0; for (let i = 0; i < due.length; i++) if (!due[i].b.polledOnce && ++first > 12) { due.splice(i, 1); i--; backlogged = true; } }

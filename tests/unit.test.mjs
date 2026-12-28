@@ -3236,7 +3236,7 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
 // One pace and one rest per careers platform (src/hosts.mjs): "too many requests" is about this computer, not about the
 // board that happened to be asked, so nothing asks that platform again until its rest is over, and then one goes first.
 {
-  const { Hosts, RestingError, retryAfterMs, FIRST_REST, LONGEST_REST, PLATFORM_HOSTS } = await import('../src/hosts.mjs'); const { boardHost } = await import('../src/ats.mjs');
+  const { Hosts, RestingError, retryAfterMs, FIRST_REST, LONGEST_REST, PLATFORM_HOSTS, MOST_SLOW, EASE_AFTER } = await import('../src/hosts.mjs'); const { boardHost } = await import('../src/ats.mjs');
   const GH = 'boards-api.greenhouse.io', gap = PLATFORM_HOSTS[GH]; let t = 1e12; const waits = []; const said = [];
   const H = new Hosts({ now: () => t, wait: async ms => { waits.push(ms); }, log: m => said.push(m) }); const tryTurn = async h => { try { await H.turn(h); return true; } catch (e) { return e; } };
   for (let i = 0; i < 4; i++) await H.turn(GH);
@@ -3253,6 +3253,8 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   const H2 = new Hosts({ now: () => t, wait: async () => { } }); H2.answered(GH, 429, '600'); check('platforms: the time it asks for itself (Retry-After, in seconds or as a date) is kept to', H2.restUntil(GH) === t + 600e3 && retryAfterMs(new Date(t + 9e5).toUTCString(), t) > 89e4 && retryAfterMs('soon') === 0 && retryAfterMs(undefined) === 0 && retryAfterMs('-5') === 0);
   H2.answered('jobs.example', 429); check('platforms: a company\'s own site that refuses is no platform: nothing rests', H2.restUntil('jobs.example') === 0);
   check('platforms: every platform whose boards share one address is known by it', ['greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters'].every(p => Object.hasOwn(PLATFORM_HOSTS, boardHost(p))) && ['recruitee', 'workday', 'oracle', 'yc', 'wellfound'].every(p => boardHost(p) === ''));
+  { const H4 = new Hosts({ now: () => t, wait: async () => { } }); const g = []; for (let i = 0; i < 6; i++) { H4.answered(GH, 429); g.push(H4.gap(GH) / gap); t = H4.restUntil(GH) + 1; await H4.turn(GH); H4.answered(GH, 200); } t += EASE_AFTER; H4.answered(GH, 200); H4.answered(GH, 200); const eased = H4.gap(GH) / gap; for (let i = 0; i < 9; i++) { t += EASE_AFTER; H4.answered(GH, 200); }
+    check('platforms: each refusal halves the pace, and each hour without one brings it back a step', g.join() === '2,4,8,16,16,16' && MOST_SLOW === 16 && eased === 8 && H4.gap(GH) === gap && H4.gap('jobs.example') === 0, `${g.join()} ${eased}`); }
   // refused while waiting for its turn
   { let go; const H3 = new Hosts({ now: () => t, wait: () => new Promise(r => { go = r; }) }); await H3.turn(GH); const waiting = H3.turn(GH).then(() => 'sent', e => e); H3.answered(GH, 429); go(); check('platforms: a request still waiting for its turn when the platform refuses is not sent', (await waiting) instanceof RestingError); }
   // through the real request function, with the internet replaced
