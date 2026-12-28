@@ -21,6 +21,8 @@ export const PLATFORM_HOSTS = {
   'apply.workable.com': 1000,       // refuses far sooner than the others (after about 18 in a row at this pace)
   'api.lever.co': 100, 'api.eu.lever.co': 100, 'api.ashbyhq.com': 100, 'api.smartrecruiters.com': 100,
 };
+/** How long into a round of board reading a platform may still start boards, in ms (server.mjs, runBoards). */
+export const ROUND_FOR = 15e3;
 export const FIRST_REST = 2 * 60e3, LONGEST_REST = 60 * 60e3, MOST_SLOW = 16, EASE_AFTER = 60 * 60e3;
 
 export class RestingError extends Error {

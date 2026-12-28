@@ -13,7 +13,7 @@ import { Store, DEFAULT_FILTER_SETS, MAX_AGE_DAYS, followCountry, isHomeView } f
 import { JOB_SOURCES, genericListAdapter } from './src/sources.mjs';
 import { harvestBoards, discoverGithubLists, afterFailure, afterSuccess, isGone, MOST_WAIT, MOST_WAIT_LIST, boardInterval, inspectList, boardAllowed, EXPERIMENTAL, WELLFOUND_GAP } from './src/discovery.mjs';
 import { FUNDING_FEEDS, fetchFundingFeed, fetchRecentYc, fetchYcHiring, guessWebsite, parseHeadline } from './src/funding.mjs';
-import { hosts } from './src/hosts.mjs';
+import { hosts, ROUND_FOR } from './src/hosts.mjs';
 import { boardHost, boardPrefix, fetchBoard, detectAts, detectInText, ATS_PROVIDERS } from './src/ats.mjs';
 import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.mjs';
 import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
@@ -1000,6 +1000,9 @@ async function runBoards() {
     backlogged = backlogged || due.length > batch; due.splice(batch); for (let i = 0; i < due.length; i++) due[i] = due[i].b;
     let fetched = 0, added = 0, errors = 0, later = 0; const closed = { removed: [], updated: [] };
     const readBoard = async b => {
+      // Boards with many new postings take many requests each (as after days away), so 60 of one platform can last minutes:
+      // it starts no more of them once the round is this old. They keep their turn, and the other platforms do not wait.
+      if (hosts.shared(boardHost(b.provider)) && Date.now() - started > ROUND_FOR) { later++; backlogged = true; return; }
       const before = b.lastPolled; b.lastPolled = new Date().toISOString(); if (b.provider === 'wellfound') lastWellfoundAt = Date.now();
       try {
         const posts = await fetchBoard({ provider: b.provider, board: b.board, company: b.company !== b.board ? b.company : undefined, state: b.cursor ||= {}, known: knownLink }); fetched += posts.length;
