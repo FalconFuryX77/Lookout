@@ -11,9 +11,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store, DEFAULT_FILTER_SETS, MAX_AGE_DAYS, followCountry, isHomeView } from './src/store.mjs';
 import { JOB_SOURCES, genericListAdapter } from './src/sources.mjs';
-import { harvestBoards, discoverGithubLists, boardInterval, inspectList, boardAllowed, EXPERIMENTAL, WELLFOUND_GAP } from './src/discovery.mjs';
+import { harvestBoards, discoverGithubLists, afterFailure, afterSuccess, isGone, MOST_WAIT, MOST_WAIT_LIST, boardInterval, inspectList, boardAllowed, EXPERIMENTAL, WELLFOUND_GAP } from './src/discovery.mjs';
 import { FUNDING_FEEDS, fetchFundingFeed, fetchRecentYc, fetchYcHiring, guessWebsite, parseHeadline } from './src/funding.mjs';
-import { boardPrefix, fetchBoard, detectAts, detectInText, ATS_PROVIDERS } from './src/ats.mjs';
+import { hosts, PLATFORM_HOSTS } from './src/hosts.mjs';
+import { boardHost, boardPrefix, fetchBoard, detectAts, detectInText, ATS_PROVIDERS } from './src/ats.mjs';
 import { discoverContacts, websiteFor, NOT_COMPANY_SITES } from './src/contacts.mjs';
 import { testPush, securityPush, needsPush, resolveChannel, loudLevel, DEFAULT_LOUDNESS, cleanLoudness, parseQuiet } from './src/notify.mjs';
 import { AlertPacer, DEFAULT_DAILY, dailyLimit } from './src/pacing.mjs';
@@ -67,6 +68,7 @@ import { textOf } from './public/yours.mjs';
 import { agentSettings } from './src/agentsettings.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const EXIT_KEY = process.env.LOOKOUT_EXIT_KEY || ''; delete process.env.LOOKOUT_EXIT_KEY; // (not handed on to an agent or a tunnel started from here)
 // "Only roles mentioning" and "Hide roles mentioning" read the whole posting, which only the scanner has.
 const fullText = j => `${j.title} ${j.company} ${j.location || ''} ${j.specialty || ''} ${(j.skills || []).map(x => x.name || x).join(' ')} ${j.description || ''}`;
 const fullMention = (j, t) => mentionsIn(fullText(j), t);
@@ -191,7 +193,7 @@ const ownOrigin = req => { const o = req.headers.origin; return !!o && (o === `h
 // key, the switches and keys in Settings → Other devices and Browser extension (and the tunnel address itself), the
 // settings for Lookout starting the person's agent, and the backup (it holds every key and token in one file).
 // /api/settings refuses two of its fields from outside: the browser Lookout runs (a program path) and agent contact details.
-const HERE_ONLY = [/^\/api\/agent\//, /^\/api\/connect\/(key|disconnect)$/, /^\/api\/access(\/|$)/, /^\/api\/agent-runs\/settings$/, /^\/api\/backup$/];
+const HERE_ONLY = [/^\/api\/agent\//, /^\/api\/connect\/(key|disconnect)$/, /^\/api\/access(\/|$)/, /^\/api\/agent-runs\/settings$/, /^\/api\/backup$/, /^\/api\/shutdown$/];
 const hereOnly = p => HERE_ONLY.some(r => r.test(p));
 const locks = makeLockout({ onChange: () => broadcast('access', {}) });
 /** A wrong key from outside: counted (as a hash, never written down), and the start of a block is logged without it. */
@@ -572,6 +574,7 @@ setInterval(() => { try { predictions(); } catch (e) { console.log('predictions 
 const allSources = () => [...JOB_SOURCES, ...dynamicSourceObjects()];
 const srcLabel = id => allSources().find(s => s.id === id)?.name || id;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+hosts.log = log;
 
 // ---------------------------------------------------------------- funding helpers
 const FUNDED_DAYS = 150;
@@ -862,10 +865,12 @@ const nextAt = {};
  * title: that may have been for its age, and it comes back when its employer still lists it (R-4.1-22).
  */
 const knownLink = (u, title = '') => { const c = canonicalUrl(u); return store.dedupe.byUrl.has(c) || store.offScope.has(c) || (store.gone.has(c) && inferType(title) !== 'Internship'); };
+/** A list found on GitHub is not read any more, and not found again. */
+function retireList(d, why) { d.disabled = true; (S.rejectedRepos ||= []).push(d.repo.toLowerCase()); S.discoveryLog.unshift({ at: new Date().toISOString(), kind: 'retired', text: d.name, via: why }); log(`lists: retired ${d.name} (${why})`); }
 async function runSource(src) {
   if (running.has(src.id)) return; running.add(src.id);
   const st = S.sourceStatus[src.id] ||= { cursor: {}, runs: 0 };
-  const started = Date.now(); const bootstrapping = !st.runs; let idle = false;
+  const started = Date.now(); const bootstrapping = !st.runs; let idle = false; let wait = paced(src.every * 1000);
   try {
     let postings;
     try { postings = await src.run({ cursor: st.cursor ||= {}, settings: S.settings, places: theirCountries(), homes: theirHomes(), known: knownLink,
@@ -900,16 +905,19 @@ async function runSource(src) {
     if (postings.problem || (postings.restWhy && !postings.idle)) log(`${src.id}: ${postings.problem || postings.restWhy}`);
     if (postings.failed?.length) log(`${src.id}: could not read ${postings.failed.join('; ')}`); // (one list; the others were read)
     if (postings.length) { st.dataRuns = (st.dataRuns || 0) + 1; st.seen = (st.seen || 0) + postings.length; st.unique = (st.unique || 0) + fresh.length; }
-    if (src.dynamic) { const d = S.dynamicSources.find(x => x.id === src.id); if (d && !d.imported && st.dataRuns >= 2 && !st.unique) { d.disabled = true; (S.rejectedRepos ||= []).push(d.repo.toLowerCase()); S.discoveryLog.unshift({ at: new Date().toISOString(), kind: 'retired', text: d.name, via: 'no unique jobs' }); log(`retired ${d.name}: everything it lists is already covered`); } }
-    st.runs = (st.runs || 0) + 1; st.totalAdded = (st.totalAdded || 0) + fresh.length;
+    if (src.dynamic) { const d = S.dynamicSources.find(x => x.id === src.id); if (d && !d.imported && st.dataRuns >= 2 && !st.unique) retireList(d, 'everything it lists is already covered'); }
+    st.runs = (st.runs || 0) + 1; st.totalAdded = (st.totalAdded || 0) + fresh.length; afterSuccess(st);
     if (fresh.length) log(`${src.id}: +${fresh.length} new (${postings.length} fetched)`);
     await handleNew(fresh, bootstrapping);
   } catch (e) {
     const off = !sourceAllowed(src.id); // switched off while it was being read: it stops there, and that is no fault
     Object.assign(st, { ok: off, at: new Date().toISOString(), ms: Date.now() - started, error: off ? '' : String(e.message || e).slice(0, 200) });
-    log(`${src.id}: ${off ? 'stopped: switched off' : st.error}`);
+    if (!off) wait = afterFailure(st, e, wait, src.dynamic ? MOST_WAIT_LIST : MOST_WAIT);
+    log(`${src.id}: ${off ? 'stopped: switched off' : `${st.error}${st.fails > 1 ? ` (${st.fails} times in a row; next try in ${Math.round(wait / 6e4)} minutes)` : ''}`}`);
+    // a list found on GitHub whose file has been gone for a day; one the person imported is only asked less and less
+    const d = src.dynamic && !off && isGone(st) && S.dynamicSources.find(x => x.id === src.id); if (d && !d.imported) retireList(d, 'its file is no longer there');
   } finally {
-    running.delete(src.id); nextAt[src.id] = Math.max(idle ? 0 : Date.now() + paced(src.every * 1000), Date.parse(st.rest || '') || 0); store.touch();
+    running.delete(src.id); nextAt[src.id] = Math.max(idle ? 0 : Date.now() + wait, Date.parse(st.rest || '') || 0); store.touch();
     broadcast('status', { id: src.id, ...publicStatus(src.id) });
   }
 }
@@ -928,6 +936,12 @@ const boardByCo = new Map(); // normCompany -> board key (one board per company)
   }
   for (const [ck, b] of keep) if (S.boards[b.key]) boardByCo.set(ck, b.key);
   if (removed) console.log(`boards: removed ${removed} junk/duplicate boards`);
+  // An older Lookout took "too many requests" from a whole platform for a fault of each board it had asked, and read those
+  // boards only every six hours; and it gave up on postings it was refused. Neither was at fault.
+  let boardsBack = 0, textsBack = 0;
+  for (const b of Object.values(S.boards)) if (b.errors && b.lastError === 'HTTP 429' && boardHost(b.provider)) { b.errors = 0; delete b.lastError; boardsBack++; }
+  for (const j of S.jobs) if (j.textFetch?.why === 'HTTP 429' && boardHost(j.textFetch.via)) { delete j.textFetch; textsBack++; }
+  if (boardsBack || textsBack) { store.touch(); console.log(`boards: ${boardsBack} boards${textsBack ? ` and ${textsBack} postings` : ''} are read at their usual pace again (only their platform had asked Lookout to slow down)`); }
 }
 function addBoard(provider, board, company, via, { force = false } = {}) {
   if (!ATS_PROVIDERS.includes(provider) || !board) return null;
@@ -962,6 +976,9 @@ function syncBoards() {
 }
 function boards() { return Object.values(S.boards); }
 let lastWellfoundAt = 0;
+const HOST_NAME = { greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby', workable: 'Workable', smartrecruiters: 'SmartRecruiters' };
+/** Which platforms asked Lookout to slow down, and until when, for Sources. */
+const restingWords = () => Object.entries(HOST_NAME).map(([p, name]) => [name, hosts.restUntil(boardHost(p))]).filter(([, t]) => t).map(([name, t]) => `${name} asked Lookout to slow down: its boards are read again from ${new Date(t).toTimeString().slice(0, 5)}`).join('. ');
 async function runBoards() {
   if (running.has('ats')) return; running.add('ats');
   const st = S.sourceStatus['ats'] ||= { cursor: {}, runs: 0 };
@@ -973,15 +990,17 @@ async function runBoards() {
     // Experimental boards (YC company pages, Wellfound) are read only while their switch is on; Wellfound one page at a
     // time, never two within 30 seconds, so Lookout asks no more of it than a person browsing would.
     let wellfoundTaken = now - lastWellfoundAt < WELLFOUND_GAP;
-    const due = boards().filter(b => boardAllowed(b, S.settings.experimental)).map(b => { const iv = paced(boardInterval(b, now)); return { b, ratio: (now - Date.parse(b.lastPolled || 0)) / iv }; }).filter(x => x.ratio >= 1)
+    const due = boards().filter(b => boardAllowed(b, S.settings.experimental)).map(b => { const iv = paced(boardInterval(b, now)); return { b, ratio: (now - Date.parse(b.lastPolled || 0)) / iv }; }).filter(x => x.ratio >= 1 && !hosts.restUntil(boardHost(x.b.provider))) // (a platform that asked for a rest is left alone: its boards keep their turn)
       .sort((x, y) => y.ratio - x.ratio).filter(x => x.b.provider !== 'wellfound' || (!wellfoundTaken && (wellfoundTaken = true))); const batch = Math.max(50, Math.min(240, Math.ceil(boards().length / 40)));
+    // No more of one platform in a round than it may be asked in 12 seconds (src/hosts.mjs): the places go to boards of others.
+    { const n = {}; for (let i = 0; i < due.length; i++) { const h = boardHost(due[i].b.provider), gap = PLATFORM_HOSTS[h]; if (gap && (n[h] = (n[h] || 0) + 1) > 12e3 / gap) { due.splice(i, 1); i--; backlogged = true; } } }
     // A board read for the first time brings all its roles at once; at most 12 of those per round, so thousands of
     // newly added boards are taken in over an hour or two in the background instead of burying the computer.
     { let first = 0; for (let i = 0; i < due.length; i++) if (!due[i].b.polledOnce && ++first > 12) { due.splice(i, 1); i--; backlogged = true; } }
     backlogged = backlogged || due.length > batch; due.splice(batch); for (let i = 0; i < due.length; i++) due[i] = due[i].b;
-    let fetched = 0, added = 0, errors = 0; const closed = { removed: [], updated: [] };
-    await pool(due, 16, async b => {
-      b.lastPolled = new Date().toISOString(); if (b.provider === 'wellfound') lastWellfoundAt = Date.now();
+    let fetched = 0, added = 0, errors = 0, later = 0; const closed = { removed: [], updated: [] };
+    const readBoard = async b => {
+      const before = b.lastPolled; b.lastPolled = new Date().toISOString(); if (b.provider === 'wellfound') lastWellfoundAt = Date.now();
       try {
         const posts = await fetchBoard({ provider: b.provider, board: b.board, company: b.company !== b.board ? b.company : undefined, state: b.cursor ||= {}, known: knownLink }); fetched += posts.length;
         const firstTime = !b.polledOnce; b.polledOnce = true; b.errors = 0; b.openRoles = posts.length;
@@ -994,14 +1013,19 @@ async function runBoards() {
         await handleNew(fresh, firstTime);
       } catch (e) {
         if (e.notModified) { b.errors = 0; store.sawLinks(b.listed); if (b.missing && Object.keys(b.missing).length) noteListing(b, null, closed); return; } // board unchanged since last poll: only overdue removals to settle
+        // the platform refused this computer, or was not asked at all: nothing is wrong with the board, which keeps its turn
+        if (e.resting || (e.status === 429 && boardHost(b.provider))) { b.lastPolled = before; later++; return; }
         errors++; b.errors = (b.errors || 0) + 1; b.lastError = e.message;
         if (e.status === 404 && b.errors >= 3 && !b.watched) { delete S.boards[b.key]; const c = Object.values(S.companies).find(x => x.ats && bkey(x.ats.provider, x.ats.board) === b.key); if (c) c.ats = null; }
       }
-    });
+    };
+    // each shared platform has its own queue: boards waiting for their platform's turn never hold up the others
+    const queues = new Map(); for (const b of due) { const h = boardHost(b.provider); if (!queues.has(h)) queues.set(h, []); queues.get(h).push(b); }
+    await Promise.all([...queues.values()].map(q => pool(q, q[0].provider === 'greenhouse' ? 8 : 5, readBoard)));
     announceClosed(closed, 'ats');
-    Object.assign(st, { ok: true, at: new Date().toISOString(), ms: Date.now() - started, fetched, added, boards: boards().length, polled: due.length, error: errors ? `${errors} board(s) failed this round` : '' });
+    Object.assign(st, { ok: true, at: new Date().toISOString(), ms: Date.now() - started, fetched, added, boards: boards().length, polled: due.length - later, error: [errors ? `${errors} board(s) failed this round` : '', restingWords()].filter(Boolean).join('. ') });
     st.runs++; st.totalAdded = (st.totalAdded || 0) + added;
-    if (added) log(`ats: +${added} new from ${due.length} boards`);
+    if (added) log(`ats: +${added} new from ${due.length - later} boards`);
   } finally { running.delete('ats'); nextAt.ats = Date.now() + (backlogged ? 2e3 : 15e3); store.touch(); broadcast('status', { id: 'ats', ...publicStatus('ats') }); }
 }
 
@@ -1020,9 +1044,8 @@ async function runListDiscovery() {
       if (overlap > 0.7) return `${Math.round(overlap * 100)}% duplicates other sources`;
       return null;
     };
-    const retire = (d, why) => { d.disabled = true; (S.rejectedRepos ||= []).push(d.repo.toLowerCase()); S.discoveryLog.unshift({ at: new Date().toISOString(), kind: 'retired', text: d.name, via: why }); log(`lists: retired ${d.name} (${why})`); };
     for (const d of S.dynamicSources.filter(x => !x.disabled && x.validated !== 2)) {
-      try { const why = await judge(d, d.id); if (why) retire(d, why); else { d.validated = 2; log(`lists: kept ${d.name}`); } }
+      try { const why = await judge(d, d.id); if (why) retireList(d, why); else { d.validated = 2; log(`lists: kept ${d.name}`); } }
       catch (e) { log(`lists: could not check ${d.name}: ${e.message}`); }
     }
     let added = 0;
@@ -1275,7 +1298,7 @@ async function findRoot(j, { probe = true } = {}) {
       if (!rootJob && probe && reposter && !boardByCo.has(ck) && Date.now() - Date.parse(S.rootProbes[ck] || 0) > 7 * 864e5) {
         S.rootProbes[ck] = new Date().toISOString();
         search: for (const provider of ['ashby', 'greenhouse', 'lever', 'workable']) for (const slug of boardSlugs(named.name)) {
-          let posts; try { posts = await fetchBoard({ provider, board: slug, company: named.name }); } catch { continue; }
+          let posts; try { posts = await fetchBoard({ provider, board: slug, company: named.name }); } catch (e) { if (e.resting) delete S.rootProbes[ck]; continue; }
           const hit = posts.find(p => sameRole(j, p)); if (!hit) continue;
           const b2 = addBoard(provider, slug, named.name, 'named in a re-post'); if (b2) { b2.polledOnce = true; b2.lastPolled = new Date().toISOString(); b2.openRoles = posts.length; }
           await ingestAll('ats', posts, true);
@@ -1358,7 +1381,7 @@ const textPending = new Map(); let textFlush = null;
 const textReader = new TextReader({
   jobs: () => S.jobs, state: S.textReading, log, paused: () => S.settings.textPause === true,
   work: () => personNow()?.work || [],
-  boardOf: (company, provider) => textBoardOf(company, provider), allowed: textAllowed,
+  boardOf: (company, provider) => textBoardOf(company, provider), allowed: textAllowed, restUntil: host => hosts.restUntil(host),
   get: getPostingJson,
   note: j => { store.touch(); if (store.byId.has(j.id)) textPending.set(j.id, j); },
   apply: (j, got) => {
@@ -1635,6 +1658,12 @@ async function route(req, res) {
   if (m === 'GET' && p.startsWith('/api/contacts/')) {
     const j = store.byId.get(decodeURIComponent(p.slice(14))); if (!j) return json(res, 404, { error: 'Not found' });
     return json(res, 200, await contactsFor(j, url.searchParams.get('refresh') === '1'));
+  }
+  // Lookout.exe is closing: it asks the scanner it started to save and stop, with the key it gave it at its start. Nobody
+  // else has that key, so no page and no agent can stop Lookout; a scanner started another way has none and refuses.
+  if (m === 'POST' && p === '/api/shutdown') {
+    if (!isLocalReq(req) || !sameKey(String(req.headers['x-lookout-exit'] || ''), EXIT_KEY)) return json(res, 403, { error: 'Only the Lookout window that started this scanner.' });
+    json(res, 200, { ok: true }); setImmediate(() => leave('the Lookout window was closed')); return;
   }
   if (m === 'POST' && p === '/api/scan') { scanAllRequested = true; nextAt.ats = 0; nextAt.funding = 0; return json(res, 200, { ok: true }); }
   if (m === 'POST' && p === '/api/filter-sets') {
@@ -1991,14 +2020,17 @@ async function route(req, res) {
   }
   // Everything in one file: a consistent copy of the database, to keep or to move to another computer.
   if (m === 'GET' && p === '/api/backup') {
-    const file = path.join(os.tmpdir(), `lookout-backup-${process.pid}.db`);
+    // The copy holds every key: it lies in a new folder only this user can open, under a name nobody can guess, and goes
+    // when the download has ended, also when it was broken off.
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lookout-backup-')); const file = path.join(dir, 'lookout.db');
     try {
       await store.backup(file);
       const name = `lookout-backup-${new Date().toISOString().slice(0, 10)}${store.db ? '.db' : '.json'}`;
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"`, 'content-length': (await fs.stat(file)).size, 'cache-control': 'no-store' });
-      const { createReadStream } = await import('node:fs');
-      return createReadStream(file).on('close', () => fs.rm(file, { force: true }).catch(() => { })).pipe(res);
-    } catch (e) { return json(res, 500, { error: e.message }); }
+      const { createReadStream } = await import('node:fs'); const { pipeline } = await import('node:stream/promises');
+      return await pipeline(createReadStream(file), res);
+    } catch (e) { return res.headersSent ? void res.destroy() : json(res, 500, { error: e.message }); }
+    finally { await fs.rm(file, { force: true, maxRetries: 5 }).catch(() => { }); await fs.rmdir(dir).catch(() => { }); }
   }
   if (m === 'POST' && p === '/api/updates/check') { await checkUpdates(true); return json(res, 200, publicUpdates()); }
   if (m === 'GET' && p === '/api/storage') return json(res, 200, { kind: store.db ? 'sqlite' : 'json', file: store.db ? path.join(store.dir, 'lookout.db') : path.join(store.dir, 'db.json'), roles: S.jobs.length, boards: boards().length, reputations: rep.count() });
@@ -2145,7 +2177,7 @@ async function route(req, res) {
   if (m === 'GET') {
     const file = p === '/' ? 'index.html' : p.slice(1);
     const full = path.join(ROOT, 'public', file);
-    if (!full.startsWith(path.join(ROOT, 'public'))) return json(res, 403, { error: 'Forbidden' });
+    if (!full.startsWith(path.join(ROOT, 'public') + path.sep)) return json(res, 403, { error: 'Forbidden' });
     try { const data = await fs.readFile(full); res.writeHead(200, { 'content-type': MIME[path.extname(full)] || 'application/octet-stream', 'cache-control': 'no-cache' }); return res.end(data); }
     catch { return json(res, 404, { error: 'Not found' }); }
   }
@@ -2157,7 +2189,7 @@ async function route(req, res) {
 // Outside: only DuckDuckGo, for company logos. The type is the computer's own (no font is downloaded from anywhere).
 const CSP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'",
   "img-src 'self' data: blob: https://icons.duckduckgo.com", "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
-const server = http.createServer((req, res) => { res.setHeader('content-security-policy', CSP); res.setHeader('x-content-type-options', 'nosniff'); return route(req, res).catch(e => { log('api error', e.message); if (!res.headersSent) json(res, 500, { error: e.message }); }); });
+const server = http.createServer((req, res) => { if (leaving) { res.writeHead(503, { connection: 'close' }); return res.end(); } res.setHeader('content-security-policy', CSP); res.setHeader('x-content-type-options', 'nosniff'); return route(req, res).catch(e => { log('api error', e.message); if (!res.headersSent) json(res, 500, { error: e.message }); }); });
 server.listen(PORT, HOST, () => { log(`Lookout running at http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}${OFFLINE ? ' (test mode: offline, nothing polled)' : ''}`); tunnelRun.sync(); });
 // the person's ngrok never outlives Lookout (src/tunnelrun.mjs): stopped on every exit this process sees, and by its
 // go-between (src/tunnelguard.mjs) when this process is ended outright
@@ -2169,4 +2201,16 @@ function relisten(host) {
   server.close(() => server.listen(PORT, HOST, () => log(host === '0.0.0.0' ? 'now answering other devices on this network too (each needs the link from Settings → Other devices)' : 'now answering on this computer only')));
   server.closeAllConnections?.();
 }
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { runner.stopAll(); tunnelRun.killNow(); await store.close().catch(() => { }); process.exit(0); });
+// Closing in order, whoever asks for it: a running agent and the tunnel are ended, what changed since the last save is
+// written, and the database is closed. Everything else is refused meanwhile, so a Lookout opened again at once does not
+// take this one for a running scanner.
+let leaving = null;
+function leave(why) {
+  return (leaving ||= (async () => {
+    log(`closing: ${why}`); runner.stopAll(); tunnelRun.killNow();
+    for (let i = 0; i < 20 && runner.active(); i++) await new Promise(r => setTimeout(r, 50)); // so the runs just ended are in the record
+    await store.close().catch(e => log('closing: not everything could be saved:', e.message)); log('closed'); process.exit(0);
+  })());
+}
+// (SIGHUP and SIGBREAK: the terminal window it was started from is closed)
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) { try { process.on(sig, () => leave(sig)); } catch { } }

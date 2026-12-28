@@ -837,6 +837,7 @@ try {
   await api(B, '/api/settings', { agentContact: false });
   const AP_READ = `const c = document.querySelector('#applyCard'); return { mode: c.querySelector('#apMode button.on')?.dataset.v, min: c.applyMinScore ? 'there' : 'gone', daily: c.applyDaily.value, first: c.applyFirstN.value, pause: c.querySelector('#apPause').checked, fitOnly: /Only roles that fit your profile/.test(c.textContent) };`;
   const ap0 = await js(AP_READ);
+  check('Apply for me is marked Beta, on its button and in what it means', await js(`const b = document.querySelector('#apMode [data-v=auto] .beta'); return b?.textContent === 'Beta' && b.offsetHeight > 0 && /It is in beta/.test(document.querySelector('#apWarn').textContent);`));
   check('Applying starts at Ask me first, only roles that fit (no match minimum), 5 a day, none held back first, not paused, and states what Apply for me means', ap0.mode === 'ask' && ap0.min === 'gone' && ap0.fitOnly && ap0.daily === '5' && ap0.first === '0' && ap0.pause === false && await js(`return /cannot be recalled/.test(document.querySelector('#apWarn').textContent) && /terms do not allow automated applications/.test(document.querySelector('#apWarn').textContent) && /stops at a sign-in or a bot check/.test(document.querySelector('#apWarn').textContent);`), JSON.stringify(ap0));
   await js(`window.confirm = () => true; const c = document.querySelector('#applyCard'); c.querySelector('#apMode [data-v=auto]').click(); await w(800);
     for (const [k, v] of [['applyDaily', '3'], ['applyFirstN', '2']]) { c[k].value = v; c[k].dispatchEvent(new Event('change', { bubbles: true })); await w(700); }
@@ -953,7 +954,7 @@ try {
   await api(B, '/api/agent-runs/settings', { perDay: 100 });
   await js(`location.hash = '#settings'; return 1;`); await waitFor(`document.querySelector('#runKinds')?.textContent`, 10000);
   const rk = await js(`return { kinds: document.querySelector('#runKinds').textContent, cv: document.querySelector('#runCv').checked, prep: document.querySelector('#runPrep').checked, cls: document.querySelector('#runCv').className };`);
-  check('Settings: a switch each for making a CV and preparing an application (on under the main one), and each kind\'s own limits beside the shared ones', rk.cv && rk.prep && rk.cls === 'switch' && /a tuning review up to 15 minutes and \$1\.50; preparing an application up to 10 minutes and \$1\.00; a CV up to 8 minutes and \$0\.75; filling a form in your browser with no limit, not counted in the runs a day\./.test(rk.kinds), JSON.stringify(rk));
+  check('Settings: a switch each for making a CV and preparing an application (on under the main one), and each kind\'s own limits beside the shared ones', rk.cv && rk.prep && rk.cls === 'switch' && /a tuning review up to 15 minutes and \$1\.50; preparing an application up to 10 minutes and \$1\.00; a CV up to 8 minutes and \$0\.75; filling a form in your browser with no time limit and not counted in the runs a day, stopped only if it reaches \$5\.00\./.test(rk.kinds), JSON.stringify(rk));
   const fyRole = (await tool('for_you', { per: 5 })).data.roles[0];
   await js(`location.hash = '#job:${fyRole.id}'; return 1;`);
   const rrShown = await waitFor(`document.querySelector('#runBox [data-rr="cv"]') && document.querySelector('#runBox [data-rr="prepare"]')`, 15000);

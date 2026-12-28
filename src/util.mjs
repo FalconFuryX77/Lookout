@@ -1,5 +1,6 @@
 // Shared helpers: HTTP with conditional caching, HTML/XML text extraction, small utilities.
 import { readFileSync } from 'node:fs';
+import { hosts } from './hosts.mjs';
 
 /** Lookout's version, from package.json, for the user agent Lookout's own requests carry. */
 export const APP_VERSION = (() => { try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || '0'; } catch { return '0'; } })();
@@ -35,7 +36,9 @@ export async function getText(url, { headers = {}, timeout = 20000, conditional 
   const h = { 'user-agent': UA, 'accept-language': 'en', ...headers };
   if (cached?.etag) h['if-none-match'] = cached.etag;
   if (cached?.lastModified) h['if-modified-since'] = cached.lastModified;
-  const res = await fetch(url, { headers: h, signal: AbortSignal.timeout(timeout), redirect: 'follow', ...(companySite ? { companySite } : {}) });
+  const host = hostname(url); await hosts.turn(host); // the careers platforms are asked at one pace, and not at all while they rest (src/hosts.mjs)
+  let res; try { res = await fetch(url, { headers: h, signal: AbortSignal.timeout(timeout), redirect: 'follow', ...(companySite ? { companySite } : {}) }); } catch (e) { hosts.unanswered(host); throw e; }
+  hosts.answered(host, res.status, res.headers?.get?.('retry-after'));
   if (res.status === 304 && cached) { if (cached.body != null) return { body: cached.body, changed: false, url: res.url }; throw new NotModified(url); }
   if (!res.ok) throw new HttpError(res.status, url);
   const body = await res.text();
@@ -120,6 +123,7 @@ export function midnightUtc(v) {
 /** A stored time's precision, checked again: "minute" at exactly midnight UTC is a date (R-4.1-18). */
 export const honestPrecision = (postedAt, precision) => (precision === 'minute' && postedAt && midnightUtc(postedAt) ? 'date' : precision);
 
+const hostname = url => { try { return new URL(url).hostname.toLowerCase(); } catch { return ''; } };
 export function domainOf(url) {
   try { const h = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); return h; } catch { return ''; }
 }

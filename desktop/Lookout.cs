@@ -6,7 +6,10 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -73,6 +76,41 @@ namespace Lookout
             }
             catch { }
         }
+    }
+
+    // lookout-desktop.log: what the scanner says while it runs. Lookout stays open for weeks, so the file is kept open and,
+    // at 2 MB, set aside as lookout-desktop.log.1 in place of the one before: the two together stay under about 4 MB.
+    internal sealed class RunLog
+    {
+        private const long Most = 2000000;
+        private readonly string _file;
+        private readonly object _gate = new object(); // the scanner's two outputs are read on threads of their own
+        private StreamWriter _out;
+        private long _size;
+        public RunLog(string file) { _file = file; }
+        public void Write(string text)
+        {
+            string line = DateTime.Now.ToString("s") + " " + text;
+            lock (_gate)
+            {
+                try
+                {
+                    if (_out == null) Open();
+                    if (_size >= Most) { Shut(); File.Delete(_file + ".1"); File.Move(_file, _file + ".1"); Open(); }
+                    _out.WriteLine(line);
+                    _size += Encoding.UTF8.GetByteCount(line) + 2;
+                }
+                catch { Shut(); } // a full disk, or the file held by another program: tried again with the next line
+            }
+        }
+        public void Close() { lock (_gate) Shut(); }
+        private void Open()
+        {
+            var info = new FileInfo(_file); _size = info.Exists ? info.Length : 0;
+            // append only, and shared: it can be read, or written by a second Lookout window, while it is open here
+            _out = new StreamWriter(new FileStream(_file, FileMode.Append, FileSystemRights.AppendData, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.None), new UTF8Encoding(false)) { AutoFlush = true };
+        }
+        private void Shut() { try { if (_out != null) _out.Dispose(); } catch { } _out = null; }
     }
 
     // The colours the window paints itself with before (and around) the page: the loading screen, the title bar.
@@ -176,8 +214,12 @@ namespace Lookout
         private readonly WebView2 _browser;
         private readonly NotifyIcon _tray;
         private readonly WindowSettings _settings;
+        private readonly RunLog _log;
         private Palette _palette;
         private Process _server;
+        private readonly string _exitKey = NewKey(); // only the scanner this window started knows it (LOOKOUT_EXIT_KEY)
+        private readonly Mutex _scannerTurn = new Mutex(false, "Lookout-scanner-" + Port); // held while this window's scanner runs
+        private bool _hasTurn;
         private bool _exiting;
         private double _zoom = 1.0;
         private bool _navigating;
@@ -194,6 +236,7 @@ namespace Lookout
         {
             _appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
             _settings = new WindowSettings(Application.ExecutablePath + ".settings.ini");
+            _log = new RunLog(Path.Combine(_appDir, "lookout-desktop.log"));
             _palette = Palette.From(_settings);
             double z = _settings.Num("zoom") ?? 1.0;
             _zoom = z >= 0.25 && z <= 5 ? z : 1.0;
@@ -210,6 +253,7 @@ namespace Lookout
             _browser = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = _palette.Bg };
             _form.Controls.Add(_browser);
             _form.FormClosing += OnFormClosing;
+            _form.FormClosed += OnFormClosed;
             _form.HandleCreated += (sender, args) => ApplyTitleBar();
             _form.ResizeEnd += (sender, args) => SavePlacement();
             _form.Resize += (sender, args) => { if (_form.WindowState != FormWindowState.Minimized) { if (_form.WindowState != _lastShownState) { _lastShownState = _form.WindowState; SavePlacement(); } } };
@@ -363,7 +407,7 @@ namespace Lookout
                 _browser.ZoomFactor = _zoom;
                 core.NavigateToString(LoadingHtml());
                 // Reuse a scanner that is already running (second launch, or started elsewhere).
-                if (!await IsServerReadyAsync())
+                if (!await IsServerReadyAsync() && await TakeTurnAsync())
                 {
                     StartScanner();
                     // A big database, or rules that changed since last time, can take minutes before the scanner answers.
@@ -476,10 +520,31 @@ namespace Lookout
             throw new TimeoutException("The scanner did not respond within " + (int)timeout.TotalSeconds + " seconds. See lookout-desktop.log for details.");
         }
 
+        // Lookout closed and opened again at once: the scanner of before may still be saving. Two of them never work on the
+        // same data, so this one waits for that (a few seconds at most). False: another window has started one meanwhile.
+        private async Task<bool> TakeTurnAsync()
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            while (!_hasTurn)
+            {
+                try { _hasTurn = _scannerTurn.WaitOne(0); } catch (AbandonedMutexException) { _hasTurn = true; } // its window ended without letting go
+                if (_hasTurn || DateTime.UtcNow > deadline) break;
+                await Task.Delay(200);
+                if (await IsServerReadyAsync()) return false;
+            }
+            return true;
+        }
+
+        private static string NewKey()
+        {
+            var bytes = new byte[24];
+            using (var random = new RNGCryptoServiceProvider()) random.GetBytes(bytes);
+            return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+        }
+
         private void StartScanner()
         {
             string node = FindNode(_appDir);
-            try { var log = new FileInfo(Path.Combine(_appDir, "lookout-desktop.log")); if (log.Exists && log.Length > 1000000) log.Delete(); } catch { }
             var start = new ProcessStartInfo
             {
                 FileName = node,
@@ -490,12 +555,38 @@ namespace Lookout
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            start.EnvironmentVariables["LOOKOUT_EXIT_KEY"] = _exitKey;
             _server = new Process { StartInfo = start, EnableRaisingEvents = true };
             _server.OutputDataReceived += (sender, args) => { if (!String.IsNullOrEmpty(args.Data)) Log(args.Data); };
             _server.ErrorDataReceived += (sender, args) => { if (!String.IsNullOrEmpty(args.Data)) Log(args.Data); };
             if (!_server.Start()) throw new InvalidOperationException("Node.js could not be started.");
             _server.BeginOutputReadLine();
             _server.BeginErrorReadLine();
+        }
+
+        // Ask the scanner this window started to stop: it ends a running agent and the tunnel, saves what changed in the last
+        // seconds and closes its files. Only one that does not answer, or is not done in time, is ended outright.
+        private void StopScanner(int askMs, int waitMs)
+        {
+            Process server = _server;
+            if (server == null) return;
+            try
+            {
+                if (server.HasExited) return;
+                try
+                {
+                    var request = (HttpWebRequest)WebRequest.Create(AppUrl + "api/shutdown");
+                    request.Method = "POST"; request.ContentLength = 0; request.Timeout = askMs; request.Proxy = null;
+                    request.Headers["X-Lookout-Exit"] = _exitKey;
+                    using (request.GetResponse()) { }
+                    if (server.WaitForExit(waitMs)) return;
+                    Log("The scanner was not done after " + waitMs / 1000 + " seconds and was ended.");
+                }
+                catch (WebException ex) { Log("The scanner did not answer when Lookout closed (" + ex.Message + ") and was ended."); }
+                if (!server.HasExited) server.Kill();
+            }
+            catch { }
+            finally { if (_hasTurn) { _hasTurn = false; try { _scannerTurn.ReleaseMutex(); } catch { } } }
         }
 
         private static string FindNode(string appDir)
@@ -520,10 +611,20 @@ namespace Lookout
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
             SavePlacement();
-            if (_exiting) return;
+            if (_exiting || e.CloseReason == CloseReason.WindowsShutDown) return; // Windows is shutting down: never held up
             e.Cancel = true;
             _form.Hide();
             _tray.ShowBalloonTip(2500, "Lookout is still running", "The scanner is in the notification area. Click its icon to reopen the dashboard.", ToolTipIcon.Info);
+        }
+
+        // Windows is shutting down, or the person is signing out: there are about five seconds to save in.
+        private void OnFormClosed(object sender, FormClosedEventArgs e)
+        {
+            if (_exiting) return;
+            _exiting = true;
+            _tray.Visible = false;
+            StopScanner(1500, 3000);
+            _log.Close();
         }
 
         // Reopened from the tray: as it was (maximised or not), back on a screen if its monitor has gone.
@@ -563,16 +664,13 @@ namespace Lookout
             SavePlacement();
             _tray.Visible = false;
             _tray.Dispose();
-            try { if (_server != null && !_server.HasExited) _server.Kill(); }
-            catch { }
+            _form.Hide(); // gone at once; the scanner takes a moment more
+            StopScanner(5000, 15000);
+            _log.Close();
             _form.Close();
             ExitThread();
         }
 
-        private void Log(string text)
-        {
-            try { File.AppendAllText(Path.Combine(_appDir, "lookout-desktop.log"), DateTime.Now.ToString("s") + " " + text + Environment.NewLine); }
-            catch { }
-        }
+        private void Log(string text) { _log.Write(text); }
     }
 }

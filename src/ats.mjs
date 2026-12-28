@@ -41,6 +41,8 @@ export async function detectAts(website, nameHint = '') {
   return null;
 }
 
+/** The address a platform's boards are all asked at ('' where every company has its own, or it is read another way). */
+export const boardHost = provider => ({ greenhouse: 'boards-api.greenhouse.io', lever: 'api.lever.co', ashby: 'api.ashbyhq.com', workable: 'apply.workable.com', smartrecruiters: 'api.smartrecruiters.com' })[provider] || '';
 /** Fetch all current postings of one ATS board as normalized postings (minus `source`). */
 export async function fetchBoard({ provider, board, company, known, state }) {
   const b = encodeURIComponent(board);

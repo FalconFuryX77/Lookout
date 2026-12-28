@@ -57,16 +57,18 @@ export const RUN_DEFAULTS = { on: false, program: 'claude', perDay: 10, minutes:
 // themselves, no kind may go above them (limitsFor).
 //   - filling a form with the extension as its hands (src/formhands.mjs, "apply"): a read, a fill and a read again per
 //     step, waits for pages, perhaps a wait for the person at a sign-in; many short turns, each carrying the form's
-//     fields again. The person asked for no limits on it: no time limit, no spending limit, no turn limit and it
-//     does not count toward the runs a day (NO_LIMITS). It ends when the agent finishes or the person cancels it.
+//     fields again. The person asked for no limits on it: no time limit (it may be waiting for them at a sign-in) and
+//     it does not count toward the runs a day (UNLIMITED). It ends when the agent finishes or the person cancels it.
+//     Since 2026-12-28 it has a safety stop as well, for an agent that goes round in circles: 80 turns or $5.00. Real
+//     forms took 7 to 12 turns and $0.05 to $0.09, so a form that gets anywhere never meets it.
 export const KIND_LIMITS = { tuning: { minutes: 15, budgetUsd: 1.5 }, prepare: { minutes: 10, budgetUsd: 1 }, cv: { minutes: 8, budgetUsd: 0.75 } };
-/** Kinds of run with no time, spending, turn or daily limit: the person's choice for filling a form. */
-export const NO_LIMITS = new Set(['apply']);
+/** Kinds of run with no time or daily limit, the person's choice for filling a form; only a safety stop in dollars (and KIND_TURNS). */
+export const UNLIMITED = { apply: { budgetUsd: 5 } };
 // turns, where the shared MAX_TURNS is too few
-export const KIND_TURNS = {};
+export const KIND_TURNS = { apply: 80 };
 /** The time and spending limits of one run of this kind, from the shared settings s. { minutes, budgetUsd, own } */
 export function limitsFor(purpose, s = RUN_DEFAULTS) {
-  if (NO_LIMITS.has(purpose)) return { minutes: 0, budgetUsd: 0, own: false, none: true };
+  if (UNLIMITED[purpose]) return { minutes: 0, budgetUsd: UNLIMITED[purpose].budgetUsd, own: false, none: true };
   const k = KIND_LIMITS[purpose]; if (!k) return { minutes: s.minutes, budgetUsd: s.budgetUsd, own: false };
   if (!s.ownLimits) return { minutes: k.minutes, budgetUsd: k.budgetUsd, own: false };
   return { minutes: Math.min(k.minutes, s.minutes), budgetUsd: Math.min(k.budgetUsd, s.budgetUsd), own: true };
@@ -149,7 +151,7 @@ export const commandFor = (prog, args) => (prog.how === 'exe' ? [prog.file, args
 /** Claude Code's arguments for one run. Nothing secret and no part of the task is in them. */
 export function claudeArgs({ mcpConfig, maxTurns = MAX_TURNS, budgetUsd = RUN_DEFAULTS.budgetUsd, purpose = 'reputation' }) {
   return ['-p', FIXED_PROMPT, '--output-format', 'json', '--tools', purposeOf(purpose).builtIn.join(','), '--permission-mode', 'dontAsk', '--no-session-persistence',
-    '--settings', '{"disableAllHooks":true}', ...(NO_LIMITS.has(purpose) ? [] : ['--max-turns', String(maxTurns), '--max-budget-usd', Number(budgetUsd).toFixed(2)]),
+    '--settings', '{"disableAllHooks":true}', '--max-turns', String(maxTurns), '--max-budget-usd', Number(budgetUsd).toFixed(2),
     '--model', RUN_MODEL, '--system-prompt', RUN_SYSTEM, '--disable-slash-commands',
     '--strict-mcp-config', '--mcp-config', mcpConfig, '--allowedTools', ...toolsFor(purpose)];
 }
@@ -206,7 +208,7 @@ export function makeRunner(o) {
     prog = { at: now(), found: found && version ? found : null, version, path: found?.file || '' };
     return prog;
   }
-  const today = () => S.agentRuns.filter(r => !NO_LIMITS.has(r.purpose) && dayOf(Date.parse(r.startedAt)) === dayOf(now())).length + [...active.values()].filter(a => !NO_LIMITS.has(a.run.purpose) && !S.agentRuns.includes(a.run)).length;
+  const today = () => S.agentRuns.filter(r => !UNLIMITED[r.purpose] && dayOf(Date.parse(r.startedAt)) === dayOf(now())).length + [...active.values()].filter(a => !UNLIMITED[a.run.purpose] && !S.agentRuns.includes(a.run)).length;
   /** Why a run for this purpose cannot start now, in one plain sentence, or '' when it can. Never starts anything. */
   function check(purpose) {
     const s = settings();
@@ -219,14 +221,14 @@ export function makeRunner(o) {
     if (!o.connected()) return 'No agent is connected.';
     if (!prog.found) return `Lookout could not find ${programName()} on this computer.`;
     if (active.size) return `${programName()} is already running a task for Lookout. One at a time.`;
-    if (!NO_LIMITS.has(purpose) && today() >= s.perDay) return `Today's limit of ${s.perDay} run${s.perDay === 1 ? '' : 's'} is reached, so Lookout did not start your agent.`;
+    if (!UNLIMITED[purpose] && today() >= s.perDay) return `Today's limit of ${s.perDay} run${s.perDay === 1 ? '' : 's'} is reached, so Lookout did not start your agent.`;
     return '';
   }
   function record(run) { if (!S.agentRuns.includes(run)) S.agentRuns.unshift(run); if (S.agentRuns.length > KEEP_RUNS) S.agentRuns.length = KEEP_RUNS; o.onChange?.(); }
   /** Start one run. Returns the run record; onEnd(run) is called once when it has ended (then the run is kept). */
   function start({ purpose, company, prompt, roleId, onEnd = () => { } }) {
     const s = settings(); const found = prog.found; const lim = limitsFor(purpose, s);
-    const run = { id: crypto.randomBytes(6).toString('base64url'), purpose, company, ...(roleId ? { roleId } : {}), program: programName(), model: RUN_MODEL, startedAt: new Date(now()).toISOString(), status: 'running', ...(lim.none && !o.timeoutMs ? {} : { limitMs: o.timeoutMs || lim.minutes * 6e4, budgetUsd: lim.budgetUsd }) };
+    const run = { id: crypto.randomBytes(6).toString('base64url'), purpose, company, ...(roleId ? { roleId } : {}), program: programName(), model: RUN_MODEL, startedAt: new Date(now()).toISOString(), status: 'running', ...(lim.none && !o.timeoutMs ? {} : { limitMs: o.timeoutMs || lim.minutes * 6e4 }), budgetUsd: lim.budgetUsd };
     let dir = '';
     const end = (status, note = '') => {
       const a = active.get(run.id); if (!a) return; active.delete(run.id); clearTimeout(a.timer);
@@ -257,7 +259,9 @@ export function makeRunner(o) {
       child.on('close', code => {
         const r = parseResult(out);
         if (r) { if (Number.isFinite(r.total_cost_usd)) run.costUsd = Math.round(r.total_cost_usd * 10000) / 10000; if (Number.isFinite(r.num_turns)) run.turns = r.num_turns; const u = usageOf(r); if (u) { run.models = u.models; run.tokens = u.tokens; } }
-        const said = String(r?.result || r?.subtype || err.trim().split(/\r?\n/).pop() || '').replace(/\s+/g, ' ').slice(0, 300);
+        // what Claude Code calls it when one of the limits above ended the run, in words
+        const stopped = { error_max_turns: `It was stopped after ${KIND_TURNS[purpose] || MAX_TURNS} steps, the most one run may take.`, error_max_budget_usd: `It was stopped at $${lim.budgetUsd.toFixed(2)}, the most this run may spend.` }[r?.subtype];
+        const said = stopped || String(r?.result || r?.subtype || err.trim().split(/\r?\n/).pop() || '').replace(/\s+/g, ' ').slice(0, 300);
         if (code !== 0 || r?.is_error) end('error', said || `It stopped with exit code ${code}.`); else { if (said) run.result = said; end('ended'); }
       });
     } catch (e) { setImmediate(() => end('error', `It could not be started (${e.message}).`)); }
@@ -274,7 +278,7 @@ export function makeRunner(o) {
     const runs = S.agentRuns; const all = n === -1;
     return { settings: settings(), programs: PROGRAMS, model: { id: RUN_MODEL, name: RUN_MODEL_NAME }, program: { name: programName(), found: !!p.found, version: p.version, path: p.path || '' }, connected: !!o.connected(), maxTurns: MAX_TURNS,
       // each kind's own limits beside the shared ones (KIND_LIMITS; the person's own numbers are the ceiling)
-      kinds: Object.fromEntries([...Object.keys(KIND_LIMITS), ...NO_LIMITS].map(k => [k, limitsFor(k, settings())])),
+      kinds: Object.fromEntries([...Object.keys(KIND_LIMITS), ...Object.keys(UNLIMITED)].map(k => [k, limitsFor(k, settings())])),
       today: today(), running: [...active.values()].map(a => ({ id: a.run.id, purpose: a.run.purpose, company: a.run.company, startedAt: a.run.startedAt })),
       total: runs.length, kept: KEEP_RUNS, runs: all ? runs : runs.slice(0, Math.max(5, n)) };
   }
