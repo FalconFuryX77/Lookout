@@ -35,16 +35,32 @@ export function harvestBoards(text) {
   return [...out.values()];
 }
 
-// Repo searches that surface new curated job lists. `fork:false` avoids hundreds of stale copies.
-const QUERIES = [
-  'internships 2027 in:name,description fork:false',
-  'summer internships in:name,description fork:false',
-  'new grad positions in:name,description fork:false',
-  'new grad 2026 in:name,description fork:false',
-  'off-season internships fork:false',
-  'india internships in:name,description fork:false',
-  'job board listings json fork:false',
-];
+/**
+ * Repo searches that surface new curated job lists, for this year and the next: a list for next summer is up from the
+ * middle of this year on. `fork:false` avoids hundreds of stale copies.
+ */
+export function listQueries(year = new Date().getFullYear()) {
+  return [...[year, year + 1].flatMap(y => [`internships ${y} in:name,description fork:false`, `new grad ${y} in:name,description fork:false`]),
+    'summer internships in:name,description fork:false', 'new grad positions in:name,description fork:false', 'off-season internships fork:false',
+    'india internships in:name,description fork:false', 'job board listings json fork:false'];
+}
+export const MOST_WAIT = 36e5, MOST_WAIT_LIST = 6 * 36e5, GONE_FOR = 864e5;
+/**
+ * A list or feed could not be read. Notes it in its status `st` ({ fails, goneSince }) and says how long to leave it, in ms.
+ * No answer at all is most likely this computer's own connection (asleep, no Wi-Fi), so it is asked again at its usual
+ * pace. A site that did answer, with an error, is left twice as long each time in a row, up to `most` (an hour for
+ * Lookout's own sources, six for a list found on GitHub).
+ */
+export function afterFailure(st, e, every, most = MOST_WAIT, now = Date.now()) {
+  if (!e?.status && !(e instanceof SyntaxError)) return every;
+  st.fails = (st.fails || 0) + 1;
+  if (e.status === 404 || e.status === 410) st.goneSince ||= new Date(now).toISOString(); else delete st.goneSince;
+  return Math.max(every, Math.min(most, every * 2 ** Math.min(20, st.fails - 1)));
+}
+/** It was read: nothing of the failures before counts any more. */
+export function afterSuccess(st) { delete st.fails; delete st.goneSince; }
+/** Has a list's file been gone (404 or 410 every time, at least three times) for a whole day? */
+export const isGone = (st, now = Date.now()) => !!st.goneSince && st.fails >= 3 && now - Date.parse(st.goneSince) >= GONE_FOR;
 const CANDIDATE_PATHS = ['.github/scripts/listings.json', 'listings.json', 'data/listings.json', 'data/jobs.json'];
 
 function looksLikeListings(data) {
@@ -62,7 +78,7 @@ export async function discoverGithubLists(known, log = () => { }) {
   const found = [];
   const since = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
   const seenRepos = new Set();
-  for (const q of QUERIES) {
+  for (const q of listQueries()) {
     let items = [];
     try {
       const { data } = await getJson(`https://api.github.com/search/repositories?q=${encodeURIComponent(`${q} pushed:>${since}`)}&sort=updated&per_page=30`, { conditional: false, headers: { accept: 'application/vnd.github+json' } });

@@ -128,13 +128,14 @@ export function due(note, now = Date.now()) {
 
 /**
  * The background reader. deps: { jobs() the stored roles, work() the countries the person may work in ([] for none),
- * boardOf(company, provider), allowed(host) whether a site may be asked now, get(url) the request (returns the parsed JSON; throws with .status on an HTTP error),
+ * boardOf(company, provider), allowed(host) whether a site may be asked now, restUntil(host) until when everything in
+ * Lookout leaves it alone (src/hosts.mjs), or 0, get(url) the request (returns the parsed JSON; throws with .status on an HTTP error),
  * apply(job, { text, location, via }) stores the text and reads the role again, note(job) after any change to a role's
  * note, state the saved counters ({ day, requests, read, hosts }), paused() the person's pause switch, now(), log() }.
  */
 export class TextReader {
   constructor(deps) {
-    this.d = { now: Date.now, log: () => { }, paused: () => false, work: () => [], boardOf: () => '', allowed: () => true, note: () => { }, gap: READ_GAP_MS, cap: DAILY_CAP, ...deps };
+    this.d = { now: Date.now, log: () => { }, paused: () => false, work: () => [], boardOf: () => '', allowed: () => true, restUntil: () => 0, note: () => { }, gap: READ_GAP_MS, cap: DAILY_CAP, ...deps };
     this.d.state ||= {}; this.boards = new Map(); this.list = null; this.builtAt = 0; this.busy = false;
   }
   get state() { const s = this.d.state; const day = new Date(this.d.now()).toISOString().slice(0, 10); if (s.day !== day) { s.day = day; s.requests = 0; s.read = 0; } s.hosts ||= {}; return s; }
@@ -156,7 +157,7 @@ export class TextReader {
     const s = this.state;
     return { lacking, readable, readToday: s.read || 0, requestsToday: s.requests || 0, cap: this.d.cap, paused: !!this.d.paused() };
   }
-  hostFree(host, now) { const h = this.state.hosts[host]; return !h || ((now - (h.last || 0) >= (SLOW_HOSTS[host]?.gap || this.d.gap)) && now >= (h.restUntil || 0)); }
+  hostFree(host, now) { if (this.d.restUntil(host)) return false; const h = this.state.hosts[host]; return !h || ((now - (h.last || 0) >= (SLOW_HOSTS[host]?.gap || this.d.gap)) && now >= (h.restUntil || 0)); }
   /** Read at most one posting: the first in the queue whose host may be asked now. Returns what happened, or null. */
   async step() {
     if (this.busy || this.d.paused()) return null;
@@ -186,6 +187,8 @@ export class TextReader {
       h.fails = 0; h.restUntil = 0;
     } catch (e) {
       const st = e?.status || 0;
+      // the platform asked everything in Lookout to slow down: that is not about this role, which keeps its turn
+      if (e?.resting || (st === 429 && this.d.restUntil(route.host))) { this.list?.unshift({ j, route }); return { id: j.id, r: 'later', via: route.provider }; }
       if (st === 404 || st === 410) return note('gone');
       if (e?.blocked || BLOCKED.test(String(e?.message || ''))) { h.restUntil = now + HOST_REST[1]; return note('blocked'); }
       // too many requests, a server error or no answer: the host rests, the role is tried again later

@@ -87,6 +87,8 @@ export async function openBrowser(allowOrigin, { width = 1440, height = 900 } = 
   // forever). Past the limit it answers { error } and the error is recorded, so the check fails with a message.
   const LIMIT = { 'Runtime.evaluate': 60000 };
   const send = (method, params = {}, ms = LIMIT[method] || 30000) => new Promise(r => {
+    // (a closed connection takes what is sent and never answers: say so at once instead of waiting out every command's limit)
+    if (ws.readyState !== WebSocket.OPEN) { if (!errors.some(e => /connection to the test browser/.test(e))) errors.push('timeout: the connection to the test browser was lost'); return r({ id: 0, error: { message: 'the browser connection is closed' } }); }
     const i = ++id; const t = setTimeout(() => { if (!pend.has(i)) return; pend.delete(i); const msg = `${method} had no answer after ${ms / 1000} s`; errors.push(`timeout: ${msg}`); r({ id: i, error: { message: msg, timeout: true } }); }, ms);
     pend.set(i, m => { clearTimeout(t); r(m); });
     try { ws.send(JSON.stringify({ id: i, method, params })); } catch (e) { clearTimeout(t); pend.delete(i); r({ id: i, error: { message: `the browser connection is closed (${e.message})` } }); }

@@ -21,7 +21,7 @@ process.env.LOOKOUT_AGENT_PROGRAM = path.join(APP, 'tests', 'fake-agent.mjs'); p
 process.env.LOOKOUT_TEST_OPEN_LIMIT_MS = '8000';
 const FAKE_LOG = path.join(os.tmpdir(), `lookout-mcp-fake-agent-${process.pid}.log`); fs.rmSync(FAKE_LOG, { force: true }); process.env.LOOKOUT_FAKE_LOG = FAKE_LOG;
 const { dir, ids } = await makeData();
-const server = await startServer(dir, testPort());
+const server = await startServer(dir, testPort(), { env: { LOOKOUT_EXIT_KEY: 'made-up-exit-key' } });
 const B = server.url; const PORT = Number(new URL(B).port);
 const PERSON = { name: 'Robin Madeup', email: 'robin.madeup@example.com', phone: '+91 98765 43210', github: 'https://github.example/robin-madeup', linkedin: 'https://linkedin.example/in/robin-madeup', portfolio: 'https://robin.example' };
 const SECRET_BITS = [PERSON.email, PERSON.phone, 'Robin Madeup', 'robin-madeup', 'robin.example'];
@@ -852,6 +852,13 @@ try {
   const made = fs.existsSync(path.join(empty, '.cursor', 'mcp.json')) && fs.existsSync(path.join(empty, '.codex', 'config.toml'));
   spawnSync(process.execPath, [path.join(APP, 'bin', 'lookout.mjs'), 'connect', '--remove', '--home', empty], { encoding: 'utf8' });
   check('a file connect had to create is created, and --remove deletes it again', fresh.status === 0 && made && !fs.existsSync(path.join(empty, '.cursor', 'mcp.json')) && !fs.existsSync(path.join(empty, '.codex', 'config.toml')));
+  // ---- closing Lookout while it runs the agent: the agent and what it started end too, and the run is on record
+  { await api(B, '/api/settings', { agentContact: false }); const on = await api(B, '/api/agent-runs/settings', { on: true, reputation: true, perDay: 100 }); const go = await api(B, '/api/reputation/lookup', { company: 'Lumen Harbor' });
+    const own = () => logLines().filter(l => l.child || /Lumen Harbor/.test(l.task || '')); for (let i = 0; i < 60 && !own().some(l => l.child); i++) await sleep(250);
+    const pids = own().flatMap(l => [l.pid, l.child]).filter(Boolean); const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } }; const were = pids.filter(alive).length;
+    const bye = await raw('POST', '/api/shutdown', undefined, { 'x-lookout-exit': 'made-up-exit-key' }); for (let i = 0; i < 60 && server.proc.exitCode === null; i++) await sleep(250);
+    const { DatabaseSync } = await import('node:sqlite'); const d = new DatabaseSync(path.join(dir, 'lookout.db'), { readOnly: true }); const run = JSON.parse(d.prepare("SELECT v FROM kv WHERE k = 'agentRuns'").get()?.v || '[]').find(r => r.company === 'Lumen Harbor'); d.close();
+    check('closing Lookout while it runs the agent ends the agent and everything it started, and the run is on record as cancelled', on.status === 200 && were === 2 && bye.status === 200 && server.proc.exitCode === 0 && !pids.some(alive) && run?.status === 'cancelled' && !!run.endedAt, JSON.stringify([on.status, go.status, go.data?.error, were, bye.status, server.proc.exitCode, pids.map(alive), run?.status])); }
 } catch (e) { check('the test ran to the end', false, e.stack?.split('\n').slice(0, 3).join(' | ')); }
 finally {
   await A?.close(); await B2?.close();

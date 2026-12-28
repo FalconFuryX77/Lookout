@@ -110,6 +110,8 @@ export function addSkillWords(list = []) {
   if (n) { buildIndex(); cache.clear(); }
   return n;
 }
+/** Every skill word known now (built in, from the vocabulary, from tuning reviews), as text: two that know the same are the same text. */
+export const skillWords = () => JSON.stringify([[...BY_NAME].map(([k, v]) => `${k}|${v?.name}|${v?.group}`).sort(), SKILL_INDEX.map(s => `${s.name}|${s.group}|${s.re}`).sort()]);
 /** The words that are skills only in some places (R-4.1-04), for the tuning review's "ambiguous" changes. */
 export const AMBIGUOUS_SKILLS = () => [...WORD_SKILLS];
 /** The groups a new skill may join. */
@@ -175,16 +177,19 @@ const lineSplit = text => String(text || '').split(/\n|(?:\s•\s)/).map(l => l.
  * 'role'). A line under a required or role heading that says it is a plus is 'optional' for that line. With no
  * headings at all, every line is 'role'. [{ line, kind }]
  */
-const secMemo = new Map(); // the same posting is cut several times in a row (skills, years, work mode, degree...)
+// the same posting is cut several times in a row (skills, years, work mode, degree...), with its company's name or without.
+// Kept by the text itself and then the company: one long key of both had to be made and read through on every call.
+const secMemo = new Map();
 export function sectionsOf(text = '', { company = '' } = {}) {
-  const key = `${company}\u0001${text}`; const hit = secMemo.get(key); if (hit) return hit;
+  let by = secMemo.get(text); const hit = by?.get(company); if (hit) return hit;
   const r = sectionsNow(text, company);
-  if (secMemo.size > 64) secMemo.delete(secMemo.keys().next().value);
-  secMemo.set(key, r); return r;
+  if (!by) { if (secMemo.size > 64) secMemo.delete(secMemo.keys().next().value); secMemo.set(text, by = new Map()); }
+  if (by.size > 8) by.clear(); // (one text at many companies: an agency's)
+  by.set(company, r); return r;
 }
 function sectionsNow(text, company) {
   const lines = lineSplit(text); const out = []; let kind = 'unknown'; let any = false;
-  const co = companyRe(company);
+  const co = companyIn(company);
   for (let l of lines) {
     // "Requirements: 3+ years of Python", "Experience: 2+ years": a heading and its first line on one line
     const inl = l.match(/^([^:]{3,40}):\s+(\S.*)$/); const hi = inl && headingKind(`${inl[1]}:`);
@@ -194,7 +199,7 @@ function sectionsNow(text, company) {
       if (h) { kind = h; any = true; out.push({ line: l, kind: h, head: true }); continue; }
     }
     let k = kind;
-    if (k === 'unknown') k = co && co.test(l) && l.length > 120 ? 'company' : 'role';
+    if (k === 'unknown') k = co && l.length > 120 && co.test(l) ? 'company' : 'role';
     // (was: the kind the heading gave; a reader that works sentence by sentence may read the other sentences of the line
     // as that kind, R-4.1-09)
     else if ((k === 'required' || k === 'role') && NICE_LINE.test(l)) { out.push({ line: l, kind: 'optional', was: k }); continue; }
@@ -204,15 +209,30 @@ function sectionsNow(text, company) {
   return out;
 }
 const CO_SUFFIX = /\b(inc|llc|ltd|limited|corp|corporation|co|gmbh|labs?|technologies|technology|ai|plc|pvt|sa|ag|bv|group|holdings)\b\.?/gi;
+// Letters and digits next to a name: then it is part of another word.
+const LETTER = /[a-z0-9\u00c0-\u024f]/i;
+const inWord = (s, i) => { if (i < 0 || i >= s.length) return false; const c = s.charCodeAt(i); return c < 128 ? (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) : (c >= 0xc0 && c <= 0x24f) || LETTER.test(s[i]); };
+// Capitals, one for one: a letter that has none, or whose capital is two letters or an English one, stays as it is.
+const upChar = c => { const u = c.toUpperCase(); return u.length === 1 && (u.charCodeAt(0) > 127 || c.charCodeAt(0) < 128) ? u : c; };
+const upper = s => { const u = s.toUpperCase(); return u.length === s.length && !/[\u0131\u017f\ud801\ud803\ud806\ud81b\ud83a]/.test(s) ? u : s.replace(/[^]/g, upChar); };
 const coMemo = new Map();
-function companyRe(company) {
+/**
+ * Finds a company's name in a line, as a word of its own, whatever the capitals: test(line), and out(line), the line with
+ * each one (and the character before it) turned into a space. Plain text search, not a pattern per company: thousands of
+ * patterns fill the memory the JavaScript engine sets apart for them (16 MB), and from then on it runs every
+ * pattern made later, the readers' own too, about ten times slower.
+ */
+export function companyIn(company) {
   const k = String(company || ''); if (coMemo.has(k)) return coMemo.get(k);
   const c = k.replace(CO_SUFFIX, ' ').replace(/[^\p{L}\p{N}&.+ -]/gu, ' ').replace(/\s+/g, ' ').trim();
-  // (letters and digits by plain ranges: a Unicode class in a case-blind pattern is many times slower on long text)
-  const src = `(?:^|[^a-z0-9\\u00c0-\\u024f])${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9\\u00c0-\\u024f])`;
-  const re = c.length < 2 ? null : Object.assign(new RegExp(src, 'i'), { all: new RegExp(src, 'gi') });
+  const name = upper(c), n = name.length;
+  const next = (l, u, from) => { for (let i = u.indexOf(name, from); i >= 0; i = u.indexOf(name, i + 1)) if (!inWord(l, i - 1) && !inWord(l, i + n)) return i; return -1; };
+  const co = n < 2 ? null : {
+    test: l => next(l, upper(l), 0) >= 0,
+    out: l => { const u = upper(l); let i = next(l, u, 0); if (i < 0) return l; let r = '', at = 0; for (; i >= 0; i = next(l, u, at + 1)) { r += l.slice(at, Math.max(at, i - 1)) + ' '; at = i + n; } return r + l.slice(at); },
+  };
   if (coMemo.size > 5000) coMemo.clear();
-  coMemo.set(k, re); return re;
+  coMemo.set(k, co); return co;
 }
 /** Bullet-ish lines under Requirements / Qualifications style headings (kept for the role window's requirement list). */
 export function requirementLines(text = '') {
@@ -290,8 +310,8 @@ const WHERE_RANK = { title: 0, required: 1, role: 2, optional: 3 };
  * "Location:" line; the employer's own name is taken out first; degree subjects are the degree's field (R-4.1-05).
  */
 export function postingSkills({ title = '', description = '', company = '' } = {}) {
-  const co = companyRe(company);
-  const clean = l => stripDegrees(co ? l.replace(co.all, ' ') : l);
+  const co = companyIn(company);
+  const clean = l => stripDegrees(co ? co.out(l) : l);
   const parts = { title: [clean(String(title || ''))], required: [], role: [], optional: [] };
   for (const s of sectionsOf(description, { company })) {
     if (s.head || !parts[s.kind] || /^\s*(?:location|based in|office)\s*:/i.test(s.line)) continue;

@@ -3059,8 +3059,11 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
     // the contact finder: Amazon's own site on file; an address that leads there; and a company whose site is on Amazon's service
     st.upsertCompany('Amazon Web Services', { website: 'https://www.amazon.com' }); st.upsertCompany('Hosted Elsewhere', { website: 'https://hosted-elsewhere.s3.amazonaws.com' });
     const con = {}; for (const company of ['Amazon Web Services', 'Amazon Robotics', 'Hosted Elsewhere']) con[company] = st.ingest({ source: 'gh:somebody/list', title: 'Data Engineer', company, url: `https://${company.toLowerCase().replace(/\W/g, '')}.example/jobs/1`, location: 'Bengaluru, India', description: 'Write to work@somebody.example', postedAt: old, precision: 'minute' }).job.id;
-    st.dirty = true; await st.save(); st.db?.close();
-    const sv = await startServer(wdir, testPort(), { env: { LOOKOUT_OFFLINE: '', LOOKOUT_FAKE_WEB_LOG: log }, args: ['--import', new URL('./fake-web.mjs', import.meta.url).href] });
+    // Greenhouse refuses (tests/fake-web.mjs) boards an older Lookout already took for broken; and lists whose file has been gone for a day
+    const ago = h => new Date(Date.now() - h * 36e5).toISOString(); for (let i = 0; i < 30; i++) S.boards[`greenhouse:calmriver${i}`] = { key: `greenhouse:calmriver${i}`, provider: 'greenhouse', board: `calmriver${i}`, company: `Calmriver ${i}`, via: 'starter list', addedAt: ago(900), newCount: 0, polledOnce: true, errors: 5, lastError: 'HTTP 429', lastPolled: ago(1) };
+    for (const [n, more] of [['found', {}], ['mine', { imported: true }]]) { (S.dynamicSources ||= []).push({ id: `gh:gone-${n}/list`, repo: `gone-${n}/list`, name: `gone-${n}/list`, url: `https://raw.githubusercontent.com/gone-${n}/list/main/listings.json`, home: `https://github.com/gone-${n}/list`, every: 300, stars: 9, rows: 50, validated: 2, ...more }); S.sourceStatus[`gh:gone-${n}/list`] = { cursor: {}, runs: 5, dataRuns: 1, unique: 1, fails: 4, goneSince: ago(25) }; }
+    st.dirty = true; await st.save(); st.db?.close(); const temp = path.join(wdir, 'temp'); fs.mkdirSync(temp);
+    const sv = await startServer(wdir, testPort(), { env: { LOOKOUT_OFFLINE: '', LOOKOUT_FAKE_WEB_LOG: log, LOOKOUT_EXIT_KEY: 'made-up-exit-key', TEMP: temp, TMP: temp, TMPDIR: temp }, args: ['--import', new URL('./fake-web.mjs', import.meta.url).href] });
     try {
       const wait = ms => new Promise(r => setTimeout(r, ms)); const lines = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean); const to = re => lines().filter(l => re.test(l));
       for (const [key] of SITES) for (const id of ids[key]) { await api(sv.url, `/api/job/${id}`); await api(sv.url, `/api/contacts/${id}?refresh=1`); }
@@ -3077,6 +3080,21 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
         await wait(1500); await api(sv.url, '/api/settings', { experimental: { [key]: false } }); await wait(500); const at = to(re).length; await api(sv.url, '/api/scan', {}); await wait(5e3);
         check(`experimental careers sites, ${company}: only its own switch lets it be read, at once; switched off again, nothing more is sent`, refused.status === 400 && /experimental source that is switched off/.test(refused.data.error || '') && on > 0 && to(re).length === at, JSON.stringify([refused.status, on, at, to(re).length]));
       }
+      // the same run: a platform that refuses, lists that are gone
+      { const ov = (await api(sv.url, '/api/discovery')).data; const row = (await api(sv.url, '/api/meta')).data.sources; const ats = row.find(s => s.id === 'ats');
+        check('platforms, the running app: Greenhouse refused once is asked for nothing more by anything in Lookout, though 30 of its boards are due', to(/boards-api\.greenhouse\.io/).length === 1, String(to(/boards-api\.greenhouse\.io/).length));
+        check('...Sources says so, in words', /Greenhouse asked Lookout to slow down: its boards are read again from \d\d:\d\d/.test(ats?.error || ''), ats?.error);
+        const n = k => to(new RegExp(`gone-${k}/list/main`)).length; check('failing lists, the running app: one found on GitHub whose file has been gone for a day is dropped and said so; one the person imported is kept, and left longer each time', !row.some(s => s.id === 'gh:gone-found/list') && ov.log.some(l => l.kind === 'retired' && l.text === 'gone-found/list' && l.via === 'its file is no longer there') && row.some(s => s.id === 'gh:gone-mine/list') && n('found') === 1 && n('mine') >= 1 && /gone-mine\/list: HTTP 404 \(5 times in a row; next try in 80 minutes\)/.test(sv.log()), JSON.stringify([n('found'), n('mine')])); }
+      // a backup's temporary copy, which holds every key, goes also when the download is broken off
+      { const left = () => fs.readdirSync(temp).filter(f => /backup/.test(f)); const whole = Buffer.from(await (await fetch(sv.url + '/api/backup')).arrayBuffer()); const stop = new AbortController(); const r = await fetch(sv.url + '/api/backup', { signal: stop.signal }); stop.abort(); await r.body?.cancel().catch(() => { }); for (let i = 0; i < 20 && left().length; i++) await wait(250);
+        check('backup: the file is a whole database, and its temporary copy is gone after a download and after one broken off', whole.subarray(0, 15).toString() === 'SQLite format 3' && r.status === 200 && !left().length, JSON.stringify([whole.length, left()])); }
+      // closing, as the Lookout window asks for it: only with the key it was started with; everything is saved first
+      { const ask = headers => fetch(sv.url + '/api/shutdown', { method: 'POST', headers: { origin: sv.url, 'content-type': 'application/json', ...headers } }).then(r => r.status, () => 0); const no = [await ask({}), await ask({ 'x-lookout-exit': '' }), await ask({ 'x-lookout-exit': 'made-up-exit-kez' })];
+        const up = (await api(sv.url, '/api/meta')).status; await api(sv.url, '/api/filter-sets', { name: 'Made just before closing' }); const yes = await ask({ 'x-lookout-exit': 'made-up-exit-key' }); for (let i = 0; i < 60 && sv.proc.exitCode === null; i++) await wait(250);
+        const open = fs.readdirSync(wdir).filter(f => f.endsWith('-wal')); // (looked for before this test opens the file itself)
+        const { DatabaseSync } = await import('node:sqlite'); const d = new DatabaseSync(path.join(wdir, 'lookout.db'), { readOnly: true }); const file = d.prepare('SELECT v FROM kv').all().some(x => x.v.includes('Made just before closing')) || d.prepare('SELECT v FROM item').all().some(x => x.v.includes('Made just before closing')); const bad = d.prepare("SELECT v FROM item WHERE t = 'boards'").all().map(x => JSON.parse(x.v)).filter(b => b.provider === 'greenhouse' && b.errors); d.close();
+        check('closing: refused without the key the window was given', no.join() === '403,403,403' && up === 200, no.join()); check('closing: with it, the scanner saves what changed a moment ago and ends by itself', yes === 200 && sv.proc.exitCode === 0 && file && /closing: the Lookout window was closed/.test(sv.log()) && !open.length, JSON.stringify([yes, sv.proc.exitCode, file, open]));
+        check('platforms, the running app: no board was taken for broken, and those an older Lookout had marked so are free again', !bad.length && /boards: 30 boards/.test(sv.log()), JSON.stringify(bad.slice(0, 2))); }
     } finally { await sv.stop(); await removeDir(wdir); }
   }
 
@@ -3213,6 +3231,65 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
     check('early-career room: when two leave, two come back, and it settles on the newest', back.filter(Boolean).length === 2 && then.length <= 1 && have.join() === '1,2', JSON.stringify({ back, then, have }));
     check('early-career room full: a new internship still comes in', take(4, 2).isNew === true); st.prune(); check('...and stays, in the place of the oldest', st.state.jobs.some(j => j.company === 'Harborlight 4') && !st.state.jobs.some(j => j.company === 'Harborlight 2'));
   } finally { st.db?.close(); await removeDir(edir); }
+}
+
+// One pace and one rest per careers platform (src/hosts.mjs): "too many requests" is about this computer, not about the
+// board that happened to be asked, so nothing asks that platform again until its rest is over, and then one goes first.
+{
+  const { Hosts, RestingError, retryAfterMs, FIRST_REST, LONGEST_REST, PLATFORM_HOSTS, MOST_SLOW, EASE_AFTER } = await import('../src/hosts.mjs'); const { boardHost } = await import('../src/ats.mjs');
+  const GH = 'boards-api.greenhouse.io', gap = PLATFORM_HOSTS[GH]; let t = 1e12; const waits = []; const said = [];
+  const H = new Hosts({ now: () => t, wait: async ms => { waits.push(ms); }, log: m => said.push(m) }); const tryTurn = async h => { try { await H.turn(h); return true; } catch (e) { return e; } };
+  for (let i = 0; i < 4; i++) await H.turn(GH);
+  check('platforms: requests to one platform leave one gap apart, and another host is not held up by it', waits.join() === [gap, 2 * gap, 3 * gap].join() && (await H.turn('jobs.example'), await H.turn('api.lever.co'), waits.length === 3), waits.join());
+  H.answered(GH, 429); const r1 = await tryTurn(GH); const until1 = H.restUntil(GH);
+  check('platforms: after a refusal nothing is sent to it: a request fails at once, says until when, and names no board', r1 instanceof RestingError && r1.resting === t + FIRST_REST && until1 === t + FIRST_REST && (await tryTurn('api.ashbyhq.com')) === true && said.length === 1, String(r1));
+  H.answered(GH, 429); H.answered(GH, 200); check('platforms: answers to requests already on their way change nothing: several refusals at once are one, and a late good answer does not end the rest', H.restUntil(GH) === until1 && said.length === 1);
+  t += FIRST_REST + 1; const first = await tryTurn(GH), second = await tryTurn(GH);
+  check('platforms: when the rest is over one request goes first, and the others wait for its answer', first === true && second instanceof RestingError);
+  H.answered(GH, 429); check('platforms: refused again, the rest is twice as long', H.restUntil(GH) === t + 2 * FIRST_REST);
+  t += 2 * FIRST_REST + 1; await H.turn(GH); H.answered(GH, 200); check('platforms: once that first one is answered, all go on as before', H.restUntil(GH) === 0 && (await tryTurn(GH)) === true && (await tryTurn(GH)) === true);
+  for (let i = 0; i < 12; i++) { H.answered(GH, 429); t = H.restUntil(GH) + 1; await H.turn(GH); } H.answered(GH, 429); check('platforms: never longer than an hour, whatever happens', H.restUntil(GH) === t + LONGEST_REST);
+  t = H.restUntil(GH) + 1; await H.turn(GH); H.unanswered(GH); check('platforms: a request that got no answer at all lets the next one try', (await tryTurn(GH)) === true);
+  const H2 = new Hosts({ now: () => t, wait: async () => { } }); H2.answered(GH, 429, '600'); check('platforms: the time it asks for itself (Retry-After, in seconds or as a date) is kept to', H2.restUntil(GH) === t + 600e3 && retryAfterMs(new Date(t + 9e5).toUTCString(), t) > 89e4 && retryAfterMs('soon') === 0 && retryAfterMs(undefined) === 0 && retryAfterMs('-5') === 0);
+  H2.answered('jobs.example', 429); check('platforms: a company\'s own site that refuses is no platform: nothing rests', H2.restUntil('jobs.example') === 0);
+  check('platforms: every platform whose boards share one address is known by it', ['greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters'].every(p => Object.hasOwn(PLATFORM_HOSTS, boardHost(p))) && ['recruitee', 'workday', 'oracle', 'yc', 'wellfound'].every(p => boardHost(p) === ''));
+  { const H4 = new Hosts({ now: () => t, wait: async () => { } }); const g = []; for (let i = 0; i < 6; i++) { H4.answered(GH, 429); g.push(H4.gap(GH) / gap); t = H4.restUntil(GH) + 1; await H4.turn(GH); H4.answered(GH, 200); } t += EASE_AFTER; H4.answered(GH, 200); H4.answered(GH, 200); const eased = H4.gap(GH) / gap; for (let i = 0; i < 9; i++) { t += EASE_AFTER; H4.answered(GH, 200); }
+    check('platforms: each refusal halves the pace, and each hour without one brings it back a step', g.join() === '2,4,8,16,16,16' && MOST_SLOW === 16 && eased === 8 && H4.gap(GH) === gap && H4.gap('jobs.example') === 0, `${g.join()} ${eased}`); }
+  // refused while waiting for its turn
+  { let go; const H3 = new Hosts({ now: () => t, wait: () => new Promise(r => { go = r; }) }); await H3.turn(GH); const waiting = H3.turn(GH).then(() => 'sent', e => e); H3.answered(GH, 429); go(); check('platforms: a request still waiting for its turn when the platform refuses is not sent', (await waiting) instanceof RestingError); }
+  // through the real request function, with the internet replaced
+  { const { getText } = await import('../src/util.mjs'); const { hosts } = await import('../src/hosts.mjs'); const { TextReader } = await import('../src/fulltext.mjs'); const real = globalThis.fetch; let asked = 0; let status = 429;
+    globalThis.fetch = async () => { asked++; return new Response('{}', { status, headers: status === 429 ? { 'retry-after': '900' } : {} }); };
+    try {
+      const ask = () => getText('https://apply.workable.com/api/v1/widget/accounts/made-up', { conditional: false }).then(() => 'ok', e => e);
+      const a = await ask(), b = await ask(), c = await ask();
+      check('platforms: the boards\' and the texts\' request function keeps to it: one refusal, and the next requests are not sent', a.status === 429 && !!b.resting && !!c.resting && asked === 1 && hosts.restUntil('apply.workable.com') > Date.now() + 14 * 60e3, JSON.stringify([asked, a.message, b.message]));
+      // a posting's text on a resting platform: the role keeps its turn, with nothing noted against it
+      let clock = Date.now(); let rest = 0; const job = { id: 'rest-1', title: 'Software Engineer', company: 'Made-up', cs: true, type: 'Full-time', url: 'https://jobs.smartrecruiters.com/made-up/1000001', sources: [{ source: 'gh:x/y', url: 'https://jobs.smartrecruiters.com/made-up/1000001' }], description: '', location: 'Pune, India', postedAt: new Date(clock - 864e5).toISOString() };
+      const rd = new TextReader({ jobs: () => [job], now: () => clock, restUntil: () => (rest > clock ? rest : 0), get: async () => { rest = clock + 6e4; throw Object.assign(new Error('HTTP 429'), { status: 429 }); }, apply: () => { } });
+      const s1 = await rd.step(); clock += 30e3; const s2 = await rd.step(); clock += 31e3; rd.d.get = async () => { throw Object.assign(new Error('HTTP 404'), { status: 404 }); }; const s3 = await rd.step();
+      check('platforms: a posting whose platform refuses keeps its place in the queue, is not asked during the rest, and is read after it', s1?.r === 'later' && s2 === null && s3?.id === 'rest-1' && s3.r === 'gone' && job.textFetch.n === 1, JSON.stringify([s1, s2, s3]));
+    } finally { globalThis.fetch = real; } }
+}
+
+// Lists and feeds that cannot be read: asked less and less, and a list whose file is gone is dropped (src/discovery.mjs).
+{
+  const { afterFailure, afterSuccess, isGone, listQueries, MOST_WAIT, MOST_WAIT_LIST } = await import('../src/discovery.mjs'); const H = 36e5, five = 300e3; const e404 = Object.assign(new Error('HTTP 404'), { status: 404 }), e500 = Object.assign(new Error('HTTP 500'), { status: 500 }); let now = Date.parse('2026-12-28T00:00:00Z');
+  const st = {}; const w = []; for (let i = 0; i < 9; i++) w.push(afterFailure(st, e404, five, MOST_WAIT_LIST, now) / 6e4);
+  check('failing lists: each failure in a row doubles the wait, up to six hours', w.join() === '5,10,20,40,80,160,320,360,360', w.join());
+  check('failing lists: gone for good only after a whole day of "not there"', !isGone(st, now + 23 * H) && isGone(st, now + 24 * H) && !isGone({ fails: 2, goneSince: new Date(now).toISOString() }, now + 99 * H));
+  afterFailure(st, e500, five, MOST_WAIT_LIST, now + H); check('failing lists: another kind of failure in between starts that day again', !isGone(st, now + 48 * H)); afterFailure(st, e404, five, MOST_WAIT_LIST, now + 2 * H); check('...counted from the next "not there"', !isGone(st, now + 25 * H) && isGone(st, now + 26 * H));
+  afterSuccess(st); check('failing lists: once read, nothing of it is left', !('fails' in st) && !('goneSince' in st) && !isGone(st, now + 99 * H));
+  const own = {}; let last = 0; for (let i = 0; i < 9; i++) last = afterFailure(own, e500, five, MOST_WAIT, now); check('failing sources: Lookout\'s own are never left longer than an hour, nor asked more often than usual', last === H && afterFailure({ fails: 3 }, e500, 6 * H, MOST_WAIT, now) === 6 * H);
+  const off = {}; check('failing lists: no answer at all (this computer offline or asleep) counts for nothing', afterFailure(off, new TypeError('fetch failed'), five, MOST_WAIT_LIST, now) === five && !off.fails && !off.goneSince);
+  const q = listQueries(2026), q2 = listQueries(2031); check('finding lists: the searches name this year and the next, whatever the year', ['internships 2026', 'internships 2027', 'new grad 2026', 'new grad 2027'].every(x => q.some(y => y.startsWith(x))) && ['internships 2031', 'internships 2032'].every(x => q2.some(y => y.startsWith(x))) && !q2.some(y => /202\d/.test(y)) && listQueries().some(y => y.includes(String(new Date().getFullYear() + 1))), q.join(' | '));
+}
+
+// The extension carries its own copy of the code it shares with Lookout (node extension/sync-shared.mjs makes it).
+{
+  const lib = new URL('../extension/lib/', import.meta.url); const text = u => fs.readFileSync(u, 'utf8').replace(/\r\n/g, '\n'); const files = fs.readdirSync(lib).filter(f => f.endsWith('.mjs'));
+  const old = files.filter(f => text(new URL(f, lib)).replace(/^\/\/ Copied from [^\n]*\n/, '') !== text(new URL('../public/' + f, import.meta.url)));
+  check('the extension\'s copies of the shared files are the same as Lookout\'s own (else run: node extension/sync-shared.mjs)', files.length >= 2 && !old.length, old.join(', '));
 }
 
 process.exitCode = done() ? 1 : 0;
