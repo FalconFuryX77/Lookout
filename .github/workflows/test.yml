@@ -1,0 +1,40 @@
+# Runs the tests on every push to main and every pull request. They need no secrets and no internet: everything runs on
+# made-up data (tests/README.md). Windows, where the app runs, gets every test file; Linux and Mac get the two that cover
+# the scanner and the agent connector. A new test file is added here and in tests/run.mjs.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:        # or by hand, from the Actions tab
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.file }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false      # one failing file does not hide the results of the others
+      matrix:
+        os: [windows-latest]
+        file: [unit, ui, autofill, mcp, tunnel, formhands]
+        include:
+          - { os: ubuntu-latest, file: unit }
+          - { os: ubuntu-latest, file: mcp }
+          - { os: macos-latest, file: unit }
+          - { os: macos-latest, file: mcp }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Run ${{ matrix.file }}
+        run: node tests/${{ matrix.file }}.test.mjs

@@ -6,6 +6,8 @@ npm test
 
 Runs `unit.test.mjs` (logic, no window), `ui.test.mjs` (the app's window in a headless Edge or Chrome), `autofill.test.mjs` (the extension's form filler on made-up forms) and `mcp.test.mjs` (the agent connector: `mcp/server.mjs` spoken to over stdio, and `lookout connect` on a made-up home folder). Needs Node.js 22.13 or later and Edge or Chrome installed. Takes about four minutes.
 
+GitHub runs them too, on every push to `main` and every pull request (`.github/workflows/test.yml`): every file on Windows, `unit` and `mcp` also on Linux and Mac.
+
 To run a second copy beside one already running, move its ports with `LOOKOUT_TEST_PORT_SHIFT` (a number added to every test port, 0 by default), for example 200.
 
 ## What the tests never touch
