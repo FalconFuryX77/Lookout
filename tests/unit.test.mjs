@@ -3359,6 +3359,15 @@ Wat bieden wij
   for (const [said, same] of [['42.000 - 54.000 Euro per year', 'EUR 42.000 - 54.000'], ['1200 euros brut/mois', '1200 € brut/mois'], ['1000euro/mese', '1000 € per month'], ['15,50 Euro/Stunde', '€15.50 per hour'], ['31,40zł/h', 'PLN 31.40 per hour'], ['8 000 - 12 000 złotych brutto miesięcznie', 'PLN 8000 - 12000 per month'], ['35 000 - 42 000 kronor per månad', 'SEK 35000 - 42000 per month'],
     ["85'000 - 95'000 Franken pro Jahr", 'CHF 85000 - 95000 per year'], ['60 000 francs suisses par an', 'CHF 60000 per year'], ['40,000 - 50,000 pounds per year', '£40,000 - £50,000'], ['60,000 Canadian dollars per year', 'CAD 60000 per year'], ['60,000 - 70,000 dollars per year', '$60,000 - $70,000'], ['725.000 kr. - 965.000 kr. DKK', 'DKK 725000 - 965000']]) check(`pay "${said}" counts as "${same}"`, X.payOf(said) && JSON.stringify(X.payOf(said)) === JSON.stringify(X.payOf(same)), JSON.stringify([X.payOf(said), X.payOf(same)]));
   for (const said of ['45 000 kr/månad', '45 000 kroner per måned', '300 000 francs par mois', '20000 pesos per month', '310.300 Lei - 415.500 Lei RON', 'CLP 76K – CLP 100K']) check(`pay "${said}": no amount in dollars is made of it`, X.payOf(said) === null, JSON.stringify(X.payOf(said)));
+  // a dollar sign with a country's letters is that country's dollar, also when the pay is taken from the text
+  for (const [said, same] of [['CA$60,000 - CA$80,000', 'CAD 60000 - 80000'], ['C$45/hour', 'CAD 45 per hour'], ['A$145K – A$200K', 'AUD 145K - 200K'], ['NZ$100,000', 'NZD 100000'], ['S$9,000 per month', 'SGD 9000 per month'], ['US$150K – US$180K', '$150K - $180K'], ['Up to$150K', '$150K'], ['$150,000 - $180,000 or CA$140,000', '$150,000 - $180,000']]) check(`pay "${said}" counts as "${same}"`, X.payOf(said) && JSON.stringify(X.payOf(said)) === JSON.stringify(X.payOf(same)), JSON.stringify([X.payOf(said), X.payOf(same)]));
+  check('Mexican pesos and reais are not dollars', ['MX$30,000 a month', 'MX$640K – MX$960K', 'R$ 5.000 por mês', 'NT$60,000 a month'].every(s => X.payOf(s) === null));
+  const { cleanSalary, extractPay } = await import('../src/enrich.mjs'); const paid = text => cleanSalary(extractPay(text)?.s || '', 'Full-time');
+  check('the letters and both figures are kept when pay is read from the text', paid('Annual base salary from CA$107,000–CA$165,000.') === 'CA$107,000 - CA$165,000.' && paid('Pay range: MX$75,000 to MX$100,000 per month') === 'MX$75,000 to MX$100,000 per month' && paid('Pay range: $75,000 — $100,000') === '$75,000 - $100,000', [paid('Annual base salary from CA$107,000–CA$165,000.'), paid('Pay range: MX$75,000 to MX$100,000 per month'), paid('Pay range: $75,000 — $100,000')].join(' | '));
+  check('pay in a currency with no rate here is still shown as written', cleanSalary('45 000 kroner per måned', 'Full-time') === '45 000 kroner per måned' && cleanSalary('MX$525K – MX$640K', 'Full-time') === 'MX$525K – MX$640K');
+  // plain IT jobs in English (the user's yes, 2026-12-29); a closer name of the work wins
+  for (const t of ['IT Architect', 'IT Apprentice', 'IT Working Student (m/f/x)', 'IT Trainee', 'Summer IT Internship', 'Intern, IT', 'Internship IT']) check(`title "${t}": IT work`, (k => k.cs === true && k.kind === 'IT & Support')(K.classify({ title: t })), JSON.stringify(K.classify({ title: t })));
+  check('...and the work a title names more closely stays the kind', K.classify({ title: 'IT Internship - AI Engineer' }).kind === 'AI / ML' && K.classify({ title: 'Trainee IT Recruiter' }).cs === false && K.classify({ title: 'Sales Intern, IT' }).cs === false);
   check('...nor given a level or sort of job by a word of another language', english.every(t => L.titleSigns(t) === null), english.filter(t => L.titleSigns(t)).join('; '));
 
   // level and sort of job from the title
@@ -3377,12 +3386,14 @@ Wat bieden wij
       const s = new St(ldir); await s.load(); const base = s.state.jobs[0];
       const add = (id, title, description, more) => { const j = { ...base, id, title, description, company: 'Bramblecode', url: `https://example.test/${id}`, urls: [`https://example.test/${id}`], type: 'Full-time', level: 'Not stated', levelHint: '', salary: '', skills: [], requirements: [], ...more }; s.state.jobs.push(j); s.byId.set(id, j); };
       add('lang-de', 'Softwareentwickler (m/w/d)', POST.German[1]); add('lang-es', 'Prácticas desarrollo de software', POST.Spanish[1], { salary: '900 € al mes' }); add('lang-en', 'Backend Engineer', EN, { level: 'Senior+', type: 'Contract' });
+      add('lang-ca', 'Backend Engineer, Toronto', `${EN}\nAnnual base salary from CA$107,000–CA$165,000.`, { salary: '$107,000' }); add('lang-us', 'Backend Engineer, Boston', `${EN}\nAnnual base salary from $107,000 to $165,000.`, { salary: '$107K' });
       delete s.state.languagesRead; s.touch(); await s.save(); await s.close();
     });
     const s = await quiet(async () => { const x = new St(ldir); await x.load(); return x; }); const at = id => s.byId.get(id), a = at('lang-de'), b = at('lang-es'), c = at('lang-en');
     check('stored roles in other languages are read again once: skills, pay, years, level', a?.skills.some(x => x.name === 'Java') && /55/.test(a.salary) && a.yearsMin === 3 && a.level === 'Mid' && s.state.languagesRead === 1, JSON.stringify([a?.skills.length, a?.salary, a?.yearsMin, a?.level]));
     check('...the sort of job too, and a pay that was there stays', b?.type === 'Internship' && b.level === 'Intern' && b.salary === '900 € al mes', JSON.stringify([b?.type, b?.level, b?.salary]));
     check('...and an English one is left as it was', c?.level === 'Senior+' && c.type === 'Contract' && !c.skills.length, JSON.stringify([c?.level, c?.type, c?.skills.length]));
+    check('...the pay in Canadian dollars gets its letters and its second figure, a source\'s own figure stays', at('lang-ca')?.salary === 'CA$107,000 - CA$165,000.' && at('lang-us')?.salary === '$107K', JSON.stringify([at('lang-ca')?.salary, at('lang-us')?.salary]));
     await quiet(() => s.close());
   } finally { await removeDir(ldir); }
 

@@ -124,6 +124,7 @@ const BARE = [
   ['Data Analytics', /\b(analytics|business intelligence|insights)\b/, 'boss'],
   ['Software Engineering', /\b(software|sw|engineering|technology|it|cloud|data engineering|data platform|devops|security|machine learning|artificial intelligence|ml|ai|genai|generative ai|llms?)\b/, 'boss'],
 ];
+const IT_JOB = /\bit (?:internship|working student|student|apprentice(?:ship)?|trainee(?:ship)?|co-?op|architect)\b|\b(?:internship|working student|apprentice(?:ship)?|trainee(?:ship)?) (?:in )?it$/;
 // Rule E: business words; with a desk or boss job noun they make the role business work
 const NOT_LEAN = /\b(adoption|deployment strateg\w+|operations|strategy|strategic|planning|planner|policy|regulatory|transformation|enablement|partnerships?|commercial|revenue|business(?! (?:analyst|systems|intelligence|applications?))|sales|customer|people|workforce|supply|procurement|events?|marketing|growth|finance|financial|risk|compliance|audit|governance|legal|program|portfolio|change management|(?<!model |ai |ml |llm )training|(?<!machine |deep |reinforcement |robot |federated )learning|communications|content|community|brand|delivery|account|client|merchant|payments operations|fraud|kyc|kyb|aml|investigat\w+|claims|underwriting|pricing|real estate|facilities|hospitality|retail|store)\b/;
 const TECH_PM = /\b(technical|software|sw|it|cloud|data|ai|ml|machine learning|infrastructure|infra|platform|api|apis|developer|devops|security|cyber|sap|erp|crm|digital|mobile|engineering|iaas|saas|systems)\b/;
@@ -369,6 +370,8 @@ function byTitle(t) {
     const bareR = bareKind(rest, cls);
     if (bareR && !NOT_LEAN.test(`${primary} ${rest}`)) return yes(refine(bareR, t), 'qualifier');
   }
+  // "IT Architect", "IT Working Student", "Intern, IT": plainly IT, when nothing above names the work more closely
+  if (IT_JOB.test(primary) || (cls === 'eng' && rest === 'it')) return yes('IT & Support', 'title');
   // Rule E waits for the skills (fewer than 3 strong ones): the caller decides
   return { open: true, primary, rest, cls };
 }

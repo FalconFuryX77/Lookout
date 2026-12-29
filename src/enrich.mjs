@@ -26,7 +26,7 @@ export function readSkills(job, given = (job.skills || []).filter(s => typeof s 
 export function cleanSalary(s, type) {
   if (!s) return '';
   const t = String(s).trim().slice(0, 80);
-  if (payOf(t, type === 'Internship')) return t;
+  if (payOf(t, type === 'Internship', true)) return t;
   return /\d/.test(t) && /(lpa|lakh|crore|₹|ctc)/i.test(t) ? t : '';
 }
 
@@ -170,7 +170,7 @@ export function isRemote(location = '') {
   return /\b(remote|work from home|wfh|anywhere|distributed)\b/i.test(location);
 }
 
-const AMOUNT_RE = /(?:[$€£₹]|\b(?:USD|INR|EUR|GBP|CAD|AUD|SGD|CHF|PHP|ZAR|JPY|PLN|SEK|AED|Rs\.?)[ \t]?)[ \t]?\d[\d,.]*(?:[ \t]?(?:k|K|LPA|lakhs?|L|cr)\b)?(?:[ \t]?(?:-|–|to)[ \t]?(?:[$€£₹]|USD|INR|CAD|EUR|GBP)?[ \t]?\d[\d,.]*(?:[ \t]?(?:k|K|LPA|lakhs?|L|cr)\b)?)?(?:[ \t]?(?:USD|CAD|AUD|EUR|GBP|INR|SGD|CHF)\b)?(?:[ \t]?(?:(?:\/|per|an?)[ \t]?(?:year|yr|annum|month|mo|hour|hr|week)\b|monthly|hourly|annually|yearly|p\.?a\.?\b|p\.?m\.?\b))?/g;
+const AMOUNT_RE = /(?:(?<![A-Za-z])(?:US|CA|C|CAN|CDN|AU|A|AUS|NZ|SG|S|HK|NT|MX|MEX|R)(?=\$))?(?:[$€£₹]|\b(?:USD|INR|EUR|GBP|CAD|AUD|SGD|CHF|PHP|ZAR|JPY|PLN|SEK|AED|Rs\.?)[ \t]?)[ \t]?\d[\d,.]*(?:[ \t]?(?:k|K|LPA|lakhs?|L|cr)\b)?(?:[ \t]?(?:-|–|to)[ \t]?(?:[A-Z]{0,3}\$|[€£₹]|USD|INR|CAD|EUR|GBP)?[ \t]?\d[\d,.]*(?:[ \t]?(?:k|K|LPA|lakhs?|L|cr)\b)?)?(?:[ \t]?(?:USD|CAD|AUD|EUR|GBP|INR|SGD|CHF)\b)?(?:[ \t]?(?:(?:\/|per|an?)[ \t]?(?:year|yr|annum|month|mo|hour|hr|week)\b|monthly|hourly|annually|yearly|p\.?a\.?\b|p\.?m\.?\b))?/g;
 const PAY_CONTEXT = /(\bpay\b|salary|compensation|pay (?:range|band|scale)|base pay|base salary|stipend|ctc|ote\b|wage|hourly rate|per (?:year|hour|month|annum)|annual|\/yr|\/hr)/i;
 const NOT_PAY_BEFORE = /(raised|raise|funding|valuation|aum|assets under|revenue|arr\b|series [a-f]|backed|invest|grant|budget|deal|market|worth|fund)[^.\n]{0,40}$/i;
 /** Pay range from the posting, only where it reads like compensation (not funding rounds, AUM, revenue). */
@@ -202,9 +202,9 @@ export function extractSalary(text = '') {
 // a long dash, a double hyphen or "and", or a figure split after its comma ("£200, 000"), keeps both figures.
 const PAY_WORD = /\b(?:salary|salaries|pay|base|compensation|range|rate|ote|ctc|lpa|wages?|stipend)\b/i;
 const PERIOD_AMOUNT = /(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|CAD|AUD|SGD|CHF)\b)\s?\d[\d,.]*\s?[kK]?(?:\s?(?:-|–|—|to)\s?(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|CAD|AUD)\s?)?\d[\d,.]*\s?[kK]?)?\s?(?:USD|CAD|EUR|GBP)?\s?(?:\/\s?|per\s+|an?\s+)(?:year|yr|annum|hour|hr|month)\b/i;
-const RANGE_LINE = /^\s*[$€£₹]\s?\d[\d,.]*\s?[kK]?\s*(?:-|–|—|to)\s*[$€£₹]?\s?\d[\d,.]*\s?[kK]?\s*(?:USD|CAD|EUR|GBP|AUD|INR|SGD|CHF)\s*$/;
+const RANGE_LINE = /^\s*(?:[A-Z]{0,3}\$|[€£₹])\s?\d[\d,.]*\s?[kK]?\s*(?:-|–|—|to)\s*(?:[A-Z]{0,3}\$|[€£₹])?\s?\d[\d,.]*\s?[kK]?\s*(?:USD|CAD|EUR|GBP|AUD|INR|SGD|CHF)\s*$/;
 const PERK = /\b(?:stipends?|budget|allowance|reimburse\w*|wellness|meal|lunch|gym|fertility|hra|401\s?\(?k\)?|match(?:ing)?|cap(?:ped)?|equipment|home\s+office|relocation|sign[- ]on|signing\s+bonus|referral|open\s+source|insurance|learning|education|tuition|commuter|phone|internet|childcare|vacation|pto|donation)\b/i;
-const tidyPay = l => String(l).replace(/(\d)\s*(?:—|--|–)\s*(?=[$€£₹\d])/g, '$1 - ').replace(/(\d),\s+(\d{3})\b/g, '$1,$2').replace(/(\d[\d,.]*\s*[kK]?)\s+and\s+(?=[$€£₹])/g, '$1 - ');
+const tidyPay = l => String(l).replace(/(\d)\s*(?:—|--|–)\s*(?=[A-Z]{0,3}\$|[€£₹\d])/g, '$1 - ').replace(/(\d),\s+(\d{3})\b/g, '$1,$2').replace(/(\d[\d,.]*\s*[kK]?)\s+and\s+(?=[A-Z]{0,3}\$|[€£₹])/g, '$1 - ');
 /** The pay a posting states, read as above: { s: the amount as written, q: the line it came from }, or null. */
 export function extractPay(text = '', { company = '', intern = false } = {}) {
   if (!/\d/.test(text)) return null;

@@ -204,17 +204,25 @@ for (const [code, words] of [
   ['nok', 'norske kroner|norwegian kroner|norwegian krone|norwegische kronen'], ['dkk', 'danske kroner|danish kroner|danish krone|dänische kronen'], ['inr', 'rupees|indian rupees|rupee'], ['cad', 'canadian dollars'], ['aud', 'australian dollars'], ['sgd', 'singapore dollars'], ['nzd', 'new zealand dollars'],
   ['', 'kr|kroner|kronen|krone|krona|couronnes|frank|franc|francs|franchi|francos|peso|pesos|reais|kč|korun|forint|lei|yen|yuan|rubles|ringgit|baht|dirham|dirhams|riyals|naira|shillings|egyptian pounds|pakistani rupees|sri lankan rupees|hong kong dollars|taiwan dollars'],
 ]) for (const w of words.split('|')) MONEY.set(w, code);
+// A dollar sign with a country's letters before it ("CA$150K", "MX$640K"); null: no rate here. "US$" and a bare "$" are US dollars.
+const DOLLARS = { us: 'usd', c: 'cad', ca: 'cad', can: 'cad', cdn: 'cad', a: 'aud', au: 'aud', aus: 'aud', nz: 'nzd', s: 'sgd', sg: 'sgd', mx: null, mex: null, hk: null, nt: null, tw: null, r: null, cl: null, clp: null, col: null, cop: null, ar: null, ars: null, rd: null };
 const MONEY_WORD = new RegExp(`(?<![a-z\u00c0-\u017f])(?:${[...MONEY.keys()].sort((a, b) => b.length - a.length).join('|')})(?![a-z\u00c0-\u017f])`);
-/** -> { min, max } in USD thousands per year, or null. */
-export function payOf(salary = '', intern = false) {
+// Codes with no rate here whose pay is not shown either; pay in any other currency without a rate is shown as the posting writes it.
+const NOT_SHOWN = new Set('sar qar kwd hkd cny brl mxn krw myr thb idr vnd ngn kes egp try'.split(' '));
+/**
+ * -> { min, max } in USD thousands per year, or null. `toShow`: only asked whether this is pay worth showing as written
+ * (src/enrich.mjs cleanSalary), which it can be in a currency that no rate here can turn into dollars.
+ */
+export function payOf(salary = '', intern = false, toShow = false) {
   if (!salary) return null;
   let s = plainAmounts(salary).toLowerCase().replace(/,/g, '').replace(/\s+/g, ' ');
   if (/(\d\s*(?:m|b|bn|billion|trillion)\b(?! ?per)|raised|funding|aum|valuation)/.test(s) && !/(lakh|lpa|crore|cr\b)/.test(s)) return null;
   const code = s.match(/\b(usd|eur|gbp|inr|cad|aud|sgd|chf|php|zar|jpy|pln|sek|nok|dkk|nzd|aed|sar|qar|kwd|hkd|cny|brl|mxn|krw|myr|thb|idr|vnd|ngn|kes|egp|try|czk|huf|ron|isk|bgn|uah|pkr|lkr|bdt|clp|cop|ars|twd|ils)\b/)?.[1];
-  if (code && !(code in FX)) return null; // a currency we can't convert: don't guess
-  if (/r\$/.test(s)) return null; // reais: no rate here
-  let cur = code || s.match(/(\brs\b\.?|[$€£₹])/)?.[1]?.replace('.', '') || '';
-  if (!cur) { const w = s.match(MONEY_WORD)?.[0]; if (w && !(cur = MONEY.get(w))) return null; }
+  if (code && !(code in FX) && (!toShow || NOT_SHOWN.has(code))) return null; // a currency we can't convert: don't guess
+  const letters = code ? '' : s.match(/(?:\b([a-z]{1,3}))?\$/)?.[1], dollar = DOLLARS[letters]; // the first sign's letters: the first amounts are the ones read
+  if (dollar === null && (!toShow || letters === 'r')) return null; // reais, Mexican pesos: no rate here
+  let cur = code || dollar || s.match(/(\brs\b\.?|[$€£₹])/)?.[1]?.replace('.', '') || '';
+  if (!cur) { const w = s.match(MONEY_WORD)?.[0]; if (w && !(cur = MONEY.get(w)) && (!toShow || w === 'reais')) return null; }
   if (/\d(?:euro|z[łl])/.test(s)) s = s.replace(/(\d)(euros?|z[łl])/g, '$1 $2'); // "1000euro", "31.40zł"
   cur ||= '$';
   if (/\b(lpa|lakhs?|crores?|cr)\b/.test(s)) cur = 'inr';
