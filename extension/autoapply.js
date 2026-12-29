@@ -21,11 +21,10 @@
 //   entered, in the record shape of records.js, and kept in this browser too, as Fill this form keeps it.
 import { formAgent } from './autofill.js';
 import { formHands } from './hands.js';
-import { KINDS } from './vocab.js';
+import { FORM_VOCAB as VOCAB, SENT_ELSEWHERE, isCvBox } from './vocab.js';
 import { preparedAssign } from './fill-panel.js';
 import { upsertApplication, fieldRecord, followProfile, cleanUrl, jobKey } from './records.js';
 
-const VOCAB = { kinds: KINDS };
 export const LIMITS = { formMs: 10 * 60e3, waitMs: 365 * 24 * 3600e3, outcomeMs: 30e3, listMs: 15e3, pages: 8, agentMs: 365 * 24 * 3600e3, pollS: 20, pressMs: 15e3 };
 export const SAY = {
   signin: 'Sign in on this page, then Lookout carries on by itself.',
@@ -46,7 +45,6 @@ const GATE_SAY = {
   code: 'The page asks for a one-time code. Lookout never types codes: the person enters it, then the agent carries on (call form_wait).',
   check: 'A bot check is on the page. Lookout never touches one: the person completes it, then the agent carries on (call form_wait).',
 };
-const CV_BOX = /resume|r[eé]sum[eé]|\bcv\b|curriculum/i;
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 /** The site of a host: its last two labels (three for a country's second level such as co.uk); an address as it is. */
 export const siteOf = h => { const x = String(h || '').toLowerCase().replace(/^www\./, ''); if (/^[\d.]+$|^\[/.test(x)) return x; const p = x.split('.'); if (p.length <= 2) return x; return (/^(co|com|ac|gov|org|net|edu)$/.test(p[p.length - 2]) && p[p.length - 1].length === 2 ? p.slice(-3) : p.slice(-2)).join('.'); };
@@ -182,7 +180,7 @@ export function makeAutoApply(env) {
     if (!formPages.length) {
       // the person pressed Submit on a form Lookout filled for them, and the page now says it went through
       if (run.state === 'filled' || run.formSeen) {
-        const o = await hands(tabId, 0, 'outcome', { before: run.lastBefore || null });
+        const o = await hands(tabId, 0, 'outcome', { before: run.lastBefore || null, sent: SENT_ELSEWHERE });
         if (o?.sent && (!run.lastBefore || o.url !== run.lastBefore.url || o.fields < 2)) { await report(tabId, run, 'sent', { by: 'person' }); await banner(tabId, 'Sent. The application went through.'); await putRun(tabId, null); return; }
         if (run.state === 'filled') return;
       }
@@ -272,7 +270,7 @@ export function makeAutoApply(env) {
     const aw = run.awaiting;
     while (now() - aw.at < L.outcomeMs) {
       await sleep(800);
-      const res = (await run1(tabId, formHands, ['outcome', { before: aw.before }])).map(r => r?.result).filter(Boolean);
+      const res = (await run1(tabId, formHands, ['outcome', { before: aw.before, sent: SENT_ELSEWHERE }])).map(r => r?.result).filter(Boolean);
       if (!res.length) continue; // the page is loading
       if (res.some(o => o.sent)) {
         run.awaiting = null; await putRun(tabId, run);
@@ -380,9 +378,9 @@ export function makeAutoApply(env) {
       return { results, filled: results.filter(x => x.ok).length, failed: results.filter(x => !x.ok).length, requiredStillEmpty: after ? stillOpen(after) : undefined, errorsOnPage: after ? after.fields.filter(f => f.error).map(f => ({ id: f.id, label: f.label, error: f.error })) : undefined };
     }
     if (c.cmd === 'attach') {
-      let target = a.id ? pg.fields.find(f => f.id === a.id) : pg.fields.find(f => f.control === 'file' && f.looksLike === 'resume' && !(f.value || '').trim()) || pg.fields.find(f => f.control === 'file' && CV_BOX.test(f.label));
+      let target = a.id ? pg.fields.find(f => f.id === a.id) : pg.fields.find(f => f.control === 'file' && f.looksLike === 'resume' && !(f.value || '').trim()) || pg.fields.find(f => f.control === 'file' && isCvBox(f.label));
       // the page has the CV already and took its file box away (Greenhouse shows the file's name in its place)
-      const there = !a.id && !target && (pg.attached || []).find(x => CV_BOX.test(x.box)); if (there) return { ok: true, already: true, file: there.file };
+      const there = !a.id && !target && (pg.attached || []).find(x => isCvBox(x.box)); if (there) return { ok: true, already: true, file: there.file };
       if (!target || target.control !== 'file') return { ok: false, why: a.id ? 'That is not a file box. Read the form again.' : 'No CV or résumé file box was found on this page.' };
       if (!s.cvUrl) return { ok: false, why: 'Lookout has no CV file for this form. Leave the file box for the person.' };
       let b64 = null; try { b64 = await env.lookoutBytes(s.cvUrl); } catch { b64 = null; }
@@ -402,7 +400,7 @@ export function makeAutoApply(env) {
       const t0 = now(); let o = null;
       while (now() - t0 < L.pressMs) {
         await sleep(800);
-        const res = (await run1(tabId, formHands, ['outcome', { before: r.before }])).map(x => x?.result).filter(Boolean); if (!res.length) continue;
+        const res = (await run1(tabId, formHands, ['outcome', { before: r.before, sent: SENT_ELSEWHERE }])).map(x => x?.result).filter(Boolean); if (!res.length) continue;
         o = { sent: res.some(x => x.sent), said: res.find(x => x.sent)?.said || '', errors: [...new Set(res.flatMap(x => x.errors || []))].slice(0, 10), changed: res.some(x => x.changed), url: res[0].url };
         // a new step that loaded: its empty required boxes are not errors of the press (read the new step instead)
         if (r.kind !== 'submit' && o.url !== r.before?.url) o.errors = [];

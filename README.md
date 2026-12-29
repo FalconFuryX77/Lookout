@@ -344,6 +344,8 @@ A role that asks for a language you do not list is set aside, and a posting writ
 
 Italian, Polish, Danish, Norwegian and Finnish were checked on few real postings (5 to 27 each), so look twice at what Lookout says there. Postings in Czech, Slovak, Hungarian, Romanian, Lithuanian, Latvian and Turkish are only recognised as such; what is inside them is not read.
 
+**Application forms** in the same languages are recognised by the browser extension: it fills name, contact details, address, links, notice period, expected pay, the right to work and the like from **My details**, and leaves everything it is not sure of to you. A question about years with one tool, pay per month, two things asked at once, or somebody else's name or e-mail is left. Personal questions, ID and bank numbers, passwords and consents are never filled, in any of these languages. What it fills is what you saved, in your own words: it translates nothing. When Lookout sends applications by itself, on a form in another language it finds the Next and Submit buttons only on the careers systems it knows (Greenhouse, Lever, Ashby); elsewhere it fills the form and stops for you. Tested on 405 real public forms in these languages, Polish on 3 of them only.
+
 ## Updates
 
 Once a day Lookout reads three public files of the project on GitHub. Nothing about you is sent.

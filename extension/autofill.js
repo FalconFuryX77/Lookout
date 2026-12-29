@@ -16,7 +16,8 @@ export async function formAgent(cmd, arg = {}) {
   const S = window.__lookoutForm || (window.__lookoutForm = { fields: [], filled: new WeakMap(), ever: new WeakSet(), prev: new WeakMap(), boxOf: new WeakMap(), listening: false });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const clean = s => String(s ?? '').replace(/\s+/g, ' ').trim();
-  const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const LATIN = { ß: 'ss', æ: 'ae', ø: 'o', ł: 'l', œ: 'oe', đ: 'd' };
+  const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[ßæøłœđ]/g, c => LATIN[c]).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const human = s => clean(String(s ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-[\].:/]+/g, ' '));
   const host = location.hostname.replace(/^www\./, '');
 
@@ -24,15 +25,55 @@ export async function formAgent(cmd, arg = {}) {
   const V = arg.vocab || { kinds: [] };
   const KINDS = (V.kinds || []).map(k => ({
     ...k,
-    re: Object.values(k.words || {}).flat().map(p => new RegExp(p, 'u')),
-    weakRe: Object.values(k.weak || {}).flat().map(p => new RegExp(p, 'u')),
+    re: (k.words?.en || []).map(p => new RegExp(p, 'u')),
+    weakRe: (k.weak?.en || []).map(p => new RegExp(p, 'u')),
     notRe: (k.not || []).map(p => new RegExp(p, 'u')),
+    in: Object.fromEntries(Object.entries(k.words || {}).filter(([c]) => c !== 'en').map(([c, p]) => [c, new RegExp(p.join('|'), 'u')])),
+    notInRe: Object.fromEntries(Object.entries(k.notIn || {}).map(([c, p]) => [c, new RegExp(p, 'u')])),
+    // what is never filled is recognised in every language on every form; the rest only on a form in that language
+    always: /^(never|left|agreement)$/.test(k.cls) || /^(resume|coverLetter)$/.test(k.key),
     optRe: k.options ? new RegExp(k.options, 'u') : null,
     // safety first: a field that looks like a password, an ID number or a personal question wins a close call
     boost: k.cls === 'never' ? 2 : k.cls === 'left' || k.cls === 'agreement' ? 1.5 : 1,
   }));
   const KIND = Object.fromEntries(KINDS.map(k => [k.key, k]));
   const clsOf = kind => KIND[kind]?.cls || (kind === 'file' ? 'file' : 'other');
+
+  // ------------------------------------------------------------------ the other languages (vocab-langs.js, compiled)
+  const LANG = V.langs || {}; const CODES = Object.keys(LANG);
+  const oneOf = (key, wrap = p => p, codes = CODES) => { const p = codes.map(c => LANG[c][key]).filter(Boolean).join('|'); return p ? new RegExp(wrap(p), 'u') : /(?!)/; };
+  const whole = p => `^(?:${p})$`, starts = p => `^(?:${p})`, word = p => `\\b(?:${p})\\b`;
+  const SAY = Object.fromEntries(CODES.map(c => [c, { sign: oneOf('sign', undefined, [c]), fn: oneOf('fn', whole, [c]) }]));
+  const EN_FN = V.englishFn ? new RegExp(whole(V.englishFn), 'u') : /(?!)/;
+  const MUST = oneOf('must', whole), MAY = oneOf('may', whole), PICK = oneOf('pick', starts), FILE_SAYS = oneOf('file', whole), OTHERS = oneOf('other'), HUMAN = oneOf('human');
+  const YES1 = new Set(['yes', ...CODES.map(c => LANG[c].yes)]), NO1 = new Set(['no', ...CODES.map(c => LANG[c].no)]);
+  const smallWords = (re, n) => new Set(n.split(' ').filter(w => re.test(w))).size;
+  // The languages of this form besides English, worked out from its labels (and the page's own word for it) before any
+  // field is judged; and the patterns that count only there.
+  let HERE = []; let ASK = /(?!)/, WH = /(?!)/, NEG = /(?!)/, BARE = /(?!)/, MAYBE_LAST = /(?!)/, LEAD = /(?!)/, MORE = null;
+  function languagesOf(fields) {
+    const found = new Set(); const p = (document.documentElement.lang || '').slice(0, 2).toLowerCase().replace(/^n[bn]$/, 'no'); if (LANG[p]) found.add(p);
+    for (const n of new Set(fields.flatMap(f => f.texts.filter(x => x.src !== 'name').map(x => norm(x.t))))) {
+      for (const c of CODES) if (SAY[c].sign.test(n)) found.add(c);
+      const en = smallWords(EN_FN, n); let most = 2; let who = []; // three of a language's small words in one question, and more than of English
+      for (const c of CODES) { const k = smallWords(SAY[c].fn, n); if (k > most) { most = k; who = [c]; } else if (k === most && k > 2) who.push(c); }
+      if (most > en) for (const c of who) found.add(c);
+    }
+    HERE = CODES.filter(c => found.has(c)); if (!HERE.length) return;
+    ASK = oneOf('ask', p => `^(?:\\d+ )?(?:${p})`, HERE); WH = oneOf('wh', p => `^(?:\\w+ ){0,3}(?:${p})\\b`, HERE); NEG = oneOf('neg', word, HERE); BARE = oneOf('bare', undefined, HERE); MAYBE_LAST = oneOf('maybeLast', undefined, HERE); LEAD = oneOf('lead', starts, HERE);
+    const num = key => oneOf(key, p => `\\b(?:${p}) (\\d+)\\b`, HERE); MORE = { more: num('more'), least: num('least'), less: num('less'), upTo: num('upTo') };
+  }
+  /** Whether a text is written in one of this form's other languages rather than in English. */
+  const elsewhere = n => { if (!HERE.length || !n) return false; const en = smallWords(EN_FN, n); return HERE.some(c => { const s = SAY[c].sign.test(n); const k = smallWords(SAY[c].fn, n) + (s ? 2 : 0); return k > en || (k > 0 && k === en && s); }); };
+  // an English question on a form that is partly in another language: "reside" there is the English word
+  const plainEnglish = n => smallWords(EN_FN, n) >= 3 && !elsewhere(n);
+  /** How well a text fits a kind: 1, a half for a weak word, 0. */
+  const fits = (k, n) => {
+    if (k.notRe.some(r => r.test(n)) || (k.mine && OTHERS.test(n)) || (!plainEnglish(n) && HERE.some(c => k.notInRe[c]?.test(n)))) return 0;
+    const core = n.replace(LEAD, ''); // "Qual é a sua cidade?" asks for the "cidade"
+    if (k.re.some(r => r.test(n)) || (k.always ? CODES : HERE).some(c => k.in[c]?.test(n) || (core !== n && k.in[c]?.test(core)))) return 1;
+    return k.weakRe.some(r => r.test(n)) && !elsewhere(n) ? 0.5 : 0;
+  };
 
   // ------------------------------------------------------------------ careers systems with stable, public markup
   // Each adds stable attribute names (id, name, data-automation-id, data-qa) and where its labels live. The
@@ -86,7 +127,9 @@ export async function formAgent(cmd, arg = {}) {
 
   // ------------------------------------------------------------------ labels
   const GENERIC = /^(attach|upload|browse|choose( a)? file|select|select one|select an option|please select|choose|type here|enter|enter manually|start typing|search|optional|required|\.\.\.|-+)$/i;
-  const stripReq = s => clean(String(s || '').replace(/[*✱∗]/g, ' ').replace(/\((required|optional)\)/ig, ' ').replace(/\brequired\b\s*$/i, ''));
+  const generic = t => GENERIC.test(t) || FILE_SAYS.test(norm(t)) || PICK.test(norm(t)) || MUST.test(norm(t)) || MAY.test(norm(t));
+  const bracket = (s, re) => { let hit = false; const out = String(s || '').replace(/\(([^()]{3,24})\)/g, (m, x) => re.test(norm(x)) ? (hit = true, ' ') : m); return { hit, out }; };
+  const stripReq = s => clean(bracket(bracket(String(s || '').replace(/[*✱∗]/g, ' ').replace(/\((required|optional)\)/ig, ' '), MUST).out, MAY).out.replace(/\brequired\b\s*$/i, ''));
   const labelEls = el => { try { return el.labels ? [...el.labels] : []; } catch { return []; } };
   const labelOwnText = l => {
     // a label wrapping its control: prefer its label-looking part, else its text without the control's own
@@ -151,35 +194,36 @@ export async function formAgent(cmd, arg = {}) {
       if (tag === 'INPUT' && (el.matches('[data-automation-id="searchBox"]') || el.closest('[data-automation-id*="multiselect" i], [data-automation-id*="multiSelect"]'))) t = 'search';
       out.push({ el, els: [el], type: t });
     }
-    // yes/no answered with two buttons (Ashby and others): a pair of short "Yes" / "No" buttons under one parent
+    // yes/no answered with two buttons (Ashby and others): a pair of short "Yes" / "No" (or "Ja" / "Nein") buttons under one parent
     const parents = new Set();
     for (const b of qa('button')) {
-      const t = norm(b.innerText || b.textContent); if (t !== 'yes' && t !== 'no') continue;
+      const t = norm(b.innerText || b.textContent); if (!YES1.has(t) && !NO1.has(t)) continue;
       if (b.type === 'submit' || offLimits(b) || !shown(b)) continue; parents.add(b.parentElement);
     }
     for (const p of parents) {
-      const bs = [...p.querySelectorAll(':scope > button')].filter(b => /^(yes|no)$/.test(norm(b.innerText || b.textContent)));
-      if (bs.length === 2) out.push({ el: bs[0], els: bs, type: 'buttons' });
+      const says = b => norm(b.innerText || b.textContent); const bs = [...p.querySelectorAll(':scope > button')].filter(b => YES1.has(says(b)) || NO1.has(says(b)));
+      if (bs.length === 2 && YES1.has(says(bs[0])) !== YES1.has(says(bs[1]))) out.push({ el: bs[0], els: bs, type: 'buttons' });
     }
     // fill in each field's label, options and required flag
     for (const f of out) describe(f);
+    languagesOf(out); for (const f of out) classify(f); whoseName(out);
     return out.filter(f => f.type !== 'checkbox' || f.els.length === 1 || f.label);
   }
 
   function describe(f) {
-    const el = f.el; const texts = []; const add = (src, t) => { t = stripReq(t); if (t && !GENERIC.test(t) && t.length <= 400) texts.push({ src, t }); };
+    const el = f.el; const texts = []; const add = (src, t) => { t = stripReq(t); if (t && !generic(t)) { if (t.length <= 400) texts.push({ src, t }); else if (src === 'label') f.essay ||= t.slice(0, 3000); } };
     const isGroup = f.type === 'radio' || (f.type === 'checkbox' && f.els.length > 1) || f.type === 'buttons';
     const grp = isGroup ? (el.closest('fieldset, [role="radiogroup"], [role="group"]') || null) : (f.type === 'file' ? el.closest('[role="group"]') : null);
     let raw = '';
     if (grp) { const lg = grp.matches('fieldset') ? grp.querySelector(':scope > legend') : null; const t = lg ? textOf(lg) : ariaBy(grp, 'aria-labelledby') || grp.getAttribute('aria-label') || ''; add('label', t); raw ||= t; }
     if (!isGroup) {
       const a = ariaBy(el, 'aria-labelledby'); add('label', a); raw ||= a;
-      const l = labelEls(el).map(labelOwnText).join(' '); add('label', l); raw ||= GENERIC.test(stripReq(l)) ? '' : l;
+      const l = labelEls(el).map(labelOwnText).join(' '); add('label', l); raw ||= generic(stripReq(l)) ? '' : l;
       const al = el.getAttribute('aria-label') || ''; add('label', al); raw ||= al;
     }
     const cl = containerLabel(el); add('label', cl); raw ||= cl;
     const near = (isGroup ? nearText(grp || commonParent(f.els)) : nearText(el)); add('near', near); raw ||= near;
-    const ph = el.getAttribute('placeholder') || el.getAttribute('data-placeholder') || ''; add('placeholder', ph); raw ||= GENERIC.test(stripReq(ph)) ? '' : ph;
+    const ph = el.getAttribute('placeholder') || el.getAttribute('data-placeholder') || ''; add('placeholder', ph); raw ||= generic(stripReq(ph)) ? '' : ph;
     add('placeholder', el.getAttribute('title') || '');
     for (const a of attrText(el)) add('name', human(a));
     f.texts = texts;
@@ -193,10 +237,9 @@ export async function formAgent(cmd, arg = {}) {
     if (f.type === 'checkbox' && f.els.length === 1) { // a single checkbox: its own label is its question
       const own = f.options[0]?.text || ''; if (own && own !== f.label) { f.texts.unshift({ src: 'label', t: stripReq(own) }); if (!raw) f.label = stripReq(own).slice(0, 200); }
     }
-    const reqText = /[*✱∗]|\(required\)/i.test(raw) || !!el.closest('label, .field-wrapper, .application-question, [data-automation-id^="formField-"]')?.querySelector('.required, [class*="required" i], abbr[title="required"]');
+    const reqText = /[*✱∗]|\(required\)/i.test(raw) || bracket(raw, MUST).hit || !!el.closest('label, .field-wrapper, .application-question, [data-automation-id^="formField-"]')?.querySelector('.required, [class*="required" i], abbr[title="required"]');
     f.required = f.els.some(x => x.required || x.getAttribute('aria-required') === 'true') || grp?.getAttribute?.('aria-required') === 'true' || reqText;
     f.autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
-    classify(f);
   }
   function commonParent(els) { let p = els[0]?.parentElement; while (p && !els.every(e => p.contains(e))) p = p.parentElement; return p || els[0]; }
 
@@ -218,14 +261,21 @@ export async function formAgent(cmd, arg = {}) {
     // 3. labels, scored. A label put as a yes/no question ("Are you…", "Do you have…") is only one of the kinds
     // that are questions (work authorisation, sponsorship, relocation, notice, …), never a plain detail like a country.
     const question = /^(are|do|does|will|would|have|has|can|could|is|did|were|should)\b/i.test(stripReq(f.raw || f.label));
+    // In another language: a yes or no question (by how it starts, by its two answers, or a question mark without a
+    // "what" or "how") takes only a yes or no answer, any other question never does, and a long sentence that happens to
+    // mention an address or a name is not asking for it.
+    const lab = norm(stripReq(f.raw || f.label)); const abroad = elsewhere(lab); const long = norm(String(f.raw || f.label).replace(/\([^()]*\)/g, ' ')).split(' ').length;
+    const asked = abroad && /\?/.test(f.raw || f.label) && !WH.test(lab); const brief = asked && lab.split(' ').length <= 3 && !ASK.test(lab) && !twoAnswers(f); // "Palkkatoive?" may be either
+    const yesNo = abroad && !brief && (ASK.test(lab) || asked || twoAnswers(f)); const tick = f.type === 'checkbox' && f.els.length === 1;
     let best = null, bestScore = 0;
     for (const k of KINDS) {
       if (question && k.cls === 'fill' && !k.q) continue;
+      if (abroad && k.cls === 'fill' && ((k.input === 'yesno' ? !yesNo && !tick && !brief : yesNo) || long > (k.q ? 45 : k.group === 'links' ? 20 : 9))) continue;
+      if (abroad && k.key === 'whyCompany' && !isTextual(el)) continue; // a choice between given answers is not in your own words
       let s = 0; const used = new Set();
       for (const { src, t } of f.texts) {
         const n = norm(t); if (!n || used.has(src + n)) continue; used.add(src + n);
-        if (k.notRe.some(r => r.test(n))) continue;
-        if (k.re.some(r => r.test(n))) s += W[src]; else if (k.weakRe.some(r => r.test(n))) s += W[src] / 2;
+        s += W[src] * fits(k, n);
       }
       if (k.optRe && f.options.length >= 2) { const real = f.options.filter(o => !isPlaceholder(o.text)); if (real.length && real.filter(o => k.optRe.test(norm(o.text))).length / real.length >= 0.6) s += 30; }
       s *= k.boost;
@@ -234,8 +284,29 @@ export async function formAgent(cmd, arg = {}) {
     // the field's type speaks too
     if (f.type === 'email' && (!best || bestScore < 10)) { best = KIND.email; bestScore = 10; }
     if (f.type === 'tel' && (!best || bestScore < 10) && KIND.phone) { best = KIND.phone; bestScore = 10; }
+    // a label too long to be a question: a consent is still recognised in it, so that nobody but the person accepts it
+    if ((!best || bestScore < 5) && f.essay && KIND.agreement && fits(KIND.agreement, norm(f.essay))) return set('agreement', 10, 'label');
     if (!best || bestScore < 5) return fix(f, set(f.type === 'file' ? 'file' : 'other', 0, 'none'));
     return fix(f, set(best.key, Math.round(bestScore), 'label'));
+  }
+  // its options are a yes and a no, whatever else is offered beside them
+  const twoAnswers = f => { const o = f.options.filter(x => !isPlaceholder(x.text)).map(x => norm(x.text).split(' ')[0]); return o.length >= 2 && o.length <= 5 && o.some(x => YES1.has(x)) && o.some(x => NO1.has(x)); };
+  // A label that says only "Name" ("Nom", "Nombre", "Nome", "Naam"): beside a first name it is the last name, beside a
+  // last name it is the first name, alone it is both. Where that does not settle it, it is left to the person.
+  function whoseName(fields) {
+    if (!HERE.length || !KIND.fullName) return;
+    const lab = f => norm(stripReq(f.texts.find(x => x.src !== 'name')?.t || '')).replace(LEAD, ''); const open = f => /^(label|none)$/.test(f.how) && isTextual(f.el);
+    const be = (f, kind) => { f.kind = kind; f.cls = clsOf(kind); f.score = kind === 'other' ? 0 : 10; f.how = kind === 'other' ? 'none' : 'label'; };
+    const bare = fields.filter(f => open(f) && BARE.test(lab(f))); const maybe = fields.filter(f => open(f) && MAYBE_LAST.test(lab(f)));
+    const rest = fields.filter(f => !bare.includes(f) && !maybe.includes(f)); const has = kind => rest.some(f => f.kind === kind);
+    let last = has('lastName') || rest.some(f => f.kind !== 'fullName' && HERE.some(c => KIND.lastName?.in[c]?.test(lab(f))));
+    maybe.forEach((f, i) => { const it = i === 0 && !last && !has('fullName') && (has('firstName') || bare.length === 1); be(f, it ? 'lastName' : 'other'); if (it) last = true; });
+    // the box right before or after it says most: "Prénom", "Nom", and further down "Nom de famille légal"
+    const at = (f, d) => { const g = fields[fields.indexOf(f) + d]; return g && !bare.includes(g) ? g.kind : ''; };
+    bare.forEach((f, i) => {
+      const by = [at(f, -1), at(f, 1)]; const first1 = by.includes('firstName'), last1 = by.includes('lastName');
+      be(f, i > 0 || (first1 && last1) ? 'other' : first1 ? 'lastName' : last1 ? 'firstName' : has('fullName') ? 'other' : has('firstName') ? (last ? 'other' : 'lastName') : last ? 'firstName' : 'fullName');
+    });
   }
   // what a kind can mean for this kind of control
   function fix(f) {
@@ -244,20 +315,20 @@ export async function formAgent(cmd, arg = {}) {
     if (k === 'resume') { f.kind = 'whyCompany'; f.cls = 'needs'; f.note = 'resume-text'; return; } // "paste your résumé" boxes
     if (f.type === 'checkbox' && f.els.length === 1 && f.cls === 'fill' && !/^(relocate|sponsorship|workAuth)$/.test(k)) { f.kind = 'other'; f.cls = 'other'; }
     // two questions in one label ("What city are you in? Will you come to the office?") are for you to answer
-    if (f.cls === 'fill' && (String(f.raw).match(/\?/g) || []).length >= 2) { f.kind = 'whyCompany'; f.cls = 'needs'; }
+    if (f.cls === 'fill' && (String(f.raw).match(/\?+/g) || []).length >= 2) { f.kind = 'whyCompany'; f.cls = 'needs'; }
     // a long free-text box that is not plainly one of the short answers is a question in your own words
     if (f.cls === 'other' && (f.type === 'textarea' || f.type === 'editable') && f.label.length > 25) { f.kind = 'whyCompany'; f.cls = 'needs'; }
   }
 
   // ------------------------------------------------------------------ the value a field holds now
-  const isPlaceholder = t => { const n = norm(t); return !n || /^(select|choose|please (select|choose)|pick|none selected|select one|select an option|select\b.*|choose\b.*|\-+)$/.test(n); };
+  const isPlaceholder = t => { const n = norm(t); return !n || PICK.test(n) || /^(select|choose|please (select|choose)|pick|none selected|select one|select an option|select\b.*|choose\b.*|\-+)$/.test(n); };
   function comboValue(f) {
     const el = f.el;
     if (el.tagName === 'INPUT' && el.value) return el.value;
     let box = el; for (let i = 0; i < 4 && box.parentElement && box.getBoundingClientRect().width < 60; i++) box = box.parentElement;
     const ctl = el.closest('[class*="control" i], [class*="select__value" i], [class*="value-container" i]') || (el.tagName === 'BUTTON' ? el : box);
     const c = ctl.cloneNode(true); c.querySelectorAll('input, [class*="placeholder" i], [class*="indicator" i], [aria-live], svg, style').forEach(x => x.remove());
-    const t = clean(c.textContent); return isPlaceholder(t) || GENERIC.test(t) ? '' : t;
+    const t = clean(c.textContent); return isPlaceholder(t) || generic(t) ? '' : t;
   }
   function current(f) {
     const el = f.el;
@@ -307,7 +378,7 @@ export async function formAgent(cmd, arg = {}) {
     const widgets = qa(CHALLENGE_WIDGETS).filter(w => !w.closest('.grecaptcha-badge') && w.getAttribute('data-size') !== 'invisible');
     const visible = [...frames.filter(bigEnough), ...widgets.filter(bigEnough)];
     const words = norm((document.title || '') + ' ' + (document.body?.innerText || '').slice(0, 4000));
-    const interstitial = CHALLENGE_TEXT.test(words) || /^just a moment/.test(norm(document.title)) || !!qa('#challenge-form, #challenge-stage, #cf-challenge-running, .cf-browser-verification, #px-captcha').length;
+    const interstitial = CHALLENGE_TEXT.test(words) || HUMAN.test(words) || /^just a moment/.test(norm(document.title)) || !!qa('#challenge-form, #challenge-stage, #cf-challenge-running, .cf-browser-verification, #px-captcha').length;
     const fillable = fields.filter(f => f.cls === 'fill' || f.cls === 'other').length;
     if (interstitial || (visible.length && fillable < 3)) found.push({ kind: 'check', why: interstitial ? 'a "verify you are human" page' : 'a check widget' });
     return { gates: found, inFormCheck: !interstitial && visible.length > 0 && fillable >= 3 };
@@ -332,21 +403,25 @@ export async function formAgent(cmd, arg = {}) {
   ];
   const ALIAS = { US: ['united states', 'united states of america', 'usa', 'u s a', 'u s', 'america'], GB: ['united kingdom', 'uk', 'u k', 'great britain', 'britain', 'england'], AE: ['uae', 'united arab emirates'], KR: ['south korea', 'korea republic of', 'republic of korea', 'korea'], RU: ['russia', 'russian federation'], VN: ['vietnam', 'viet nam'], CZ: ['czechia', 'czech republic'], NL: ['netherlands', 'the netherlands', 'holland'], TR: ['turkey', 'turkiye'], IN: ['india', 'bharat'], IR: ['iran', 'iran islamic republic of'], TW: ['taiwan'], HK: ['hong kong', 'hong kong sar'], CN: ['china', 'people s republic of china'], DE: ['germany', 'deutschland'], CI: ['cote d ivoire', 'ivory coast'], MM: ['myanmar', 'burma'], SY: ['syria'], LA: ['laos'], BO: ['bolivia'], VE: ['venezuela'], TZ: ['tanzania'], MD: ['moldova'], PS: ['palestine'] };
   const ISO3 = { US: 'usa', GB: 'gbr', IN: 'ind', DE: 'deu', FR: 'fra', CA: 'can', AU: 'aus', NL: 'nld', IE: 'irl', SG: 'sgp', AE: 'are', ES: 'esp', IT: 'ita', BR: 'bra', MX: 'mex', JP: 'jpn', CN: 'chn', PL: 'pol', SE: 'swe', CH: 'che' };
-  let regions = null;
-  const regionNames = () => {
-    if (regions) return regions; regions = {};
-    try { const dn = new Intl.DisplayNames(['en'], { type: 'region' }); for (let a = 65; a <= 90; a++) for (let b = 65; b <= 90; b++) { const c = String.fromCharCode(a, b); const n = dn.of(c); if (n && n !== c && !/unknown/i.test(n)) regions[c] = n; } } catch { }
-    return regions;
+  const regions = {};
+  const regionNames = (lang = 'en') => {
+    if (regions[lang]) return regions[lang]; const names = regions[lang] = {};
+    try { const dn = new Intl.DisplayNames([lang === 'no' ? 'nb' : lang], { type: 'region' }); for (let a = 65; a <= 90; a++) for (let b = 65; b <= 90; b++) { const c = String.fromCharCode(a, b); const n = dn.of(c); if (n && n !== c && !/unknown/i.test(n)) names[c] = n; } } catch { }
+    return names;
   };
+  const countryCode = value => {
+    const v = norm(value); const R = regionNames(); if (/^[a-z]{2}$/.test(v)) return v.toUpperCase();
+    return Object.keys(R).find(c => norm(R[c]) === v) || Object.keys(ALIAS).find(c => ALIAS[c].includes(v)) || Object.keys(ISO3).find(c => ISO3[c] === v) || '';
+  };
+  /** The country's name in the languages of this form ("Indien" on a German one). */
+  const countryHere = value => { const code = countryCode(value); return code ? HERE.map(l => regionNames(l)[code]).filter(Boolean) : []; };
   const countryCands = value => {
-    const v = norm(value); const R = regionNames(); let code = /^[a-z]{2}$/.test(v) ? v.toUpperCase() : '';
-    if (!code) code = Object.keys(R).find(c => norm(R[c]) === v) || Object.keys(ALIAS).find(c => ALIAS[c].includes(v)) || Object.keys(ISO3).find(c => ISO3[c] === v) || '';
-    if (!code) return [v];
-    return [...new Set([norm(R[code] || ''), ...(ALIAS[code] || []), code.toLowerCase(), ISO3[code] || ''].filter(Boolean))];
+    const code = countryCode(value); if (!code) return [norm(value)];
+    return [...new Set([norm(regionNames()[code] || ''), ...(ALIAS[code] || []), code.toLowerCase(), ISO3[code] || '', ...countryHere(value).map(norm)].filter(Boolean))];
   };
   const candidates = (value, kind) => {
     const v = norm(value);
-    if (/^(workAuth|sponsorship|relocate)$/.test(kind) || /^(yes|no)$/.test(v)) return v.startsWith('y') ? YES : v.startsWith('n') ? NO : [v];
+    if (/^(workAuth|sponsorship|relocate)$/.test(kind) || /^(yes|no)$/.test(v)) return v.startsWith('y') ? [...YES, ...HERE.map(c => LANG[c].yes)] : v.startsWith('n') ? [...NO, ...HERE.map(c => LANG[c].no)] : [v];
     if (kind === 'country' || kind === 'phoneCountryCode' && /[a-z]/.test(v)) return countryCands(value);
     if (kind === 'phoneCountryCode') return []; // a dial code is matched by its digits alone (see ccDigits), never by an option's value "1"
     if (kind === 'degree') { const g = DEGREES.find(g => g.some(d => v === d || v.startsWith(d + ' '))); return g ? [v, ...g] : [v]; }
@@ -358,20 +433,31 @@ export async function formAgent(cmd, arg = {}) {
     if ((m = String(t).match(/(\d+(?:\.\d+)?)\s*\+/)) || (m = n.match(/(\d+(?:\.\d+)?)\s*(or more|and above|plus|or above)/)) || (m = n.match(/(more than|over|above|at least)\s*(\d+(?:\.\d+)?)/))) return [Number(m[2] ?? m[1]) + (/more than|over|above/.test(n) ? 0.001 : 0), Infinity];
     if ((m = n.match(/(less than|under|below|fewer than)\s*(\d+(?:\.\d+)?)/))) return [0, Number(m[2]) - 0.001];
     if ((m = n.match(/^(\d+(?:\.\d+)?)( years?| yrs?)?$/))) return [Number(m[1]), Number(m[1])];
+    if (!MORE) return null; // the same in this form's other languages: "1 bis 3 Jahre", "más de 5 años", "5 ans et plus"
+    if ((m = n.match(/\b(\d+) (?:bis|a|y|e|et|und|tot|en|til|till|do|och|og|i|ja) (\d+)\b/))) return [Number(m[1]), Number(m[2])];
+    if ((m = n.match(/\b(\d+)(?: [a-z]+)? (?:(?:oder|und) mehr|(?:et|ou) plus|[oy] mas|(?:ou|e) mais|[oe] piu|(?:of|en) meer|(?:lub|i) wiecej|(?:eller|och|og) mere?|tai enemman)\b/))) return [Number(m[1]), Infinity];
+    if ((m = n.match(MORE.more))) return [Number(m[1]) + 0.001, Infinity];
+    if ((m = n.match(MORE.least))) return [Number(m[1]), Infinity];
+    if ((m = n.match(MORE.less))) return [0, Number(m[1]) - 0.001];
+    if ((m = n.match(MORE.upTo))) return [0, Number(m[1])];
+    if ((m = n.match(/^(\d+) (?:jahre?|ans?|anos?|ann[io]|jaar|jaren|lat|lata|rok|ar|vuotta|vuosi)$/))) return [Number(m[1]), Number(m[1])];
     return null;
   };
+  // a doctorate, a master's or a bachelor's by its name in this form's languages: only an option that says exactly that
+  const degreeHere = value => { const v = norm(value); const i = DEGREES.slice(0, 3).findIndex(g => g.some(d => v === d || v.startsWith(d + ' '))); return i < 0 ? [] : HERE.flatMap(c => LANG[c].degrees?.[['phd', 'master', 'bachelor'][i]] || []); };
   /** The index of the option that means `value`, or -1 when none does, or when two do equally (no guessing). */
   function pickOption(opts, value, kind) {
     if (value == null || value === '') return -1;
     const real = opts.filter(o => !o.ph && !isPlaceholder(o.text));
     const scored = [];
     const numeric = /^(yearsExp|gradYear)$/.test(kind) && /^\d+(\.\d+)?$/.test(String(value).trim());
-    const cands = candidates(value, kind);
+    const cands = candidates(value, kind); const exact = kind === 'degree' ? degreeHere(value) : [];
     const ccDigits = kind === 'phoneCountryCode' ? String(value).replace(/\D/g, '') : '';
     for (const o of real) {
       const t = norm(o.text), v = norm(o.value); let s = 0;
       if (numeric) { const n = Number(value); const r = range(o.text); if (r) { if (r[0] === n && r[1] === n) s = 100; else if (r[0] <= n && n < r[1]) s = 95; else if (r[0] <= n && n <= r[1]) s = 85; } }
       if (ccDigits) { const m = String(o.text).match(/\+\s?(\d{1,4})\b/) || String(o.value).match(/^\+?(\d{1,4})$/); if (m && m[1] === ccDigits) s = Math.max(s, 90); }
+      if (exact.includes(t)) s = 100;
       for (const c of cands) {
         if (!c) continue;
         if (t === c || (v && v === c)) s = Math.max(s, 100);
@@ -405,7 +491,7 @@ export async function formAgent(cmd, arg = {}) {
     if (el.tagName === 'A' && /^https?:|^\//.test(el.getAttribute('href') || '')) return false;
     if (why === 'option' || why === 'radio' || why === 'checkbox') return true;
     const t = clean(el.innerText || el.value || el.getAttribute('aria-label') || '');
-    if (why === 'yesno') return /^(yes|no)$/i.test(t);
+    if (why === 'yesno') return YES1.has(norm(t)) || NO1.has(norm(t));
     return !FORBID.test(t);
   };
   const press = (el, why) => {
@@ -467,9 +553,8 @@ export async function formAgent(cmd, arg = {}) {
     press(el, 'combo');
     let opts = await waitOptions(700); let i = pickOption(opts, value, kind);
     if (i < 0 && el.tagName === 'INPUT') { // a searchable list: type what to look for, then choose from what it offers
-      const q = kind === 'country' ? countryCands(value)[0] : kind === 'location' ? String(value).split(',')[0] : String(value);
-      setNative(el, 'value', q); fire(el, 'input', { data: q });
-      opts = await waitOptions(2500); i = pickOption(opts, value, kind);
+      const asks = kind === 'country' ? [...new Set([...countryHere(value), countryCands(value)[0]])] : [kind === 'location' ? String(value).split(',')[0] : String(value)];
+      for (const q of asks) { setNative(el, 'value', q); fire(el, 'input', { data: q }); opts = await waitOptions(2500); i = pickOption(opts, value, kind); if (i >= 0) break; }
     }
     if (seen) seen.push(...opts.map(o => o.text).filter(Boolean));
     if (i < 0 && seen && opts.length) { // the agent's answer, said a little differently from the option ("Prefer not to say" for "I prefer not to say")
@@ -544,7 +629,7 @@ export async function formAgent(cmd, arg = {}) {
     } else if (f.type === 'checkbox') {
       // a single tick box ("I am willing to relocate"): ticked only for a plain yes, never when the label says "not"
       const lab = norm(f.label);
-      if (/^y/i.test(value) && !/\b(not|no|don t|do not|never|unable|cannot|can t)\b/.test(lab) && mayClick(el, 'checkbox')) { el.click(); done = el.checked; }
+      if (/^y/i.test(value) && !/\b(not|no|don t|do not|never|unable|cannot|can t)\b/.test(lab) && !NEG.test(lab) && mayClick(el, 'checkbox')) { el.click(); done = el.checked; }
       else return 'needs';
     } else if (f.type === 'combo') {
       const r = await fillCombo(f, value, f.kind); done = !!r; if (!done) return 'nochoice';
@@ -618,7 +703,10 @@ export async function formAgent(cmd, arg = {}) {
     blocked: /sign ?in|log ?in|sign ?up|register|create (an )?account|forgot|password|agree|accept|consent|cookie|delete|withdraw|remove|linkedin|indeed|google|facebook|apple|github|pay\b|purchase|buy|subscribe|log ?out|sign ?out|verify|captcha|human/,
   };
   const btnText = el => clean(el.tagName === 'INPUT' ? el.value || el.getAttribute('aria-label') : (el.innerText || el.textContent || el.getAttribute('aria-label') || el.value || '')).slice(0, 80);
-  const btnKind = el => { const t = norm(btnText(el)); if (BTN.blocked.test(t)) return 'blocked'; for (const k of ['submit', 'next', 'add', 'back']) if (BTN[k].test(t)) return k; return el.closest('form') && (el.type === 'submit' || el.getAttribute('type') === 'submit') ? 'submit' : 'other'; };
+  // the same limits in the other languages: signing in, agreeing, deleting and paying are never pressed, and what sends the
+  // form counts as Submit ("Bewerbung absenden"). hands.js asks this too before it presses anything.
+  const BLOCKED_ABROAD = oneOf('blocked'), SUBMIT_ABROAD = oneOf('submit', whole);
+  const btnKind = S.kindOfButton = el => { const t = norm(btnText(el)); if (BTN.blocked.test(t) || BLOCKED_ABROAD.test(t)) return 'blocked'; for (const k of ['submit', 'next', 'add', 'back']) if (BTN[k].test(t)) return k; if (SUBMIT_ABROAD.test(t)) return 'submit'; return el.closest('form') && (el.type === 'submit' || el.getAttribute('type') === 'submit') ? 'submit' : 'other'; };
   const MOVE = /\b(next|continue|submit|apply|send|review|finish|proceed|add|back|previous|save)\b/;
   function buttons(fields) {
     const inFields = new Set(fields.flatMap(f => f.els));

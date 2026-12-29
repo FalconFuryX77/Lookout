@@ -1,11 +1,10 @@
 // The "Fill this form" part of the panel. It reads the form on the page you are looking at (autofill.js,
 // injected only now, into this tab and its same-origin frames), shows what it found, fills it when you click,
 // and keeps the record of what the form asked (records.js) in this browser's extension storage.
-import { KINDS, kindLabel } from './vocab.js';
+import { FORM_VOCAB as VOCAB, kindLabel } from './vocab.js';
 import { formAgent } from './autofill.js';
 import { upsertApplication, rememberOffers, cleanDetails, cleanUrl, appText, appJson } from './records.js';
 
-const VOCAB = { kinds: KINDS };
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ------------------------------------------------------------------ who fills: one button, one decision
