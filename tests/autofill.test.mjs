@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { recorder, openBrowser, sleep, APP } from './lib.mjs';
 import { formAgent } from '../extension/autofill.js';
-import { KINDS, STORABLE } from '../extension/vocab.js';
+import { KINDS, STORABLE, FORM_VOCAB } from '../extension/vocab.js';
 import { cleanDetails, cleanUrl, jobKey, upsertApplication, fieldRecord, appText, appJson, rememberOffers, looksSecret, fromProfile, withProfile, followProfile } from '../extension/records.js';
 
 const { check, note, done } = recorder('Extension: Fill this form (headless browser, made-up forms)');
@@ -27,7 +27,7 @@ const ME = {
   addressLine1: '12 MG Road', city: 'Bengaluru', state: 'Karnataka', postalCode: '560001', country: 'India',
   linkedin: 'https://www.linkedin.com/in/asha-example', github: 'https://github.com/asha-example', portfolio: 'https://asha.example',
   currentCompany: 'Quillfeather Labs', currentTitle: 'Software Engineer', yearsExp: '3', expectedSalary: '24 LPA',
-  workAuth: 'Yes', sponsorship: 'No', relocate: 'Yes', degree: 'Bachelor’s', school: 'Example Institute of Technology', fieldOfStudy: 'Computer Science', gradYear: '2022',
+  workCountries: 'India, United States', relocate: 'Yes', degree: 'Bachelor’s', school: 'Example Institute of Technology', fieldOfStudy: 'Computer Science', gradYear: '2022',
   skills: 'Python, SQL, Docker', howHeard: 'LinkedIn', preferredName: 'Asha',
 };
 // things that must never reach a form even if they were somehow passed in
@@ -373,6 +373,29 @@ const TRAPS = {
     ["What's your current location, and are you open to travel for on-site client visits?", '']],
 };
 const TRAP_LIST = Object.values(TRAPS).flat();
+// Work permission and sponsorship, answered for the country a question asks about (2026-12-31). For each person below:
+// what must be written ('' = left to the person), in the order [India job, US job, a job whose country is not known]
+const SPONSOR_OPTS = ['Yes, without restriction', 'No', 'I would require visa sponsorship'];
+const PLACE_Q = [
+  // [question, person A (may work in India and Germany, needs sponsorship in the US and Canada), person B (India only, sponsorship in every other country), choices]
+  ['Are you legally authorized to work in the United States?', 'No', 'No'], ['Will you now or in the future require sponsorship to work in the U.S.?', 'Yes', 'Yes'],
+  ['Are you legally authorized to work in Germany?', 'Yes', 'No'], ['Do you need visa sponsorship to work in Germany?', 'No', 'Yes'],
+  ['Are you authorised to work in the UK?', '', 'No'], ['Do you have the right to work in the EU?', '', 'No'],
+  ['Are you legally authorized to work in the country where this role is based?', ['Yes', 'No', ''], ['Yes', 'No', '']],
+  ['Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa)?', ['No', 'Yes', ''], ['No', 'Yes', '']],
+  ['Are you legally authorized to work in the United States without sponsorship?', 'No', 'No'], ['Are you eligible to work in Germany without requiring visa sponsorship?', 'Yes', 'No'],
+  ['Are you authorized to work in the country for which you are applying, without requiring sponsorship?', ['Yes', 'No', ''], ['Yes', 'No', '']],
+  ['Do you require sponsorship to continue working in your country of residence?', 'No', 'No'], ['Are you legally authorized to work in the country which you reside?', 'Yes', 'Yes'],
+  ['(Skip this question if you are applying to work in Canada.) Do you now or in the future require sponsorship?', '', ''], ['Are you legally authorised to work in the country you selected?', '', ''],
+  ['Are you authorized to work in the United States or Germany?', '', 'No'], ['Are you authorized to work in Georgia?', '', ''], ['Are you authorized to work in Texas?', '', ''],
+  ['Will you require sponsorship to work in the country specified for this position? For example, in the U.S. if you are an F-1 student.', ['No', 'Yes', ''], ['No', 'Yes', '']],
+  ['Do you require a visa to work in Germany?', '', 'Yes'], ['If you are authorized to work in the US, will you now or in the future require sponsorship?', '', ''],
+  ['Right to Work: you must have the right to work in Canada. Do you need visa sponsorship?', ['', '', 'Yes'], ['', '', 'Yes']],
+  ['May we ask: are you eligible to work in the United States?', 'I would require visa sponsorship', 'I would require visa sponsorship', SPONSOR_OPTS], ['Do you have the right to work in India?', 'Yes, without restriction', 'Yes, without restriction', SPONSOR_OPTS],
+  ['Do you need sponsorship for this job?', ['', 'Yes, I need new sponsorship', ''], ['', 'Yes, I need new sponsorship', ''], ['No, I may work in the U.S. indefinitely', 'Yes, I need new sponsorship']],
+];
+const askPage = list => `<h1>Apply</h1><form>${list.map(([label, o], i) => `<div><label for="t${i}">${label.replace(/"/g, '&quot;')}</label><select id="t${i}"><option value="">Select...</option>${(o || YN).map((x, k) => `<option value="${k + 100}">${x}</option>`).join('')}</select></div>`).join('')}<button type="submit">Submit application</button></form>`;
+FIX.where = page('Apply', askPage(PLACE_Q.map(q => [q[0], q[3]])));
 FIX.traps = page('Apply', `<h1>Apply</h1><form>${TRAP_LIST.map(([label, , o], i) => `<div><label for="t${i}">${label.replace(/"/g, '&quot;')}</label>${o ? `<select id="t${i}"><option value="">Select...</option>${o.map((x, k) => `<option value="${k + 100}">${x}</option>`).join('')}</select>` : `<input id="t${i}">`}</div>`).join('')}<button type="submit">Submit application</button></form>`);
 FIX.website = page('Apply', '<h1>Apply</h1><form><label for="a">First name</label><input id="a"><label for="web">Website</label><input id="web"><label for="gh">GitHub</label><input id="gh"><button type="submit">Submit application</button></form>');
 FIX.phones = page('Apply', '<h1>Apply</h1><form><label for="a">First name</label><input id="a"><label for="cc">Phone country code</label><input id="cc"><label for="ph">Phone number</label><input id="ph"><button type="submit">Submit application</button></form>');
@@ -468,6 +491,10 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
   const cd = cleanDetails({ ...ME, ...POISON, notes: 'x', phone: '4111 1111 1111 1111' });
   check('My details: passwords, codes, card numbers, IDs, date of birth and gender are refused', !('password' in cd.values) && !('govId' in cd.values) && !('otp' in cd.values) && !('card' in cd.values) && !('dob' in cd.values) && !('gender' in cd.values) && cd.refused.length >= 7, cd.refused.map(r => r.key).join(', '));
   check('My details: a card number typed into the phone box is refused too', !cd.values.phone && cd.refused.some(r => r.key === 'phone'));
+  { const old = cleanDetails({ workAuth: 'Yes', sponsorship: 'No', workCountries: 'India' }), long = 'Germany, '.repeat(100);
+    check('My details: the countries are what is kept for work permission; the plain Yes and No of older versions are not', old.values.workCountries === 'India' && !('workAuth' in old.values) && !('sponsorship' in old.values) && STORABLE.includes('sponsorCountries') && !STORABLE.some(k => /^(workAuth|sponsorship|workFree)$/.test(k)) && cleanDetails({ workCountries: long }).values.workCountries.length === long.trim().length);
+    const f1 = withProfile({ country: 'Nepal' }, { country: 'India', workCountries: ['India', 'Germany'], sponsorCountries: ['Every other country'] }), f2 = withProfile(f1.values, { country: 'India', workCountries: ['India'], sponsorCountries: [] }, f1.taken);
+    check('My details follows Lookout for the country lived in and the two country lists, and drops a list emptied there', f1.values.country === 'India' && f1.values.workCountries === 'India, Germany' && f1.values.sponsorCountries === 'Every other country' && f2.values.workCountries === 'India' && !('sponsorCountries' in f2.values), JSON.stringify([f1.values, f2.values])); }
   check('My details: secrets are recognised (card, IBAN, SSN, Aadhaar, PAN) and plain answers are not', looksSecret('4111-1111-1111-1111') && looksSecret('DE44 5001 0517 5407 3249 31') && looksSecret('123-45-6789') && looksSecret('1234 5678 9012') && looksSecret('ABCDE1234F') && !looksSecret('98765 43210') && !looksSecret('30 days') && !looksSecret('560001'));
   const fp = fromProfile({ name: 'Asha Verma', skills: ['Python', 'SQL'], yearsExp: 3 });
   check('My details: the Lookout profile prefills name, skills and years', fp.firstName === 'Asha' && fp.lastName === 'Verma' && fp.skills === 'Python, SQL' && fp.yearsExp === '3', JSON.stringify(fp));
@@ -498,9 +525,9 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 
 // ------------------------------------------------------------------ the reader and filler in real pages
 const br = await openBrowser(ORIGIN, { width: 1440, height: 900 });
-const SRC = formAgent.toString(); const VOC = JSON.stringify({ kinds: KINDS });
+const SRC = formAgent.toString(); const VOC = JSON.stringify(FORM_VOCAB); const ROLE = { countries: ['India'] }; // the made-up jobs are in India
 const open = async (p) => { await br.goto(ORIGIN + p); await br.waitFor(`document.readyState === 'complete'`, 10000); await br.js(`window.__lf = ${SRC}; window.__V = ${VOC}; return 1;`); };
-const agent = (cmd, extra = {}) => br.js(`return await window.__lf(${JSON.stringify(cmd)}, Object.assign({ vocab: window.__V }, ${JSON.stringify(extra)}));`);
+const agent = (cmd, extra = {}) => br.js(`return await window.__lf(${JSON.stringify(cmd)}, Object.assign({ vocab: window.__V, role: ${JSON.stringify(ROLE)} }, ${JSON.stringify(extra)}));`);
 const val = sel => br.js(`const e = document.querySelector(${JSON.stringify(sel)}); return e ? (e.tagName === 'SELECT' ? (e.options[e.selectedIndex] || {}).text || '' : e.value) : null;`);
 const by = (r, label) => r.fields.find(f => f.label.toLowerCase().startsWith(label.toLowerCase()));
 const rate = (name, r) => { const n = r.fields.length, f = r.fields.filter(x => x.status === 'filled').length, can = r.fields.filter(x => x.cls === 'fill').length; note(`fill rate: ${name}`, `${f} of ${n} fields filled (${Math.round(100 * f / Math.max(1, n))}%); ${f} of the ${can} Lookout fills from My details. Not filled: ${r.fields.filter(x => x.status !== 'filled').map(x => `${x.label.slice(0, 40)} [${x.kind}/${x.status}]`).join('; ')}`); return { n, f, can }; };
@@ -610,8 +637,23 @@ try {
     const got = await br.js(`return [...document.querySelectorAll('[id^="t"]')].filter(e => /^t\\d+$/.test(e.id)).map(e => e.tagName === 'SELECT' ? (e.value ? e.options[e.selectedIndex].text : '') : e.value);`); let i = 0;
     for (const [name, list] of Object.entries(TRAPS)) { const bad = list.map(([label, want]) => { const g = got[i++]; return g === want ? '' : `${label} -> "${g}", not "${want}"`; }).filter(Boolean); check(`real questions: ${name}`, got.length === TRAP_LIST.length && !bad.length, bad.join(' / ')); } }
   // "Yes, without restriction" is only for somebody who needs no sponsorship
-  { await open('/f/traps'); await agent('fill', { values: { ...VALUES, workAuth: 'Yes', sponsorship: 'Yes' } }); const n = TRAP_LIST.findIndex(x => x[1] === 'Yes, without restriction');
+  { await open('/f/traps'); await agent('fill', { values: { ...VALUES, sponsorCountries: 'United States' } }); const n = TRAP_LIST.findIndex(x => x[1] === 'Yes, without restriction');
     check('real questions: "Yes, without restriction" is not picked for somebody who needs sponsorship', !(await br.js(`return document.getElementById('t${n}').value;`))); }
+  // the country a question asks about decides: named in it, the one lived in, or the job's own; not known: left, and why
+  { const read = () => br.js(`return [...document.querySelectorAll('select')].map(e => (e.value ? e.options[e.selectedIndex].text : ''));`);
+    const people = { A: { workCountries: 'India, Germany', sponsorCountries: 'United States, Canada' }, B: { workCountries: 'India', sponsorCountries: 'Every other country' } }; const jobs = [['India'], ['United States'], []]; let last = null;
+    for (const [n, who] of Object.keys(people).entries()) { const bad = [];
+      for (const [j, countries] of jobs.entries()) { await open('/f/where'); const r = await agent('fill', { values: { country: 'India', ...people[who] }, role: { countries } }); if (who === 'A' && j === 0) last = r; const got = await read();
+        PLACE_Q.forEach((q, i) => { const want = Array.isArray(q[n + 1]) ? q[n + 1][j] : q[n + 1]; if (got[i] !== want) bad.push(`${q[0]} (job: ${countries[0] || 'not known'}) -> "${got[i]}", not "${want}"`); }); }
+      check(who === 'A' ? 'work permission and sponsorship are answered for the country a question asks about; a country on neither list, or one Lookout cannot tell, is left' : '..."Every other country" answers for all the countries that are not on the first list', !bad.length, bad.join(' / ')); }
+    const uk = by(last, 'Are you authorised to work in the UK'), tx = by(last, 'Are you authorized to work in Texas');
+    check('...and what is left says why: which country is on neither list, or that the country cannot be told', uk?.status === 'needs' && uk.say === 'answer this yourself: United Kingdom is on neither of your country lists' && /cannot tell which country/.test(tx?.say || ''), JSON.stringify([uk?.say, tx?.say]));
+    await open('/f/where'); await agent('fill', { values: { country: 'United States', workCountries: 'United States', sponsorCountries: 'United States' }, role: { countries: ['United States'] } }); const both = await read();
+    check('...a country on both lists: allowed to work there, sponsorship needed, and never "without"', both[0] === 'Yes' && both[1] === 'Yes' && both[6] === 'Yes' && both[7] === 'Yes' && both[8] === 'No', JSON.stringify(both.slice(0, 9)));
+    await open('/f/where'); const none = await agent('fill', { values: { country: 'India', workAuth: 'Yes', sponsorship: 'No' } });
+    check('...with nothing saved nothing is answered, not even from the Yes and No kept by an older version', (await read()).every(x => !x) && by(none, 'Are you legally authorized to work in Germany').status === 'missing');
+    await open('/f/where'); await agent('fill', { values: { country: 'India', ...people.B }, role: { countries: ['India', 'United States'] } }); const two = await read();
+    check('...a job in two countries with different answers is left, and one the person may not work in at all is answered', two[6] === '' && two[7] === '' && two[0] === 'No', JSON.stringify(two.slice(0, 9))); }
   await open('/f/login');
   const g1 = await agent('scan'); const g1f = await agent('fill', { values: VALUES });
   check('sign-in page: recognised; nothing filled, not even the email', g1.gates.some(g => g.kind === 'signin') && g1f.refused && await val('#u') === '' && !g1f.fields.some(f => f.status === 'filled'));
@@ -736,6 +778,9 @@ try {
   await br.js(`document.querySelector('#saveDetails').click(); return 1;`); await sleep(300);
   check('...and Save keeps them', (await br.js('return window.__store.details.github;')) === ME.github && (await br.js('return window.__store.details.email;')) === ME.email && (await br.js('return window.__store.details.city;')) === 'Pune');
   note('screenshot: options page, paired', await shot('options-paired'));
+  await br.js(`document.querySelector('[name=key]').form.requestSubmit(); return 1;`); await sleep(800);
+  const copy = await br.js('return window.__store.profile;');
+  check('options: pairing keeps a copy of the name, skills and years only, never the contact details or countries (as PRIVACY.md says)', copy?.name === 'Asha Verma' && copy.skills.join() === 'Python' && copy.yearsExp === 3 && !Object.keys(copy).some(k => !['label', 'name', 'skills', 'strength', 'yearsExp'].includes(k)), JSON.stringify(copy));
   await br.js(`window.__store.key = 'pairing-key'; document.querySelector('#removeAll').click(); return 1;`); await sleep(300);
   const st3 = await br.js('return window.__store;');
   check('options: Remove everything deletes My details and every record; pairing stays', !st3.details && !st3.applications && !st3.declined && st3.key === 'pairing-key' && (await br.js(`return document.querySelector('#appList').textContent;`)).includes('None yet'), Object.keys(st3).join(','));

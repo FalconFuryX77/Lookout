@@ -24,7 +24,8 @@ import { describeLayout } from './cvtemplate.mjs';
 import { checkLayout, fillLayout, parseHtml, FIELDS, LABELS } from './cvlayout.mjs';
 import { resolvePicks, cleanPicks, checkPicks, migratePicks, scanFor, entryName, MODE_WORDS, INSTRUCTION } from './cvpicks.mjs';
 import { cvStem, cleanupPlan, removeFiles } from './cvfiles.mjs';
-import { scrub, profileFacts, FIT_FIELDS, readPosting } from './fit.mjs';
+import { scrub, profileFacts, FIT_FIELDS, readPosting, roleCountries } from './fit.mjs';
+import { workPlaces } from './countries.mjs';
 // the agent's one word on a role it was asked to prepare (RULES.md D17): shown as "Your agent's suggestion", never used
 // for ordering, alerts or what counts as a Fit
 const SUGGESTIONS = ['apply', 'consider', 'stretch', 'skip'];
@@ -42,6 +43,12 @@ const KNOWN_CLIENTS = [[/^claude[- ]?code|^claude-cli/i, 'Claude Code'], [/curso
 export const clientName = raw => { const s = String(raw || '').trim().slice(0, 60); if (!s) return 'your agent'; for (const [re, n] of KNOWN_CLIENTS) if (re.test(s)) return n; return s; };
 const SENSITIVE_LABEL = /pass ?word|passcode|one[- ]?time|\botp\b|verification code|security code|social security|\bssn\b|national (id|insurance)|passport|aadhaar|\bpan\b|card number|\bcvv\b|\bcvc\b|\biban\b|routing|account number|sort code|date of birth|birth ?date|\bgender\b|ethnic|\brace\b|disabilit|veteran|religio|sexual orientation|pronoun/i;
 const KIND_KEYS = new Set(KINDS.map(k => k.key));
+/** What the person said about work permission, for the questions forms ask, and how to answer from it. */
+export function workPermission(p) {
+  const w = workPlaces(p);
+  return { mayWorkIn: w.work.length ? w.work : 'not stated', needsSponsorshipIn: w.sponsor.length ? w.sponsor : 'not stated',
+    howToAnswer: 'Answer for the country the question names, or the role\'s own country when it names none. On mayWorkIn: authorised to work there. On needsSponsorshipIn ("Every other country" means every one not on mayWorkIn): needs sponsorship there, and is not authorised unless it is on mayWorkIn too. On mayWorkIn only: needs no sponsorship. On neither list: not known, so never answer it: leave it to the person.' };
+}
 // a package Lookout's browser extension holds (src/applysend.mjs): queued for the browser, stopped for the person, or filled
 const SENDING = ['sending', 'needs', 'filled'];
 /** A host's site: its last two labels (three under a country's co., com., ac. ...); an address as it is. */
@@ -121,7 +128,7 @@ export function agentApi(d) {
     const entries = profileEntries({ ...p, headline: facts.headline, pitch: scrub(p.pitch || '', p).slice(0, 1500) }, t => scrub(t, p).slice(0, 400));
     const fp = d.engine.ensureFit(op); const P = d.engine.personFor(op);
     return {
-      profile: op.id, headline: facts.headline || 'not stated', skills: facts.skills, yearsOfExperience: facts.yearsExp, degree: facts.degree, graduationYear: facts.gradYear, countryLivedIn: str(p.country, 60) || 'not stated',
+      profile: op.id, headline: facts.headline || 'not stated', skills: facts.skills, yearsOfExperience: facts.yearsExp, degree: facts.degree, graduationYear: facts.gradYear, countryLivedIn: str(p.country, 60) || 'not stated', workPermission: workPermission(p),
       education: facts.education, experience: facts.experience, projects: facts.projects,
       entries: entries.map(e => ({ id: e.id, text: e.text, ...(e.facts ? { read: entryRead(e.facts, p) } : {}) })),
       entriesNote: 'Each entry has an id, its text line and, for education, experience and projects, what Lookout\'s rules read from that line (read). Every line of a CV you save with save_cv names the entry it came from ("experience:0", "projects:2", "skills"). Lookout checks each line against it.',
@@ -611,7 +618,7 @@ export function agentApi(d) {
     if (!best) return null;
     const w = workOf(op, best.x.jobId) || {}; const x = best.x;
     const pname = String(op.profile?.name || '').replace(/[^\p{L}\p{N} .-]+/gu, '').trim().replace(/\s+/g, '-').slice(0, 60);
-    return { id: x.id, jobId: x.jobId, title: x.title, company: x.company, by: x.agent, at: x.at,
+    return { id: x.id, jobId: x.jobId, title: x.title, company: x.company, by: x.agent, at: x.at, countries: roleCountries(d.store.byId.get(String(x.jobId))),
       answers: (w.answers?.items || []).filter(i => i.answer && !i.needsYou).map(i => ({ question: i.question, answer: i.answer })), coverLetter: w.coverLetter?.text || '',
       // what the extension needs to act by itself: whether it may press Submit, and the files it can attach (served to the
       // paired extension only, from this computer: /api/ext/file). Lookout makes no cover letter PDF: a cover-letter file

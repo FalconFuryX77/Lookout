@@ -3,7 +3,7 @@
 import { STORABLE, UNRECORDED, kindLabel } from './vocab.js';
 
 // ------------------------------------------------------------------ My details: what may be saved
-const LIMIT = { skills: 2000, otherLink: 1200, location: 200 };
+const LIMIT = { skills: 2000, otherLink: 1200, location: 200, workCountries: 3000, sponsorCountries: 3000 };
 const luhn = digits => { let sum = 0; for (let i = 0; i < digits.length; i++) { let d = Number(digits[digits.length - 1 - i]); if (i % 2) { d *= 2; if (d > 9) d -= 9; } sum += d; } return sum % 10 === 0; };
 /** True for a value that looks like a card number, a bank account (IBAN), a US social security number or an Indian
  *  Aadhaar / PAN: those are never saved, whatever box they were typed into. */
@@ -29,7 +29,8 @@ export function cleanDetails(values) {
   return { values: out, refused };
 }
 /** Details from the Lookout profile (what /api/ext/hello returns once paired: name, skills, years of experience, email,
- *  phone, links, degree, graduation year, and the headline, education and experience lines), for the boxes of My
+ *  phone, links, degree, graduation year, the country lived in, the countries they may work in and those where they need
+ *  sponsorship, and the headline, education and experience lines), for the boxes of My
  *  details that are still empty. Education and experience are free lines with no fixed shape, so they are not split
  *  into school or employer. */
 export function fromProfile(profile) {
@@ -38,13 +39,14 @@ export function fromProfile(profile) {
   if (name) { const parts = name.split(/\s+/); if (parts.length >= 2) { out.firstName = parts[0]; out.lastName = parts[parts.length - 1]; if (parts.length > 2) out.fullName = name; } else out.firstName = name; }
   if (Array.isArray(profile.skills) && profile.skills.length) out.skills = profile.skills.join(', ');
   if (Number.isFinite(profile.yearsExp)) out.yearsExp = String(profile.yearsExp);
-  for (const k of ['email', 'phone', 'linkedin', 'github', 'portfolio', 'degree', 'gradYear']) if (profile[k]) out[k] = String(profile[k]);
+  for (const k of ['workCountries', 'sponsorCountries']) if (Array.isArray(profile[k]) && profile[k].length) out[k] = profile[k].join(', ');
+  for (const k of ['country', 'email', 'phone', 'linkedin', 'github', 'portfolio', 'degree', 'gradYear']) if (profile[k]) out[k] = String(profile[k]);
   if (Array.isArray(profile.otherLinks) && profile.otherLinks[0]) out.otherLink = String(profile.otherLinks[0]);
   return out;
 }
 
 /** What the Lookout profile decides: while it has one of these, that is what forms get, and it is changed in Lookout. */
-export const FROM_LOOKOUT = ['email', 'phone', 'linkedin', 'github', 'portfolio', 'degree', 'gradYear'];
+export const FROM_LOOKOUT = ['country', 'workCountries', 'sponsorCountries', 'email', 'phone', 'linkedin', 'github', 'portfolio', 'degree', 'gradYear'];
 /** My details brought up to date with the Lookout profile. The kinds in FROM_LOOKOUT follow the profile: changed there,
  *  changed here, and gone here once removed there (`taken` is what was last copied, so a value typed here is never
  *  removed). The rest (name, skills, years of experience, another link) only fill boxes that are still empty. Nothing to

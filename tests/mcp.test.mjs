@@ -229,6 +229,11 @@ try {
   const hello = await ext('/api/ext/hello'); const helloNo = await ext('/api/ext/hello', 'wrong');
   check('/api/ext/hello gives My details\' starting values (email, phone, links, education, experience, degree, graduation year) only when paired', hello.data.profile?.email === PERSON.email && hello.data.profile.phone === PERSON.phone && hello.data.profile.github === PERSON.github && hello.data.profile.experience?.length === 1 && hello.data.profile.gradYear === 2027 && helloNo.data.paired === false && !JSON.stringify(helloNo.data).includes(PERSON.email));
 
+  { const was = hello.data.profile; const set = await A.call('change_profile', { set: { mayWorkIn: ['Germany'], needsSponsorIn: ['Every other country', 'usa', 'Narnia'] } }); const now = (await ext('/api/ext/hello')).data.profile; const gp = (await A.call('get_profile')).data.workPermission;
+    check('the extension and the agent get the countries the person may work in and those where they need sponsorship, as the profile has them (a name that is no country is not kept)', !set.err && now.workCountries.includes('Germany') && now.sponsorCountries.join() === 'Every other country,United States' && gp.mayWorkIn.includes('Germany') && gp.needsSponsorshipIn.join() === 'Every other country,United States', JSON.stringify([now.workCountries, now.sponsorCountries, set.text?.slice(0, 200)]));
+    check('...and an approved application says which countries its role is in', Array.isArray(pk.data.prepared.countries), JSON.stringify(pk.data.prepared.countries));
+    await A.call('change_profile', { set: { mayWorkIn: [], needsSponsorIn: [] } }); const back = (await ext('/api/ext/hello')).data.profile; check('...taken off again, they are gone', back.workCountries.join() === was.workCountries.join() && !back.sponsorCountries.length); }
+
   // ---------------------------------------------------------------- applying: the person's rules
   const rules = async (role_id) => (await A.call('get_apply_rules', role_id ? { role_id } : {})).data;
   const g0 = await rules(ids.rich);

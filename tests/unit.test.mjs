@@ -3300,6 +3300,16 @@ async function removeDir16(d) { try { fs.rmSync(d, { recursive: true, force: tru
   const q = listQueries(2026), q2 = listQueries(2031); check('finding lists: the searches name this year and the next, whatever the year', ['internships 2026', 'internships 2027', 'new grad 2026', 'new grad 2027'].every(x => q.some(y => y.startsWith(x))) && ['internships 2031', 'internships 2032'].every(x => q2.some(y => y.startsWith(x))) && !q2.some(y => /202\d/.test(y)) && listQueries().some(y => y.includes(String(new Date().getFullYear() + 1))), q.join(' | '));
 }
 
+// Where a person may work and where they need a sponsor, for the questions application forms ask (public/countries.mjs)
+{
+  const { workPlaces, EVERY_OTHER } = await import('../public/countries.mjs'); const { roleCountries } = await import('../src/posting.mjs');
+  const a = workPlaces({ country: 'India', mayWorkIn: ['Germany'], needsSponsorIn: ['United States', EVERY_OTHER] }), none = workPlaces({}), nobody = workPlaces(undefined);
+  check('work countries: the one lived in and the ones added; nothing about a country the person never named', a.work.join() === 'India,Germany' && !a.opened.length && a.sponsor.join() === `${EVERY_OTHER},United States` && !none.work.length && !none.sponsor.length && !nobody.work.length, JSON.stringify(a));
+  const lives = workPlaces({ country: 'Germany' }), eu = workPlaces({ country: 'Germany', citizenship: ['France'], needsSponsorIn: ['Switzerland'] }), ie = workPlaces({ country: 'India', citizenship: ['Ireland'] });
+  check('work countries: a citizenship opens the countries it gives free movement in (EU, UK and Ireland), living there does not, and a country said to need a sponsor is not among them', lives.work.join() === 'Germany' && eu.work.includes('Spain') && eu.work.includes('France') && !eu.work.includes('Switzerland') && !eu.work.includes('United Kingdom') && ie.work.includes('United Kingdom') && ie.work.includes('India') && ie.opened.includes('Germany'), JSON.stringify([lives.work, ie.work.length]));
+  check('a role\'s countries: only when every place it names is in a known one', roleCountries({ location: 'Pune, India; Austin, TX' }).join() === 'India,United States' && !roleCountries({ location: 'Pune, India; Remote, EMEA' }).length && !roleCountries({ location: 'Remote' }).length && !roleCountries({}).length && !roleCountries(null).length);
+}
+
 // The extension carries its own copy of the code it shares with Lookout (node extension/sync-shared.mjs makes it).
 {
   const lib = new URL('../extension/lib/', import.meta.url); const text = u => fs.readFileSync(u, 'utf8').replace(/\r\n/g, '\n'); const files = fs.readdirSync(lib).filter(f => f.endsWith('.mjs'));

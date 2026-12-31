@@ -44,6 +44,19 @@ export const FREE = [
 ];
 /** May someone who lives and may work in `home` work in `there` without a visa? Same country, or one of the groups above. */
 export const mayWorkIn = (home, there) => !!home && !!there && (home === there || FREE.some(g => g.includes(home) && g.includes(there)));
+/** "Every other country": all the countries that are not on the list of where the person may work. */
+export const EVERY_OTHER = 'Every other country';
+/** What a profile says for the questions application forms ask about work permission and sponsorship. `work`: where the
+ * person may work (the country lived in, the ones added, their citizenships, and `opened`: what a citizenship opens, the
+ * groups above). `sponsor`: where they would need a sponsor, as they said it (EVERY_OTHER included). A country can be on
+ * both: they may work there now and would need a sponsor later. One on neither is not known, and is never guessed. */
+export function workPlaces(p) {
+  const names = v => [...new Set((Array.isArray(v) ? v : []).map(countryName).filter(Boolean))];
+  const named = names(p?.needsSponsorIn), own = names(p?.citizenship);
+  const said = [...new Set([countryName(p?.country), ...names(p?.mayWorkIn), ...own].filter(Boolean))];
+  const opened = [...new Set(own.flatMap(c => FREE.filter(g => g.includes(c)).flat()))].filter(c => !said.includes(c) && !named.includes(c));
+  return { work: [...said, ...opened], opened, sponsor: [...((p?.needsSponsorIn || []).includes(EVERY_OTHER) ? [EVERY_OTHER] : []), ...named] };
+}
 /** The country a phone number's international code names ("+91 98..." is India), or '' (no code, or +1, shared by two). */
 export function countryFromPhone(phone) {
   const d = /^\s*(?:\+|00)\s*(\d[\d\s().-]{6,})/.exec(String(phone ?? ''))?.[1]?.replace(/\D/g, '') || '';

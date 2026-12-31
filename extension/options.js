@@ -1,4 +1,4 @@
-import { KINDS, GROUPS } from './vocab.js';
+import { SAVED as FIELDS, GROUPS } from './vocab.js';
 import { cleanDetails, followProfile } from './records.js';
 import { askedHtml, wireAsked, esc } from './fill-panel.js';
 import { allowRow, isAllowed } from './allow.js';
@@ -20,7 +20,8 @@ f.onsubmit = async e => {
     const d = await r.json();
     if (d.app !== 'lookout') return msg('Something else is answering on that port.');
     if (!d.paired) return msg('Lookout is running, but that key doesn’t match. Copy it again from Lookout → Settings → Browser extension.');
-    await chrome.storage.local.set({ profile: d.profile, profileAt: Date.now(), ...(d.appearance ? { look: d.appearance } : {}) });
+    // for when Lookout is closed: only what the skills comparison needs, as the panel keeps it (PRIVACY.md says so)
+    const p = d.profile; await chrome.storage.local.set({ profile: { label: p.label, name: p.name, skills: p.skills, strength: p.strength, yearsExp: p.yearsExp }, profileAt: Date.now(), ...(d.appearance ? { look: d.appearance } : {}) });
     msg(`Paired with Lookout (${d.profile.label}, ${d.profile.skills.length} skills). You can close this page.`);
     prefill(d.profile);
   } catch { msg(`Lookout isn’t answering on port ${port}. Start it, then try again.`); }
@@ -28,7 +29,6 @@ f.onsubmit = async e => {
 
 // ------------------------------------------------------------------ My details
 const form = $('#detailsForm');
-const FIELDS = KINDS.filter(k => k.cls === 'fill');
 form.innerHTML = GROUPS.map(g => {
   const ks = FIELDS.filter(k => k.group === g.id); if (!ks.length) return '';
   return `<h3 class="grp">${esc(g.label)}</h3><div class="pair">${ks.map(k => {

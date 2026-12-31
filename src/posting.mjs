@@ -135,6 +135,8 @@ export function placesOf(job) {
   if (!out.length && job.workMode === 'Remote') out.push({ t: 'Remote', c: '', g: '', r: 1, a: 0 });
   return out.map(p => Object.fromEntries(Object.entries(p).filter(([, v]) => v)));
 }
+/** The countries a role is in, when every place it names is in a country Lookout knows; else none (never a guess). */
+export function roleCountries(job) { const pl = placesOf(job || {}); return pl.length && pl.every(p => p.c) ? [...new Set(pl.map(p => p.c))] : []; }
 const ANY_TEXT = /\b(?:work from anywhere|work remotely from anywhere|remote from anywhere|from anywhere in the world|anywhere in the world|we hire (?:globally|worldwide|from anywhere)|hire (?:people )?from anywhere|location[- ]independent|open to candidates (?:worldwide|globally|from anywhere|anywhere)|fully remote,? (?:worldwide|global))\b/i;
 /** Does the text say the role can be done from anywhere, without naming a limit right after? */
 export function anywhereText(text) {
