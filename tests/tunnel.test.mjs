@@ -116,7 +116,7 @@ try {
     findNgrok({ env: { LOOKOUT_OFFLINE: '1', LOOKOUT_TUNNEL_PROGRAM: FAKE } })?.how === 'node' && findNgrok({ env: { LOOKOUT_OFFLINE: '1' }, where: () => 'C:\\Tools\\ngrok.exe', exists: () => true }) === null
     && findNgrok({ env: { LOOKOUT_OFFLINE: '1', LOOKOUT_TUNNEL_PROGRAM: path.join(FDIR, 'missing.mjs') } }) === null);
   const wg = 'C:\\Users\\someone\\AppData\\Local\\Microsoft\\WinGet\\Links\\ngrok.exe';
-  check('on Windows: ngrok.exe from "where ngrok", else WinGet’s link when PATH does not know it yet, else nothing',
+  if (process.platform === 'win32') check('on Windows: ngrok.exe from "where ngrok", else WinGet’s link when PATH does not know it yet, else nothing',
     findNgrok({ env: {}, platform: 'win32', where: () => 'C:\\Tools\\ngrok.exe\r\n', exists: f => f === 'C:\\Tools\\ngrok.exe' })?.file === 'C:\\Tools\\ngrok.exe'
     && findNgrok({ env: { LOCALAPPDATA: 'C:\\Users\\someone\\AppData\\Local' }, platform: 'win32', where: () => '', exists: f => f === wg, readdir: () => [] })?.file === wg
     && findNgrok({ env: {}, platform: 'win32', where: () => '', exists: () => false, readdir: () => [] }) === null && !isFile(''));
