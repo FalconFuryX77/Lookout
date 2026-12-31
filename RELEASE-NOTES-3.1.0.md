@@ -28,6 +28,7 @@ Measured with 34,194 roles on file:
 - **"Too many requests."** When a careers platform asks Lookout to slow down, Lookout rests the whole platform and then asks more slowly. Before, it went on asking and marked the boards as broken. Boards marked that way are read as usual again after you update.
 - **Dead lists.** A GitHub list that keeps failing is asked less and less. One that Lookout found by itself is dropped once its file has been gone for a day.
 - **Emailed codes.** A form that asks for an emailed code after Submit now goes on once you have typed it.
+- **Wrong answers on forms.** The extension's fixed rules misread some questions. "Are you authorized to work here without sponsorship?" got No from somebody who is allowed and needs none, "How did you hear about this position?" got the job title, and a list of work permits could get the wrong one. Lookout now leaves a question to you or your agent when it asks two things at once, depends on another answer, or offers choices that say more than you saved. Checked on about 3,700 different questions from public forms.
 - **Your details in forms.** Email, phone, links, degree and graduation year in the extension follow your Lookout profile. A Website box gets your GitHub address when you have no site of your own.
 - **Smaller things.** The log no longer grows without end. A backup's temporary copy is always deleted. The searches for new job lists follow the year. A long folder path fits the screen on a phone.
 
