@@ -122,7 +122,8 @@ export function makeTunnelRunner(o) {
     }
     const prog = find(); if (!prog) return hold(u, REASONS.missing);
     const [cmd, args] = commandFor(prog, ngrokArgs(o.port, u));
-    let child; try { child = spawn(process.execPath, [GUARD, cmd, ...args], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, cwd: os.tmpdir(), env: o.env || process.env }); }
+    // (a group of its own on Mac and Linux, so that killTree ends ngrok too and not only the go-between)
+    let child; try { child = spawn(process.execPath, [GUARD, cmd, ...args], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32', cwd: os.tmpdir(), env: o.env || process.env }); }
     catch { return hold(u, REASONS.missing); }
     const c = { child, url: u, out: '', startedAt: now(), running: false, stopping: false }; cur = c;
     log(`tunnel: starting ngrok for ${u}`);
