@@ -32,6 +32,8 @@ Measured with 34,194 roles on file:
 - **Work permission and visa sponsorship.** A form used to get the same Yes or No for every country. In Settings, You, you now list the countries you may work in and the countries where you need sponsorship ("Every other country" is one pick), and the extension and your agent answer for the country each question asks about. If a country is on neither list, or Lookout cannot tell which country is meant, the question is left to you, with the reason. The plain Yes and No saved in My details before are no longer used, so fill in the two lists after you update.
 - **Your details in forms.** Email, phone, links, degree and graduation year in the extension follow your Lookout profile. A Website box gets your GitHub address when you have no site of your own.
 - **Outside access on a Mac or Linux.** When Lookout runs ngrok for you there, Stop and closing Lookout now end ngrok too. Before, it could stay running with the address still open.
+- **Jobs after For you.** Going from For you to another screen and then to Jobs showed For you's list and title on the Jobs screen. Jobs now shows its own list again, with the roles that came in meanwhile.
+- **The first scan of a new copy.** Roles show in the list as they are found. Before, it could say "Nothing matches" for half a minute beside a count of a thousand roles, and the counts of Signals and Sources stayed at 0.
 - **Smaller things.** The log no longer grows without end. A backup's temporary copy is always deleted. The searches for new job lists follow the year. Long folder paths fit the screen on a phone.
 
 ## Applying

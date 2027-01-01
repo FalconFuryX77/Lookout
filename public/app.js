@@ -394,7 +394,7 @@ function entryHtml(e, row) {
 const rolesAtCos = (n, c) => `${fmt(n)} role${n === 1 ? '' : 's'} at ${fmt(c)} compan${c === 1 ? 'y' : 'ies'}`;
 function renderList(arriveIds = new Set()) {
   if (S.view === 'foryou') { evCache = null; return renderForYou(); } // the same list, fed by How roles are chosen
-  evCache = null; current = filtered(); S.arrived = arriveIds;
+  evCache = null; current = filtered(); S.arrived = arriveIds; S.drawnOf = S.jobs.length;
   let html = '';
   if (current.length) {
     const now = Date.now(); const grouped = S.sort === 'new'; let last = '';
@@ -3516,7 +3516,10 @@ function route() {
   if (prev !== S.view && S.meta && !document.hidden && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { try { const vt = document.startViewTransition(swap); for (const p of [vt.ready, vt.finished, vt.updateCallbackDone]) p?.catch(() => { }); } catch { swap(); } } else swap();
   closeSide(); if (!S.meta) return;
   if (S.view === 'foryou' && !back) { detailEmpty(); loadForYou(true); }
-  else if (from === 'foryou' && S.view === 'jobs') { detailEmpty(); refreshJobs(); }
+  // the shared list goes back to Jobs as For you is left, whichever screen comes next: Jobs opened later must not show For you
+  else if (from === 'foryou' && S.view !== 'foryou' && S.view !== 'company') { detailEmpty(); refreshJobs(); }
+  // roles that came in while another screen was open; at the top with no role open, nothing moves under the reader
+  else if (S.view === 'jobs' && prev && prev !== 'jobs' && !S.sel && !NAV.scroll['#jobs'] && S.drawnOf !== S.jobs.length) refreshJobs();
   if (S.view === 'signals') renderSignals(); if (S.view === 'pipeline') renderPipeline(); if (S.view === 'approvals') renderApprovals(); if (S.view === 'sources') renderSources(); if (S.view === 'settings') { buildSettings(); renderSettings(); }
   if (returning) putScrollBack(S.view, hash);
 }
@@ -3551,7 +3554,10 @@ function flushIncoming() {
   const c = ctx(); const news = fresh.filter(x => !x.quiet && matches(x.j, S.filters, c)).map(x => x.j.id);
   if (mentionCache.size) syncMentions(fresh.map(x => x.j.id)).then(ok => { if (ok) { renderList(); deferred(); } });
   S.pending.push(...news);
-  if (S.view === 'jobs' && list.scrollTop < 20 && news.length && S.pending.length < 25 && !$('#sheet').classList.contains('open')) renderList(new Set(S.pending));
+  // A list with little or nothing in it yet (a new copy on its first scan) takes what fits at once, however much it is:
+  // "Nothing matches" must not stay beside a count of a thousand roles.
+  const short = current.length < 25 && fresh.some(x => matches(x.j, S.filters, c));
+  if (S.view === 'jobs' && list.scrollTop < 20 && (short || (news.length && S.pending.length < 25)) && !$('#sheet').classList.contains('open')) renderList(new Set(S.pending.slice(0, 40)));
   else updatePill();
   $('#nJobs').textContent = fmt(S.jobs.length); renderQuick(); renderViews(); renderNav();
 }
@@ -3680,7 +3686,8 @@ async function init() {
   api('/api/signals').then(r => $('#nSignals').textContent = fmt(r.companies.length)).catch(() => { });
   countForYou();
   api('/api/discovery').then(d => $('#nSources').textContent = fmt(d.boards)).catch(() => { });
-  setInterval(async () => { try { await loadMeta(); renderViews(); if (S.view === 'sources') renderSources(); } catch { /* scanner unreachable; the watchdog reconnects */ } }, 30000);
+  // the two counts go on rising by themselves: on a first start both are 0 when the window opens
+  setInterval(async () => { try { await loadMeta(); renderViews(); const n = S.meta.stats; $('#nSignals').textContent = fmt(n.funded); $('#nSources').textContent = fmt(n.boards); if (S.view === 'sources') renderSources(); } catch { /* scanner unreachable; the watchdog reconnects */ } }, 30000);
   setInterval(() => { if (!document.hidden) countForYou(); }, 120000); // every role is weighed for it, so not as often
   setInterval(() => { if (S.view === 'jobs') { const at = new Map($$('.row .t-time', list).map(el => [el, el.closest('.row').dataset.id])), ids = new Set(at.values()), byId = new Map(); for (const j of S.jobs) if (ids.has(j.id)) byId.set(j.id, j); for (const [el, id] of at) if (byId.has(id)) el.textContent = when(byId.get(id)); } }, 60000);
 }

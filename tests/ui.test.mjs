@@ -158,10 +158,24 @@ try {
   br = await openBrowser(B);
   const { js, waitFor, key, goto } = br;
   const pageWarnings = []; br.on(m => { if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'warning') pageWarnings.push(m.params.args.map(a => a.value ?? a.description ?? '').join(' ')); });
-  await br.send('Page.addScriptToEvaluateOnNewDocument', { source: "try { if (!sessionStorage.getItem('showTour')) localStorage.setItem('lk2.tour', 'true'); } catch {} try { window.__csp = JSON.parse(sessionStorage.getItem('csp') || '[]'); } catch { window.__csp = []; } document.addEventListener('securitypolicyviolation', e => { window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || 'inline')); try { sessionStorage.setItem('csp', JSON.stringify(window.__csp)); } catch {} });" });
+  await br.send('Page.addScriptToEvaluateOnNewDocument', { source: "window.EventSource = class extends EventSource { constructor(...a) { super(...a); window.__feed = this; } }; try { if (!sessionStorage.getItem('showTour')) localStorage.setItem('lk2.tour', 'true'); } catch {} try { window.__csp = JSON.parse(sessionStorage.getItem('csp') || '[]'); } catch { window.__csp = []; } document.addEventListener('securitypolicyviolation', e => { window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || 'inline')); try { sessionStorage.setItem('csp', JSON.stringify(window.__csp)); } catch {} });" });
   await goto(B + '/#jobs'); check('the list loads', await waitFor(`document.querySelector('#list .row')`)); await sleep(1200);
   await js(`localStorage.setItem('lk2.welcomed.p1', 'true'); document.querySelector('#chips #clearAll')?.click(); return 1;`); await sleep(800);
 
+  const navWas = await js(`return ['#nSignals', '#nSources'].map(x => { const e = document.querySelector(x), t = e.textContent; e.textContent = 'old'; return t; });`);
+  // the first scan of a new copy: many roles arrive at once and quietly (from boards read for the first time) while the list is empty
+  { const r = await js(`const d = (await (await fetch('/api/jobs')).json()).jobs, like = d.find(j => j.id === document.querySelector('#list .row').dataset.id);
+      const roles = (n, what) => Array.from({ length: n }, (_, i) => ({ ...like, id: 'made-' + what + i, title: 'Zzquokka Engineer ' + i, company: 'Quokka ' + what + i }));
+      const say = x => window.__feed.dispatchEvent(new MessageEvent('jobs', { data: JSON.stringify(x) })), rows = () => document.querySelectorAll('#list .row').length, pill = () => !document.querySelector('#newPill').classList.contains('hidden');
+      const q = document.querySelector('#q'), type = async t => { q.value = t; q.dispatchEvent(new Event('input', { bubbles: true })); await w(900); };
+      await type('zzquokka'); const empty = /Nothing matches/.test(document.querySelector('#list').textContent);
+      say({ added: roles(30, 'a'), quiet: true }); await w(5600); const shown = rows(), count = document.querySelector('#viewCount').textContent;
+      say({ added: roles(5, 'b'), quiet: true }); await w(5600); const after = rows(), pillAfter = pill();
+      say({ added: [], removed: [...roles(30, 'a'), ...roles(5, 'b')].map(j => j.id) }); await type(''); return { empty, shown, count, after, pillAfter, left: document.querySelectorAll('#list .row[data-id^="made-"]').length };`);
+    check('an empty list shows the roles of a first scan as they arrive, also when they are many', r.empty && r.shown === 30 && /^30 roles/.test(r.count), JSON.stringify(r));
+    check('...and a list that is already filled is not moved by roles that are no news', r.after === 30 && !r.pillAfter && r.left === 0, JSON.stringify(r)); }
+  check('the counts of Signals and Sources in the sidebar follow the scan by themselves', await js(`const now = () => ['#nSignals', '#nSources'].map(x => document.querySelector(x).textContent);
+      for (let i = 0; i < 70 && now().includes('old'); i++) await w(500); return JSON.stringify(now()) === ${JSON.stringify(JSON.stringify(navWas))} && now()[0] !== '0';`), navWas.join(', '));
   check('list is grouped by freshness', await js(`return document.querySelectorAll('#list .grp').length >= 1 && !!document.querySelector('#list .row');`));
   // nothing sits over anything: row buttons have their own place, and messages their own strip
   check('Save and Hide sit at the end of each row, always shown, and cover neither the time nor the score', await js(`const row = document.querySelector('#list .row'); const a = row.querySelector('.r-acts'), t = row.querySelector('.r-right'); const ra = a.getBoundingClientRect(), rt = t.getBoundingClientRect(); return getComputedStyle(a).position === 'static' && getComputedStyle(a).display !== 'none' && ra.width > 20 && ra.left >= rt.right - 1 && ra.right <= row.getBoundingClientRect().right + 1 && getComputedStyle(row.querySelector('.t-time')).visibility === 'visible';`));
@@ -656,6 +670,17 @@ try {
     const fyFits = (await api(B, '/api/fit/foryou?per=50')).data.follow;
     check('...it comes after the main sections, with a choice inside it, all roles or fits only, that is saved', /From companies you follow/.test(sec.label) && sec.last && sec.seg === 'all' && sec.now === 'fits' && fyFits.show === 'fits' && fyFits.jobs.every(j => j.out.o === 'fit'), JSON.stringify([sec, fyFits.total]));
     await api(B, '/api/fit', { set: { followRoles: 'all' } }); }
+
+  // For you and Jobs share one list: Jobs is itself again whichever screen was opened in between
+  { const hop = await js(`const see = () => JSON.stringify([document.querySelector('#viewTitle').textContent, document.querySelector('#viewCount').textContent, [...document.querySelectorAll('#list .row')].slice(0, 5).map(r => r.dataset.id), document.querySelectorAll('#list .r-tag .tag').length]);
+      const walk = async (...to) => { for (const h of to) { location.hash = h; await w(h === '#foryou' ? 1500 : 700); } return see(); };
+      const straight = await walk('#foryou', '#jobs'), fy = await walk('#foryou'), signals = await walk('#signals', '#jobs'), settings = await walk('#foryou', '#settings', '#jobs');
+      const like = (await (await fetch('/api/jobs')).json()).jobs.find(j => j.id === document.querySelector('#list .row').dataset.id), made = { ...like, id: 'made-c', title: 'Made Engineer', company: 'Made while away' };
+      const say = x => window.__feed.dispatchEvent(new MessageEvent('jobs', { data: JSON.stringify(x) })), has = () => !!document.querySelector('#list .row[data-id="made-c"]');
+      location.hash = '#settings'; await w(700); say({ added: [made], quiet: true }); await w(5600); location.hash = '#jobs'; await w(700); const came = has();
+      say({ added: [], removed: ['made-c'] }); await w(300); return { straight, fy, signals, settings, came, left: has() };`);
+    check('Jobs opened from For you by way of another screen shows Jobs, not For you’s list and title', hop.fy !== hop.straight && hop.signals === hop.straight && hop.settings === hop.straight, JSON.stringify([hop.straight, hop.signals, hop.settings]).slice(0, 260));
+    check('...and roles that came in while another screen was open are there', hop.came && !hop.left, JSON.stringify([hop.came, hop.left])); }
 
   // Your keywords, your rules, Lookout's rules and What your agent changed (RULES.md 4.9): in the window, at once
   { await api(B, '/api/fit', { reset: ['yearsHave', 'yearsAbove', 'hideTitles', 'alwaysRemote', 'showAbroad', 'internsAnyway', 'hideUnpaid', 'roleKinds', 'avoidKinds'] });
