@@ -74,10 +74,13 @@ export function formHandsService(d) {
     if (s.source === 'chat' && s.roleId) { try { const r = d.agent().applyRules(op, s.roleId); if (r.forRole?.mayApplyNow) return { ok: true, why: '' }; } catch { } }
     return { ok: false, why: ap?.sendMode === 'send' ? 'Apply for me was switched off or paused: the person presses Submit. Finish with result "filled".' : s.source === 'apply' || ap ? 'Ask me first is on: the person presses Submit. Fill everything else, then call form_finish with result "filled".' : 'This form did not come through Apply for me: the person presses Submit. Fill everything else, then call form_finish with result "filled".' };
   }
+  /** The cover letter's file name for this form's role, or ''. */
+  function letterOf(s) { const roleId = apOf(s)?.jobId || s.roleId; try { return (roleId && d.agent().letterFile?.(d.openProfile(), roleId)) || ''; } catch { return ''; } }
   function extView() {
     const s = session; if (!s) return null;
     return { id: s.id, source: s.source, apId: s.apId || null, tabId: s.tabId ?? null, bound: !!s.bound, host: s.host, url: s.url, title: s.title, company: s.company, state: s.state,
-      mayPressSubmit: mayPress(s).ok, cvUrl: s.cv ? `/api/ext/hands-file?s=${encodeURIComponent(s.id)}` : null, cvName: s.cv?.name || null, cvType: s.cv?.type || null };
+      mayPressSubmit: mayPress(s).ok, cvUrl: s.cv ? `/api/ext/hands-file?s=${encodeURIComponent(s.id)}` : null, cvName: s.cv?.name || null, cvType: s.cv?.type || null,
+      letterUrl: letterOf(s) ? `/api/ext/hands-file?s=${encodeURIComponent(s.id)}&kind=cover` : null, letterName: letterOf(s) || null };
   }
 
   // ---------------------------------------------------------------- the relay
@@ -291,6 +294,7 @@ export function formHandsService(d) {
       role: j ? { id: j.id, title: j.title, company: j.company, place: j.location || 'not stated', countries: roleCountries(j), posting: String(j.description || '').slice(0, 8000) } : null,
       package: pkg ? { answers: pkg.answers, coverLetter: pkg.coverLetter || '', note: 'Prepared earlier by an agent, from the posting: use an answer only where the form asks the same question.' } : null,
       cvFile: s.cv ? `${s.cv.name} (form_attach_cv puts it in the CV box)` : 'none: leave a CV file box for the person',
+      coverLetterFile: letterOf(s) ? `${letterOf(s)} (form_attach_cv with file "cover_letter" puts it in a cover letter file box)` : 'none: leave a cover letter file box for the person',
       cvText: src?.text ? (d.S.settings.agentContact === false ? scrub(src.text, op.profile || {}) : String(src.text)).slice(0, 12000) : 'No résumé text kept: use get_profile.',
       workPermission: workPermission(op.profile || {}),
       savedAnswers: s.details || {}, savedAnswersNote: 'The person\'s own saved answers in the browser extension (My details).',
@@ -311,7 +315,7 @@ export function formHandsService(d) {
     for (const r of out.results || []) if (r.ok) { s.setIds.add(r.id); const f = s.lastPage?.fields?.find(x => x.id === r.id); if (f && !f.personal && !f.locked) f.value = r.now ?? String(items.find(x => x.id === r.id)?.value ?? ''); }
     return { notice: PAGE_NOTICE, ...out };
   };
-  T.form_attach_cv = async (a, op) => { const s = cur(op); return { notice: PAGE_NOTICE, ...(await run(s, 'attach', { id: a.id ? str(a.id, 40) : '', replace: a.replace === true }, L.fillMs)) }; };
+  T.form_attach_cv = async (a, op) => { const s = cur(op); return { notice: PAGE_NOTICE, ...(await run(s, 'attach', { id: a.id ? str(a.id, 40) : '', replace: a.replace === true, ...(a.file === 'cover_letter' ? { file: 'cover_letter' } : {}) }, L.fillMs)) }; };
   T.form_press = async (a, op) => {
     const s = cur(op); const m = mayPress(s);
     const out = await run(s, 'press', { id: str(a.id, 40), allowSubmit: m.ok, whyNot: m.why }, L.pressMs);
@@ -355,13 +359,15 @@ export function formHandsService(d) {
     if (p === '/api/ext/hands' && m === 'GET') { poll(res, json, url.searchParams.get('wait')); return true; }
     if (p === '/api/ext/hands-file' && m === 'GET') {
       const s = session; const op = d.openProfile();
-      if (!s || s.id !== url.searchParams.get('s') || !s.cv || s.pid !== op.id) return json(res, 404, { error: 'No such file.' }), true;
+      const cover = url.searchParams.get('kind') === 'cover';
+      if (!s || s.id !== url.searchParams.get('s') || !(cover ? letterOf(s) : s.cv) || s.pid !== op.id) return json(res, 404, { error: 'No such file.' }), true;
       try {
         let buf = null;
-        if (s.cv.from === 'role') buf = await d.agent().cvPdfFor(op, s.cv.roleId);
+        if (cover) buf = await d.agent().letterPdfFor(op, apOf(s)?.jobId || s.roleId);
+        else if (s.cv.from === 'role') buf = await d.agent().cvPdfFor(op, s.cv.roleId);
         else { const src = await d.cvSource.get(op.id); if (src) buf = await (await import('node:fs/promises')).readFile(src.path); }
-        if (!buf) return json(res, 404, { error: 'No CV file.' }), true;
-        res.writeHead(200, { 'content-type': s.cv.type, 'content-length': buf.length, 'cache-control': 'no-store' }); res.end(buf); return true;
+        if (!buf) return json(res, 404, { error: cover ? 'No cover letter file.' : 'No CV file.' }), true;
+        res.writeHead(200, { 'content-type': cover ? 'application/pdf' : s.cv.type, 'content-length': buf.length, 'cache-control': 'no-store' }); res.end(buf); return true;
       } catch (e) { return json(res, 500, { error: e.message }), true; }
     }
     if (p !== '/api/ext/hands' || m !== 'POST') return false;

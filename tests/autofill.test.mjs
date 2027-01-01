@@ -337,6 +337,8 @@ document.getElementById('application-form').addEventListener('submit', function 
 </script></body></html>`;
 FIX['auto-gh'] = autoForm();
 FIX['auto-err'] = autoForm({ error: true });
+FIX['auto-cover'] = FIX['auto-gh'].replace('<div class="field-wrapper"><div role="group" aria-labelledby="upload-label-resume"', m => `<div><label for="cover">Cover letter</label><input id="cover" type="file"></div>${m}`);
+FIX['auto-cover2'] = FIX['auto-cover'].replace('<div><label for="cover">', '<div><label for="covertext">Cover letter</label><textarea id="covertext"></textarea></div><div><label for="cover">');
 FIX['auto-login'] = page('Sign in', '<h1>Sign in to continue your application</h1><form><label for="u">Email</label><input id="u" type="email"><label for="pw">Password</label><input id="pw" type="password"><button type="submit">Sign in</button></form>');
 FIX['auto-check'] = page('Just a moment...', '<h1>Verify you are human</h1><p>Checking your browser before you apply.</p><div class="cf-turnstile" style="width:300px;height:65px"><button type="button" onclick="window.__checkClicks++">I am human</button></div>', '<script>window.__checkClicks = 0;</script>');
 // Questions that were answered wrongly before 3.1.0, in the words of real public forms (company names taken out).
@@ -429,7 +431,7 @@ const PLACE_ABROAD = {
   no: [['Har du arbeidstillatelse i Canada?', 'n', 'n'], ['Har du arbeidstillatelse i Norge?', '', 'n']],
   fi: [['Onko sinulla työlupa Saksassa?', 'y', 'n'], ['Onko sinulla työlupa Tampereella?', '', ''], ['Onko sinulla työlupa?', 'y', 'n']],
 };
-for (const [code, list] of Object.entries(PLACE_ABROAD)) FIX[`where-${code}`] = page('Apply', `<h1>Apply</h1><form>${list.map(([label], i) => ask({ type: 'yesno', label }, i, FORMS[code][0], FORMS[code][1])).join('')}</form>`);
+for (const [code, list] of Object.entries(PLACE_ABROAD)) FIX[`where-${code}`] = page('Apply', `<h1>Apply</h1><form>${list.map(([label], i) => ask({ type: 'yesno', label }, i, FORMS[code][0], FORMS[code][1])).join('')}${questions(code).slice(0, 4).map((q, i) => ask(q, 90 + i)).join('')}</form>`); // four ordinary boxes say which language the form is in
 FIX['where-more'] = page('Apply', `<h1>Apply</h1><form><label for="v">Vorname</label><input id="v"><label for="a">Besitzen Sie eine Arbeitserlaubnis für Deutschland?</label><select id="a"><option value="">Bitte wählen</option><option>Ja, als EU-Bürger</option><option>Ja, mit einem Visum</option><option>Nein</option></select>
 <label for="b">Besitzen Sie eine gültige Arbeitserlaubnis?</label><select id="b"><option value="">Bitte wählen</option><option>Ja</option><option>Ja, mit einem Visum</option><option>Nein</option></select></form>`);
 // English questions that were answered wrongly on real forms, and what must stand in them now
@@ -709,7 +711,7 @@ try {
         list.forEach((q, i) => { const f = r.fields[i]; const got = f?.status === 'filled' ? f.value : ''; const want = { y: yes, n: no }[q[n + 1]] || ''; if (got !== want) bad.push(`${q[0]} (${who}) -> "${got}", not "${want}" (${f?.kind}/${f?.status} ${f?.say || ''})`); }); }
       check(`work permission asked in another language (${code}): the country it names, else the job's own; one that cannot be told is left`, !bad.length, bad.join(' / ')); }
     await open('/f/where-more'); await agent('fill', { values: { country: 'India', ...people.A }, role: { countries: ['Germany'] } }); const got = [await val('#a'), await val('#b')].join('|');
-    check('a yes in another language that says more ("Ja, mit einem Visum") is never picked; the bare "Ja" is', got === '|Ja', got); }
+    check('a yes in another language that says more ("Ja, mit einem Visum") is never picked; the bare "Ja" is', got === 'Bitte wählen|Ja', got); }
   { const held = async k => { await open(`/f/${k}`); await agent('fill', { values: { ...VALUES } }); return Promise.all(NAMES[k].map((_, i) => val(`#q${i}`))); }; const both = `${ME.firstName} ${ME.lastName}`; const got = {}; for (const k of Object.keys(NAMES)) got[k] = (await held(k)).slice(0, 3).join('|');
     check('a box that says only "Name", "Nom" or "Apelido": the last name beside a first name, the first name beside a last name, both when it stands alone', got['names-fr'] === `${ME.firstName}|${ME.lastName}|${ME.email}` && got['names-fr2'] === `${ME.lastName}|${ME.firstName}|${ME.lastName}` && got['names-de'].startsWith(`${both}|`) && got['names-de2'].startsWith(`${ME.firstName}|${ME.lastName}|`) && got['names-es'] === `${both}|${ME.email}` && got['names-pt'].startsWith(`${ME.firstName}|${ME.lastName}|`) && got['names-nl'].startsWith(`${ME.firstName}|${ME.lastName}|`), JSON.stringify(got)); }
   { await open('/f/lang-choices'); await agent('fill', { values: { ...VALUES, yearsExp: '3', workCountries: 'Germany' } }); const got = [await val('#y'), await val('#l'), await val('#d'), await br.js('return window.__yn;')].join('|');
@@ -880,6 +882,14 @@ try {
   const b1 = await autoRun('auto-gh', [APP1('auto-gh', 'fill only')], PREP(undefined, 'fill only'));
   check('acting by itself, Ask me first: everything filled and the CV attached, Submit not pressed, Lookout told "filled", and the page says to check it and press Submit', b1?.state === 'filled' && (await inTab('return win.__pressed;')) === 0 && (await inTab(`return d.querySelector('#resume').files.length;`)) === 1 && (await inTab(`return d.querySelector('#question_1').value;`)).startsWith('Your tools') && /Filled by Lookout\. Check it and press Submit\./.test(await inTab(`return d.querySelector('#lookout-banner')?.textContent || '';`)), `${states()} | pressed ${await inTab('return win.__pressed;')}`);
   note('screenshot: filled, for the person to send', await shot('auto-filled'));
+
+  // (b2) the cover letter: in its own file box, and not a second time when the form has a text box for it
+  const withLetter = { ...PREP(undefined, 'fill only'), coverLetter: 'Dear Acme team, I built a service.' }; withLetter.files = { ...withLetter.files, coverLetter: { url: '/api/ext/file?id=ap1&kind=cover', name: 'Asha-Verma-Cover-Letter.pdf' } };
+  const boxes = `return [d.querySelector('#resume').files[0]?.name, d.querySelector('#cover').files[0]?.name, d.querySelector('#covertext')?.value].join('|');`;
+  await autoRun('auto-cover', [APP1('auto-cover', 'fill only')], withLetter); const ltBox = await inTab(boxes);
+  await autoRun('auto-cover2', [APP1('auto-cover2', 'fill only')], withLetter); const ltText = await inTab(boxes);
+  await autoRun('auto-cover', [APP1('auto-cover', 'fill only')], PREP(undefined, 'fill only')); const ltNone = await inTab(boxes);
+  check('acting by itself: the cover letter goes in its file box, not twice when there is a text box for it, and never the CV in its place', ltBox === 'Asha-Verma-CV.pdf|Asha-Verma-Cover-Letter.pdf|' && ltText === 'Asha-Verma-CV.pdf||Dear Acme team, I built a service.' && ltNone === 'Asha-Verma-CV.pdf||', [ltBox, ltText, ltNone].join(' / '));
 
   // (c) a required question with no prepared answer
   const c1 = await autoRun('auto-gh', [APP1('auto-gh')], PREP([]));

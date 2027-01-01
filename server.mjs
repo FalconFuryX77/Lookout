@@ -1925,8 +1925,8 @@ async function route(req, res) {
     if (m === 'POST' && p === '/api/ext/apply-state') { let b; try { b = await body(req); } catch { return json(res, 400, { error: 'The report was not JSON.' }); } const [code, out] = applySend.report(openProfile(), b); if (code === 200) { const ap = S.approvals.find(x => x.id === String(b?.id || '')); if (ap) formHands.onReport(ap, b); await store.save(); } return json(res, code, out); }
     if (m === 'GET' && p === '/api/ext/file') {
       const ap = S.approvals.find(x => x.id === String(url.searchParams.get('id') || '') && x.pid === S.activeProfile && ['sending', 'needs', 'filled', 'approved'].includes(x.status));
-      if (!ap || url.searchParams.get('kind') !== 'cv') return json(res, 404, { error: 'No such file.' });
-      try { const pdf = await agent.cvPdfFor(openProfile(), ap.jobId); if (!pdf) return json(res, 404, { error: 'No CV was made for this role.' });
+      const kind = url.searchParams.get('kind'); if (!ap || !['cv', 'cover'].includes(kind)) return json(res, 404, { error: 'No such file.' });
+      try { const pdf = await (kind === 'cv' ? agent.cvPdfFor : agent.letterPdfFor)(openProfile(), ap.jobId); if (!pdf) return json(res, 404, { error: `No ${kind === 'cv' ? 'CV' : 'cover letter'} was made for this role.` });
         res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': pdf.length, 'cache-control': 'no-store' }); res.end(pdf); return; }
       catch (e) { return json(res, e.status || 500, { error: e.message }); }
     }

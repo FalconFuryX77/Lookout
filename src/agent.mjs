@@ -19,7 +19,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { checkCv, cvHtml, cvCounts, profileEntries, entryLabel, printCv, resumeParts, CV_SECTIONS } from './cv.mjs';
-import { cvStructure, cvPage, CV_FIT, isEarlyCareer, cvContact } from './cv.mjs';
+import { cvStructure, cvPage, CV_FIT, isEarlyCareer, cvContact, headlineFor, letterHtml, letterText, letterOpen } from './cv.mjs';
 import { describeLayout } from './cvtemplate.mjs';
 import { checkLayout, fillLayout, parseHtml, FIELDS, LABELS } from './cvlayout.mjs';
 import { resolvePicks, cleanPicks, checkPicks, migratePicks, scanFor, entryName, MODE_WORDS, INSTRUCTION } from './cvpicks.mjs';
@@ -425,11 +425,17 @@ export function agentApi(d) {
       fitting: file.fit ? (file.fit.dropped?.length ? `spacing tightened, then ${file.fit.dropped.length} line(s) at the end of the longest sections left out to fit one page: save a shorter CV to choose what goes yourself` : file.fit.level ? 'spacing tightened to fit one page' : undefined) : undefined,
       scale: file.scale < 1 ? `shrunk to ${Math.round(file.scale * 100)}% to fit one page` : undefined };
   };
+  /** The role's cover letter as a PDF, from the text saved now. Made when asked for; no file is kept. */
+  async function makeLetter(op, j) {
+    const c = cvContact(op.profile || {}); const html = letterHtml(letterText(workOf(op, j.id).coverLetter.text, c.name), { contact: c, role: j });
+    try { return (await printCv(html, { ...d.browser, choice: S.settings.browser === 'none' ? 'auto' : S.settings.browser, layout: true })).pdf; }
+    catch (e) { fail(e.message, e.code === 'NOBROWSER' ? 503 : 500); }
+  }
   async function makePdf(op, j, cv, contact, who) {
     const dir = path.join(d.DATA_DIR, 'cv'); await fs.mkdir(dir, { recursive: true });
     const file = path.join(dir, `${cvStem(j)}${who === 'agent' ? '' : '-full'}.pdf`); // src/cvfiles.mjs deletes them by this name
     const p = op.profile || {}; const tpl = await d.cvTemplate?.get(op.id).catch(() => null) || null;
-    const headline = scrub(p.headline || '', p);
+    const headline = headlineFor(scrub(p.headline || '', p), j); // left off when it names other work than this role's
     let html, empty = [];
     if (cv.layout?.html) {
       // the agent's own layout, its slots filled from the saved lines (traced or confirmed only) and the chosen header
@@ -577,9 +583,14 @@ export function agentApi(d) {
       const b = await d.body(req).catch(() => ({})); S.cvPicks[`${op().id}|${id}`] = cleanPicks(b); touch(); await d.save();
       return d.json(res, 200, { id, picks: picksOf(op(), id) }), true;
     }
-    const wm = p.match(/^\/api\/work\/([^/]+)(\/cv\.pdf)?$/);
+    const wm = p.match(/^\/api\/work\/([^/]+)(\/cv\.pdf|\/cover\.pdf)?$/);
     if (wm) {
       const id = decodeURIComponent(wm[1]); const j = d.store.byId.get(id); if (!j) return d.json(res, 404, { error: 'Not found' }), true;
+      if (wm[2] === '/cover.pdf' && m === 'GET') {
+        if (!workOf(op(), id)?.coverLetter) return d.json(res, 404, { error: 'No cover letter for this role.' }), true;
+        try { const pdf = await makeLetter(op(), j); res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${cvStem(j).replace(/^cv-/, 'cover-letter-')}.pdf"`, 'cache-control': 'no-store' }); res.end(pdf); return true; }
+        catch (e) { return d.json(res, e.status || 500, { error: e.message }), true; }
+      }
       if (wm[2] && m === 'GET') { // the person's own copy: with their contact details
         const w = workOf(op(), id); if (!w?.cv) return d.json(res, 404, { error: 'No CV for this role.' }), true;
         const pr = op().profile || {};
@@ -619,15 +630,21 @@ export function agentApi(d) {
     const w = workOf(op, best.x.jobId) || {}; const x = best.x;
     const pname = String(op.profile?.name || '').replace(/[^\p{L}\p{N} .-]+/gu, '').trim().replace(/\s+/g, '-').slice(0, 60);
     return { id: x.id, jobId: x.jobId, title: x.title, company: x.company, by: x.agent, at: x.at, countries: roleCountries(d.store.byId.get(String(x.jobId))),
-      answers: (w.answers?.items || []).filter(i => i.answer && !i.needsYou).map(i => ({ question: i.question, answer: i.answer })), coverLetter: w.coverLetter?.text || '',
+      answers: (w.answers?.items || []).filter(i => i.answer && !i.needsYou).map(i => ({ question: i.question, answer: i.answer })), coverLetter: letterText(w.coverLetter?.text, op.profile?.name),
       // what the extension needs to act by itself: whether it may press Submit, and the files it can attach (served to the
-      // paired extension only, from this computer: /api/ext/file). Lookout makes no cover letter PDF: a cover-letter file
+      // paired extension only, from this computer: /api/ext/file). A letter with something left to fill in is no file: its
       // box is left for the person.
       state: x.status, submit: x.status === 'sending' && x.sendMode === 'send', mode: x.sendMode === 'send' ? 'send' : 'fill only',
-      files: { cv: w.cv ? { url: `/api/ext/file?id=${encodeURIComponent(x.id)}&kind=cv`, name: `${pname || 'CV'}${pname ? '-CV' : ''}.pdf` } : null, coverLetter: null } };
+      files: { cv: w.cv ? { url: `/api/ext/file?id=${encodeURIComponent(x.id)}&kind=cv`, name: `${pname || 'CV'}${pname ? '-CV' : ''}.pdf` } : null, coverLetter: letterFile(op, x.jobId) ? { url: `/api/ext/file?id=${encodeURIComponent(x.id)}&kind=cover`, name: letterFile(op, x.jobId) } : null } };
   }
   /** The CV PDF the extension attaches to a form: the person's own copy (their name and contact details at the top, as they
    *  chose in Settings, Profile, On my CV, show), made from the saved CV as it is now, like Download PDF in the role. */
+  /** The cover letter's file name for a form, or '' when there is none to attach. */
+  function letterFile(op, jobId) {
+    const t = letterText(workOf(op, jobId)?.coverLetter?.text, op.profile?.name); if (!t.trim() || letterOpen(t)) return '';
+    const name = String(op.profile?.name || '').replace(/[^\p{L}\p{N} .-]+/gu, '').trim().replace(/\s+/g, '-').slice(0, 60); return `${name ? `${name}-` : ''}Cover-Letter.pdf`;
+  }
+  async function letterPdfFor(op, jobId) { const j = d.store.byId.get(String(jobId)); return j && letterFile(op, jobId) ? makeLetter(op, j) : null; }
   async function cvPdfFor(op, jobId) {
     const j = d.store.byId.get(String(jobId)); const w = workOf(op, jobId); if (!j || !w?.cv) return null;
     return (await makePdf(op, j, w.cv, cvContact(op.profile || {}), 'person')).pdf;
@@ -668,5 +685,5 @@ export function agentApi(d) {
     for (const k of Object.keys(S.agentWork)) { const id = k.slice(k.indexOf('|') + 1); if (!ids.has(id) && !tracked(id) && !S.approvals.some(x => x.jobId === id && x.status === 'waiting') && !(S.agentWork[k]?.cv && d.store?.closed?.has?.(id))) { delete S.agentWork[k]; n++; } }
     if (n) touch(); return n;
   }
-  return { route, connected, noteSeen, packageFor, cvPdfFor, applyRules, prune, cleanupCv, tools: Object.keys(T), APPLY_DEFAULTS };
+  return { route, connected, noteSeen, packageFor, cvPdfFor, letterFile, letterPdfFor, applyRules, prune, cleanupCv, tools: Object.keys(T), APPLY_DEFAULTS };
 }

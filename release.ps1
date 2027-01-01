@@ -94,5 +94,6 @@ Write-Host "Built $extZip."
 Write-Host "Built $zip ($([math]::Round((Get-Item $zip).Length / 1KB)) KB)."
 # Checksums, attached to the release, so anyone can check a download is exactly what was built.
 $sums = Get-ChildItem $dist -File -Filter *.zip | Sort-Object Name | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
-Set-Content -Path (Join-Path $dist 'SHA256SUMS.txt') -Value $sums -Encoding ascii
+# Plain line ends: with Windows' own, "sha256sum -c" on a Mac or Linux looks for a file whose name ends in a stray character.
+[IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
 Write-Host "Wrote SHA256SUMS.txt."

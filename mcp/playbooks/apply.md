@@ -24,7 +24,7 @@ You do not need a browser of your own. When a form is open for you (Lookout star
 
 1. `form_brief`: what the form is for, whether you may press Submit, the posting, any prepared package, the CV text and the person's saved answers. Then `get_profile` and `get_contact_details`.
 2. `form_read`: every field with an id, label, kind, options, required, what it holds and any error beside it, and the buttons that move the form.
-3. `form_fill` with `[{ id, value }]` (a choice by its option's text), `form_attach_cv` for the CV box. Read what did not take and fix it.
+3. `form_fill` with `[{ id, value }]` (a choice by its option's text), `form_attach_cv` for the CV box (with `file: "cover_letter"` for a cover letter file box, when `form_brief` names a file). Read what did not take and fix it.
 4. `form_press` on Next or Continue, `form_wait`, `form_read`, and fill the next step. Repeat until the last step.
 5. **Submit only when `form_brief` says you may** (Apply for me, or the person approved this application). Otherwise stop before Submit: the person checks the filled form and presses it.
 6. Always end with `form_finish`: `sent` (you pressed Submit and the page confirmed it), `filled` (the person presses Submit), or `needs` with the reason and the questions' labels.

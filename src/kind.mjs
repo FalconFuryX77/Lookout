@@ -399,9 +399,12 @@ function leanKind(t) {
  * The kind of work and computing yes / no / unsure for one role: { kind, field, cs, step, why }.
  * job: { title, skills (objects with where and sure, src/enrich.mjs), description, company }.
  */
+// "(Non-Tech)" in the title settles it, unless it speaks of the people wanted ("non-tech backgrounds welcome")
+const NON_TECH = /\bnon[- ]?tech(?:nical|nology)?\b(?!\W+(?:backgrounds?|degrees?|graduates?|majors?|students?|people|users?|founders?|stakeholders?|audiences?)\b)/i;
 export function classify(job = {}) {
   const { t, d } = readTitle(job.title || '');
   if (!t) return out('Other', null, 'unsure', UNSURE_WHY);
+  if (NON_TECH.test(job.title || '')) return d?.cs === false ? d : no('Other', 'qualifier', 'The title says the job is not a technical one.');
   if (d && !d.open && !d.presales) return d;
   const ev = skillEvidence(job.skills || []);
   const text = String(job.description || '');

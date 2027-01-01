@@ -10,7 +10,8 @@
 // page by an installed Chromium browser over CDP (Page.printToPDF), as src/browser.mjs drives it. No dependency.
 
 import { headingOf } from './resume.mjs';
-import { entriesFor } from '../public/person.mjs';
+import { entriesFor, headlineSuits } from '../public/person.mjs';
+import { classifyRole } from './taxonomy.mjs';
 
 export const CV_SECTIONS = ['headline', 'skills', 'education', 'experience', 'projects', 'pitch'];
 const SECTION_NAME = { headline: 'Headline', skills: 'Skills', education: 'Education', experience: 'Experience', projects: 'Projects', pitch: 'Pitch' };
@@ -22,6 +23,12 @@ const tokens = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀
 const isNumber = t => /\d/.test(t) || NUMBER_WORDS.has(t);
 const stem = t => (t.length > 5 ? t.slice(0, 5) : t);
 const CLAIMS = /\b(?:coursework|certifi\w+|award\w*|scholarships?|patent\w*)\b/gi;
+
+/** The kinds of work a headline names, each part read like a title: "Android Developer and API Engineer" names
+ * Mobile and Backend, "Computer science student" none in particular. */
+export const headlineKinds = text => [...new Set(String(text || '').split(/\s+and\s+|\s*[|,/&·•;]\s*|\s+[-–—]\s+/i).map(x => x.trim()).filter(x => x.length > 2).map(x => classifyRole(x)).filter(k => k && !/^(Software Engineering|Other)$/.test(k)))];
+/** The profile's headline as it goes on a CV for this role, or '' when it names other work than the role's. */
+export const headlineFor = (headline, role) => (headlineSuits(headlineKinds(headline), role?.specialty) ? String(headline || '') : '');
 
 /**
  * The profile's entries a CV line may come from, each with its id ("experience:0", "skills", "headline"). Education,
@@ -182,6 +189,27 @@ ul{margin:0;padding-left:13pt}li{margin:0 0 2.6pt}li::marker{color:#8a8170}
 <div class="head">${contact?.name ? `<h1>${esc(contact.name)}</h1>` : ''}${headline ? `<div class="line">${esc(headline)}</div>` : ''}${links.length ? `<div class="links">${links.map(l => `<span>${esc(l)}</span>`).join('')}</div>` : ''}</div>
 ${keep.map(s => `<h2>${esc(s.heading)}</h2><ul>${s.lines.map(l => `<li>${esc(l.text)}</li>`).join('')}</ul>`).join('\n')}
 </div></body></html>`;
+}
+
+/** A letter's text as it is sent: "[Your name]" becomes the person's name. */
+export const letterText = (text, name = '') => (name ? String(text || '').replace(/\[\s*your (?:full )?name\s*\]/gi, name) : String(text || ''));
+/** Does a letter still hold something to fill in ("[Your name]", "[hiring manager]")? Then it is not put in a form. */
+export const letterOpen = text => /\[[^\]\n]{2,60}\]/.test(String(text || ''));
+/** A cover letter as a page to print: the person's name and the contact details they show on their CV, then the text. */
+export function letterHtml(text, { contact = null, role = null } = {}) {
+  const c = contact || {}; const facts = [c.email, c.phone, c.place, c.linkedin, c.github, c.portfolio].filter(Boolean).map(v => String(v).replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''));
+  const paras = String(text || '').replace(/\r\n/g, '\n').split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc([c.name, 'Cover letter', role?.company].filter(Boolean).join(' · '))}</title><style>
+@page{size:A4;margin:22mm 24mm}
+*{box-sizing:border-box}html,body{margin:0;background:#fff;color:#1d1b17}
+body{font:11pt/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+h1{font:600 18pt/1.15 "Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;margin:0 0 4pt}
+.head{border-bottom:.8pt solid #1d1b17;padding-bottom:8pt;margin-bottom:20pt}
+.facts{color:#3d3a33;font-size:9.4pt;word-break:break-word}.facts span+span::before{content:"  ·  ";color:#8a8170}
+p{margin:0 0 10pt;orphans:2;widows:2}
+</style></head><body>${c.name || facts.length ? `<div class="head">${c.name ? `<h1>${esc(c.name)}</h1>` : ''}${facts.length ? `<div class="facts">${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div>` : ''}</div>` : ''}
+${paras.map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('\n')}
+</body></html>`;
 }
 
 /** How many pages a PDF made by Chromium has. */

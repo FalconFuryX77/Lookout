@@ -167,7 +167,7 @@
           <p class="muted small" id="srcNow" style="margin:-8px 0 16px" hidden></p>
           <div class="read-back" id="cvRead" hidden></div>
           <div class="row2"><label>Name<input name="name" maxlength="80"></label><label>Headline<input name="headline" maxlength="120" placeholder="Computer science undergraduate"></label></div>
-          <div class="row2"><label>Email<input name="email" type="email" maxlength="120"></label><label>Phone<input name="phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+91 98765 43210"></label></div>
+          <div class="row2"><label>Email<input name="email" type="email" maxlength="120"></label><label>Phone<input name="phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+44 7700 900123"></label></div>
           <label>Portfolio or personal site <span class="muted">left empty, forms get your GitHub address</span><input name="portfolio" maxlength="300" placeholder="yourname.dev" autocomplete="off" spellcheck="false"></label>
           <div class="row2"><label>GitHub<input name="github" maxlength="200" placeholder="github.com/your-name" autocomplete="off" spellcheck="false"></label><label>LinkedIn<input name="linkedin" maxlength="200" placeholder="linkedin.com/in/your-name" autocomplete="off" spellcheck="false"></label></div>
           <label>Other links <span class="muted">one per line: Kaggle, Hugging Face, LeetCode, Devpost, a blog…</span><textarea name="otherLinks" rows="2" spellcheck="false"></textarea></label>
@@ -186,7 +186,7 @@
             <label>Highest degree<select name="degree"><option value="">Not set</option><option>School</option><option>Diploma</option><option>Bachelor</option><option>Master</option><option>PhD</option></select></label>
             <label>Graduation year<input name="gradYear" type="number" min="1970" max="2100" placeholder="2027"></label></div>
           <div class="years-from" id="yearsFrom"></div>
-          <div class="row2"><label>City <span class="muted">shown on your CVs if you choose</span><input name="city" maxlength="60" placeholder="Bengaluru" autocomplete="address-level2"></label>
+          <div class="row2"><label>City <span class="muted">shown on your CVs if you choose</span><input name="city" maxlength="60" placeholder="Lisbon" autocomplete="address-level2"></label>
           <label id="countryRow">Country you live in <span class="muted">where you may work without a visa</span><select name="country" autocomplete="country-name"><option value="">Not set</option></select></label></div>
           <!-- one kind of picker in Profile: the app's own dropdown, and chips with an "Add" dropdown for several (the stored lists are kept in the hidden inputs) -->
           <div class="row2"><div class="pick-field"><span class="pick-lab">My citizenship <span class="muted">Not stated: the country you live in stands in</span></span><select id="citizenSel" aria-label="My citizenship"></select><span class="chipset edit pick-chips" id="citizenMore"></span><input type="hidden" name="citizenship"></div>
@@ -197,7 +197,7 @@
           <p class="fine" id="worksSay" style="margin:0 0 14px"></p>
           <!-- Education: a list of entries, each a row that opens to its fields (public/person.mjs editEntry); the text lines stay in the hidden box -->
           <div class="ent-box" id="eduBox"><div class="ent-h"><span class="pick-lab">Education</span><button type="button" class="btn sm" id="eduAdd">Add education</button></div><div id="eduList"></div><textarea name="education" hidden></textarea></div>
-          <label>Experience<textarea name="experience" rows="3" placeholder="One per line: Software Engineering Intern, Razorpay (May 2025 – Jul 2025)"></textarea></label>
+          <label>Experience<textarea name="experience" rows="3" placeholder="One per line: Software Engineering Intern, Example Co (May 2025 – Jul 2025)"></textarea></label>
           <label>Projects<textarea name="projects" rows="3" placeholder="One per line: Project name (2026) · Flutter, FastAPI, WebRTC"></textarea></label>
           <label>Pitch<textarea name="pitch" rows="3" placeholder="Two or three lines about you. Used when drafting outreach emails."></textarea></label>
           <div class="pref" id="tplRow"><span><b>Your CV template</b><small>Your agent lays out each tailored CV like this one. Without it, Lookout's own layout is used.</small><small class="muted" id="tplNow"></small></span>

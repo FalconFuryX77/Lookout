@@ -2453,7 +2453,7 @@ function renderEdu() {
     return `<details class="ent" data-ent="${id}"${EDU_OPEN.has(e.id) ? ' open' : ''}><summary><span class="ent-t">${head(e)}</span></summary><div class="ent-body">
       <div class="row2"><label>Level<select data-ef="level">${EDU_LEVELS.map(([v, l]) => `<option value="${esc(v)}"${v === lv ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         <label>Subject<input data-ef="subject" value="${esc(e.level === 'School' ? '' : e.subject)}" maxlength="80" placeholder="${e.level === 'School' ? 'Not for school' : 'Computer Science'}"${e.level === 'School' ? ' disabled' : ''}></label></div>
-      <label>School or board<input data-ef="school" value="${esc(e.school)}" maxlength="110" placeholder="IIT Delhi, or CBSE"></label>
+      <label>School or board<input data-ef="school" value="${esc(e.school)}" maxlength="110" placeholder="Name of the university, college or school"></label>
       <div class="row3"><label>Start year<input data-ef="start" type="number" min="1900" max="2100" value="${e.start ?? ''}"></label><label>End year<input data-ef="end" type="number" min="1900" max="2100" value="${e.end ?? ''}"></label><label>Grade<input data-ef="grade" value="${esc(e.grade)}" maxlength="20" placeholder="8.1/10, 3.4/4 or 76%"></label></div>
       <div class="ent-foot"><label class="check"><input type="checkbox" class="switch" data-ef="inProgress"${e.inProgress ? ' checked' : ''}><span>Still studying</span></label><button type="button" class="btn sm ghost danger" data-ent-rm="${id}">Remove</button></div></div></details>`; }).join('')
     : '<p class="fine ent-list-empty">No education yet. Import a résumé, or add each degree or school.</p>';
@@ -3108,7 +3108,7 @@ function workHtml(j, d, open) {
   if (cl) h += `<details class="fold" data-part="cover"${o('cover')}><summary>Cover letter<span class="tag ai">Written by your agent</span><span class="sum">${esc(`${cl.words} words · not sent`)}</span></summary>
       <div style="margin-top:14px">${note('it', cl, 'It should use only what is on your profile and in the posting')}</div>
       <div class="form"><label>Letter<textarea rows="9" id="coverText">${esc(cl.text)}</textarea></label></div>
-      <div class="form-foot"><button type="button" class="btn" id="coverCopy">Copy</button><button type="button" class="btn ghost" id="coverSave">Save changes</button><span class="muted small" id="coverMsg">${cl.editedAt ? `Edited by you ${esc(agoLong(Date.parse(cl.editedAt)))}` : ''}</span></div></details>`;
+      <div class="form-foot"><a class="btn" href="/api/work/${encodeURIComponent(j.id)}/cover.pdf" download id="coverPdf">Download PDF</a><button type="button" class="btn" id="coverCopy">Copy</button><button type="button" class="btn ghost" id="coverSave">Save changes</button><span class="muted small" id="coverMsg">${cl.editedAt ? `Edited by you ${esc(agoLong(Date.parse(cl.editedAt)))}` : ''}</span></div></details>`;
   const an = w.answers;
   if (an) {
     const need = an.items.filter(x => x.needsYou).length; const appr = w.approval;
@@ -3148,6 +3148,8 @@ function wirePicks(j, d) {
 function wireWork(j, d) {
   const box = $('#workBox'); const post = async b => { const r = await api('/api/work/' + encodeURIComponent(j.id), { method: 'POST', body: JSON.stringify(b) }); return r; };
   $$('[data-cvl]', box).forEach(b => b.onclick = async () => { try { await post({ cvLine: { section: Number(b.dataset.s), line: Number(b.dataset.l), action: b.dataset.cvl } }); toast(b.dataset.cvl === 'remove' ? 'Line removed from the CV' : 'Line confirmed: it goes into the PDF'); loadWork(j); } catch (e) { toast(e.message); } });
+  // the file is made from the saved text: what was typed since is saved first
+  box.querySelector('#coverPdf')?.addEventListener('click', async e => { const a = e.currentTarget; if (a.dataset.saved) { delete a.dataset.saved; return; } const t = $('#coverText'); if (t.value === t.defaultValue) return; e.preventDefault(); try { await post({ coverLetter: t.value }); t.defaultValue = t.value; $('#coverMsg').textContent = 'Saved'; a.dataset.saved = '1'; a.click(); } catch (x) { $('#coverMsg').textContent = x.message; } });
   box.querySelector('#coverCopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText($('#coverText').value); $('#coverMsg').textContent = 'Copied.'; } catch { $('#coverMsg').textContent = 'Copy did not work here: select the text and copy it.'; } });
   box.querySelector('#coverSave')?.addEventListener('click', async () => { try { await post({ coverLetter: $('#coverText').value }); $('#coverMsg').textContent = 'Saved'; } catch (e) { $('#coverMsg').textContent = e.message; } });
   $$('[data-ans]', box).forEach(b => b.onclick = () => {

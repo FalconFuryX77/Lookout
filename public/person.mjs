@@ -12,6 +12,13 @@ import { FIELDS, COMPUTING_KINDS } from './filters.mjs';
 import { skillInfo } from './skills.mjs';
 export { isStudent };
 
+// Kinds of work close enough that a headline naming one suits a role of the other.
+const NEAR = [['Frontend', 'Full-stack'], ['Backend', 'Full-stack'], ['AI / ML', 'Data Science'], ['Data Science', 'Data Analytics'], ['Data Science', 'Data Engineering'], ['Data Engineering', 'Data Analytics'], ['Backend', 'Data Engineering'], ['Backend', 'DevOps / Cloud'], ['Embedded / Firmware', 'Robotics & Autonomy'], ['Embedded / Firmware', 'Chip Design']];
+/** Does a headline suit a role? `kinds`: the kinds of work the headline names ("Mobile", "Backend"; none for "Computer
+ * science student"); `kind`: the role's own. One that names other work ("Android Developer" on a machine
+ * learning role) says the person wants a different job. A general software role takes any. */
+export const headlineSuits = (kinds, kind) => !(kinds || []).length || !kind || /^(Software Engineering|Other)$/.test(kind) || kinds.some(k => k === kind || NEAR.some(p => p.includes(k) && p.includes(kind)));
+
 // ───────────────────────────────────────────── dates (shared with src/resume.mjs)
 export const NOW_WORDS = 'present|current|currently|now|ongoing|today|date|till date';
 const SEASON = { spring: [2, 4], summer: [5, 7], fall: [8, 11], autumn: [8, 11], winter: [0, 1] };

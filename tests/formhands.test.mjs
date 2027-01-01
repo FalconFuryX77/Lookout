@@ -295,6 +295,8 @@ frame.src = new URLSearchParams(location.search).get('fx');
   // the rules' pass attached the CV and the page took its box away: the agent is told, and asking again says it is there
   reset({ startAnswer: () => ({ agent: true }), apps: [APP1('taken')], prepared: { ...PREP, files: { cv: { name: 'Robin-Madeup-CV.pdf', url: '/api/ext/file' } } } }); await br.goto(`${SITE}/harness?fx=${encodeURIComponent('/fx/taken')}`);
   await waitRep(r => r.state === 'sending' && /Your agent/.test(r.reason || '')); if (LK.session) LK.session.cvUrl = '/x';
+  { const none = await cmd({ cmd: 'attach', arg: { file: 'cover_letter' } }); if (LK.session) Object.assign(LK.session, { letterUrl: '/x', letterName: 'Robin-Madeup-Cover-Letter.pdf' }); const cl = await cmd({ cmd: 'attach', arg: { file: 'cover_letter' } });
+    check('core: form_attach_cv with file "cover_letter" puts the letter in the cover letter box, and says so when Lookout has none', none?.ok === false && /no cover letter file/.test(none.why) && cl?.ok === true && cl.file === 'Robin-Madeup-Cover-Letter.pdf' && (await inTab(`return d.querySelector('#cover')?.files[0]?.name;`)) === 'Robin-Madeup-Cover-Letter.pdf', JSON.stringify({ none, cl })); }
   { const rd = await cmd({ cmd: 'read', arg: {} }); const at = await cmd({ cmd: 'attach', arg: {} });
     check('core: the CV the rules attached reaches the agent as attached, and form_attach_cv answers "already", never "no CV box"', rd?.page?.attached?.[0]?.file === 'Robin-Madeup-CV.pdf' && at?.ok === true && at.already === true && at.file === 'Robin-Madeup-CV.pdf', JSON.stringify({ a: rd?.page?.attached, at })); }
 

@@ -345,6 +345,7 @@ try {
   expect('GNC, controls and simulation engineers (D7): not computing unless the title says software', [
     ['GNC Engineer', false], ['Controls Engineer', false], ['Simulation Engineer', false], ['Simulation Software Engineer', true], ['Flight Software Engineer', true], ['Electronic Systems Engineer - Software', true, 'Software Engineering']]);
   // R-4.2-06 Rule D
+  expect('"Non-Tech" in the title is not computing (R-4.2-06), unless it speaks of the people wanted', [['Co-op/Apprentice (Non-Tech)', false], ['Project Management Intern - Commercial (Non-technical)', false], ['Technology Intern, Non-Tech Backgrounds Welcome', true], ['Software Engineer', true]]);
   expect('bare words with the right job noun (R-4.2-06)', [['Cloud Landing Zone Engineer', true, 'DevOps / Cloud'], ['Senior Manager, Performance Analytics', true, 'Data Analytics'], ['Technology Intern', true]]);
   check('bare words (R-4.2-06): "Reliability Engineering Intern" is not decided by the title', cl('Reliability Engineering Intern').cs !== false && cl('Reliability Engineering Intern').step !== 'title-word', JSON.stringify(cl('Reliability Engineering Intern')));
   // R-4.2-07 Rule E
@@ -658,7 +659,9 @@ try {
     && r.experience[1].role === 'Data Engineer' && r.experience[1].org === 'Quillfeather Labs' && r.experience[1].to === 'Present', JSON.stringify(r.experience.map(x => [x.role, x.org, x.from, x.to])));
   check('résumé: an internship is listed but does not count as years of work; the job does', r.yearsExp >= 2);
   check('résumé: projects keep their name, year and stack, without the link label', r.projects.length === 2 && r.projects[0].name === 'LogPulse: Lightweight Log Aggregator' && r.projects[0].year === '2024' && r.projects[0].stack.includes('Kafka') && r.projects[1].name === 'Tidewatch' && r.projects[1].stack.join() === 'Python,FastAPI', JSON.stringify(r.projects));
-  check('résumé: a table of education is read by its column labels', r.education.length === 2 && r.education[0].degree === 'B.Tech Computer Science' && r.education[0].school === 'Example Institute of Technology' && r.education[0].grade === '8.1' && r.education[0].start === 2019 && r.education[0].end === 2023 && r.education[0].level === 'Bachelor' && r.education[1].school === 'CBSE Board' && r.education[1].level === 'School' && r.degree === 'Bachelor' && r.gradYear === 2023, JSON.stringify(r.education));
+  check('résumé: a table of education is read by its column labels', r.education.length === 2 && r.education[0].degree === 'B.Tech Computer Science' && r.education[0].school === 'Example Institute of Technology' && r.education[0].grade === 'CGPA 8.1' && r.education[0].start === 2019 && r.education[0].end === 2023 && r.education[0].level === 'Bachelor' && r.education[1].school === 'CBSE Board' && r.education[1].level === 'School' && r.degree === 'Bachelor' && r.gradYear === 2023, JSON.stringify(r.education));
+  const gr = line => parseResume(['Sam Example', 'EDUCATION', 'Example Institute of Technology', `B.Tech Computer Science, 2022 - 2026`, line, 'SKILLS', 'Python'].join('\n')).education[0]?.grade;
+  check('résumé: a grade keeps its word when it has no scale of its own, and nothing is added to one that has', gr('CGPA: 8.6') === 'CGPA 8.6' && gr('C.G.P.A. - 8.6') === 'CGPA 8.6' && gr('GPA 3.4') === 'GPA 3.4' && gr('CGPA: 8.6/10') === '8.6/10' && gr('Percentage: 86%') === '86%', ['CGPA: 8.6', 'C.G.P.A. - 8.6', 'GPA 3.4', 'CGPA: 8.6/10', 'Percentage: 86%'].map(gr).join(' | '));
   check('résumé: a line in capitals with figures in it is not taken for a heading', r.skills.some(s => s.name === 'Kafka') && r.skills.some(s => s.name === 'Python'));
   // the same job written three other ways
   const ways = [['Software Engineer, Acme Robotics', 'May 2021 - July 2023'], [`Acme Robotics${T}Pune, India`, `Software Engineer${T}May 2021 - July 2023`], ['Software Engineer | Acme Robotics | 05/2021 - 07/2023']];
@@ -1731,6 +1734,14 @@ try {
   const cv = { sections: ok.st.sections };
   const contact = { name: P.name, email: P.email, phone: P.phone, place: P.country, github: P.github, linkedin: P.linkedin, portfolio: P.portfolio, otherLinks: P.otherLinks };
   const at = (h, words) => words.map(w => h.indexOf(`>${w}</h2>`));
+  // the headline on a CV: only for a role whose kind of work it names
+  const MOB = 'Android Developer and API Engineer'; const on = (h, k) => CV.headlineFor(h, { specialty: k }) === h;
+  check('CV: a headline that names other work is left off: a mobile and backend one is on mobile, backend, full-stack and general software roles, not on machine learning or security ones', ['Mobile', 'Backend', 'Full-stack', 'Software Engineering'].every(k => on(MOB, k)) && ['AI / ML', 'Security', 'Data Analytics'].every(k => CV.headlineFor(MOB, { specialty: k }) === ''), CV.headlineKinds(MOB).join());
+  check('CV: a headline that names no kind of work is on every CV, and so is any headline when the role has no kind', on('Computer science student', 'AI / ML') && on('Final-year undergraduate', 'Security') && on(MOB, '') && CV.headlineFor('', { specialty: 'Mobile' }) === '');
+  // the cover letter as a page
+  const lt = CV.letterHtml('Dear Acme team,\n\nI built <b>two</b> services.\nBoth run.\n\nRegards,\nSam Example', { contact: { name: 'Sam Example', email: 'sam@example.com', github: 'https://github.com/sam-example' }, role: { company: 'Acme' } });
+  check('cover letter page: the name, the contact details the person shows, each paragraph and line kept, nothing in the text read as HTML', /<h1>Sam Example<\/h1>/.test(lt) && /<span>sam@example\.com<\/span><span>github\.com\/sam-example<\/span>/.test(lt) && (lt.match(/<p>/g) || []).length === 3 && /&lt;b&gt;two&lt;\/b&gt; services\.<br>Both run\./.test(lt) && /Regards,<br>Sam Example/.test(lt));
+  check('cover letter: "[Your name]" becomes the name; a letter with something still to fill in is known', CV.letterText('Regards,\n[Your name]', 'Sam Example') === 'Regards,\nSam Example' && CV.letterText('[Your name]', '') === '[Your name]' && CV.letterOpen('Dear [hiring manager],') && !CV.letterOpen('Dear Acme team, I know C and arr[0].'));
   const early = CV.cvPage(cv, { contact, early: true, role: { company: 'Northwind', skills: [{ name: 'Go' }] } });
   const later = CV.cvPage(cv, { contact, early: false });
   const e1 = at(early, ['Education', 'Experience', 'Projects', 'Skills']); const l1 = at(later, ['Experience', 'Projects', 'Education', 'Skills']);

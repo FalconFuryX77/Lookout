@@ -468,11 +468,13 @@ export function parseResume(input) {
 
   // ── education: one entry per school or degree
   const education = []; let e = null, schoolFirst = null, lastSchool = '';
-  const GRADE = /\b(?:c\.?g\.?p\.?a\.?|gpa|cpi|sgpa|percentage|score|marks|grade|aggregate)\b[:\s-]*([\d.]+\s*(?:\/\s*[\d.]+)?%?)|\b(?:cbse|icse|isc|cisce|hsc|ssc|sslc)\)?\s*:\s*([\d.]+%?)|\b(\d(?:\.\d{1,2})?\s*\/\s*(?:10|4|5)(?:\.0+)?)\b|\b(\d{2}(?:\.\d+)?\s?%)/i;
+  const GRADE = /\b(?:c\.?g\.?p\.?a\.?|gpa|cpi|sgpa|percentage|score|marks|grade|aggregate)\b[:.\s-]*(\d[\d.]*\s*(?:\/\s*[\d.]+)?%?)|\b(?:cbse|icse|isc|cisce|hsc|ssc|sslc)\)?\s*:\s*([\d.]+%?)|\b(\d(?:\.\d{1,2})?\s*\/\s*(?:10|4|5)(?:\.0+)?)\b|\b(\d{2}(?:\.\d+)?\s?%)/i;
   // a degree with no school of its own takes the one above it only when both are degrees ("Northwind University" over
   // "B.S. 2019" and "M.S. 2021"); a school row never takes another row's school, and nothing else is ever borrowed
   let lastLevel = '';
   const pushE = () => { if (e) { if (!e.school && e.other) e.school = e.other; if (!e.school && lastSchool && schoolFirst && e.level && e.level !== 'School' && lastLevel && lastLevel !== 'School') e.school = lastSchool; delete e.other; if (e.school || e.degree) { education.push(e); if (e.school) { lastSchool = e.school; lastLevel = e.level; } } } e = null; };
+  // a bare "8.6" keeps the word it stood beside ("CGPA 8.6"): without one nobody can tell which scale it is on
+  const gradeText = (value, label = '') => { const v = String(value || '').match(/[\d.]+\s*(?:\/\s*[\d.]+)?%?/)?.[0]?.replace(/\s+/g, '') || ''; const w = `${value || ''} ${label || ''}`.match(/\b(c\.?g\.?p\.?a|gpa|cpi)\b/i); return w && /^\d(?:\.\d{1,2})?$/.test(v) ? `${w[1].replace(/\./g, '').toUpperCase()} ${v}` : v; };
   const fresh = () => ({ school: '', degree: '', level: '', start: null, end: null, grade: '', other: '' });
   let table = null; // { degree, school, grade, year: column numbers, n: how many columns }
   for (const l0 of sec('education')) {
@@ -483,7 +485,7 @@ export function parseResume(input) {
     // a table: the row of labels says which column holds what, and each later row is one entry
     if (l.cols.length >= 3) {
       const at = {}; l.cols.forEach((c, i) => { for (const [k, re] of Object.entries(EDU_COL)) if (at[k] === undefined && re.test(c.trim())) { at[k] = i; break; } });
-      if (Object.keys(at).length >= 2 && (at.degree !== undefined || at.school !== undefined)) { pushE(); table = { ...at, n: l.cols.length }; continue; }
+      if (Object.keys(at).length >= 2 && (at.degree !== undefined || at.school !== undefined)) { pushE(); table = { ...at, n: l.cols.length, gradeWord: at.grade === undefined ? '' : l.cols[at.grade] }; continue; }
     }
     // a row with a cell left empty has fewer columns: each cell is then placed by what it holds (years, a grade, a
     // degree or class, and the rest the school or board), so no row borrows another's values
@@ -497,13 +499,13 @@ export function parseResume(input) {
       if (left.length) out.school = left.join(', '); return out; };
     if (table && l.cols.length >= 2 && l.cols.length < table.n && !l0.bullet) {
       pushE(); const c = byContent(l.cols); const ys = [...String(c.year || '').matchAll(/(?:19|20)\d{2}/g)].map(x => Number(x[0]));
-      e = { school: String(c.school || '').slice(0, 110), degree: String(c.degree || '').slice(0, 110), level: DEGREES.find(([, re]) => re.test(c.degree || ''))?.[0] || '', start: ys.length > 1 ? Math.min(...ys) : null, end: ys.length ? Math.max(...ys) : null, grade: String(c.grade || '').match(/[\d.]+\s*(?:\/\s*[\d.]+)?%?/)?.[0]?.replace(/\s+/g, '') || '', other: '' };
+      e = { school: String(c.school || '').slice(0, 110), degree: String(c.degree || '').slice(0, 110), level: DEGREES.find(([, re]) => re.test(c.degree || ''))?.[0] || '', start: ys.length > 1 ? Math.min(...ys) : null, end: ys.length ? Math.max(...ys) : null, grade: gradeText(c.grade, table.gradeWord), other: '' };
       pushE(); continue;
     }
     if (table && l.cols.length === table.n) {
       pushE(); const cell = k => (table[k] !== undefined ? l.cols[table[k]].trim() : '');
       const lvl = DEGREES.find(([, re]) => re.test(cell('degree')))?.[0] || ''; const ys = [...cell('year').matchAll(/(?:19|20)\d{2}/g)].map(x => Number(x[0]));
-      e = { school: cell('school').slice(0, 110), degree: cell('degree').slice(0, 110), level: lvl, start: ys.length > 1 ? Math.min(...ys) : null, end: ys.length ? Math.max(...ys) : null, grade: cell('grade').match(/[\d.]+\s*(?:\/\s*[\d.]+)?%?/)?.[0]?.replace(/\s+/g, '') || '', other: '' };
+      e = { school: cell('school').slice(0, 110), degree: cell('degree').slice(0, 110), level: lvl, start: ys.length > 1 ? Math.min(...ys) : null, end: ys.length ? Math.max(...ys) : null, grade: gradeText(cell('grade'), table.gradeWord), other: '' };
       pushE(); continue;
     }
     if (table && l.cols.length < 3) table = null;
@@ -526,7 +528,7 @@ export function parseResume(input) {
       // is the subject ("Bachelor of Science   Computer Science")
       if (deg && !school) { const rest = pieces.map(strip).filter(p => p && !deg[1].test(p) && !GRADE.test(p) && /^[A-ZÀ-Þ]/.test(p) && wordsIn(p) <= 10 && !isPlace(p)); const subj = rest.find(p => FIELD.test(p)); if (subj && !e.degree.includes(subj)) e.degree = `${e.degree}, ${subj}`.slice(0, 110); const sch = rest.find(p => !FIELD.test(p)); if (sch && !e.school && !e.other) e.other = sch.slice(0, 110); }
       if (yrs.length) { e.end = Math.max(e.end || 0, ...yrs); if (yrs.length > 1 || e.start) e.start = Math.min(e.start || 9999, ...yrs); }
-      if (grade && !e.grade) e.grade = (grade[1] || grade[2] || grade[3] || grade[4]).replace(/\s+/g, '');
+      if (grade && !e.grade) e.grade = gradeText(grade[1] || grade[2] || grade[3] || grade[4], grade[1] ? grade[0] : '');
     } else if (!l0.bullet && wordsIn(l.t) <= 10 && /^[A-Z]/.test(l.t) && !/[.!?:]$/.test(l.t) && !isPlace(l.t)) {
       // a school with no telling word in its name: the short line beside a degree
       if (e && !e.school && !e.other) e.other = l.t.slice(0, 110); else if (!e) { e = fresh(); e.other = l.t.slice(0, 110); }

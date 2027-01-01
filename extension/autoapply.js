@@ -115,10 +115,10 @@ export function makeAutoApply(env) {
     try { const h = await env.lookout('/api/ext/hello?auto=1'); if (h?.paired) return (await followProfile(env.local, h.profile, now())).values; } catch { }
     return (await env.local.get({ details: {} })).details || {};
   }
-  async function cvFor(run, prepared) {
-    const f = prepared?.files?.cv; if (!f) return null;
-    if (cvCache.has(run.id)) return cvCache.get(run.id);
-    try { const b64 = await env.lookoutBytes(f.url); const v = b64 ? { b64, name: f.name || 'CV.pdf' } : null; if (v) cvCache.set(run.id, v); return v; } catch { return null; }
+  async function fileFor(run, prepared, kind) {
+    const f = prepared?.files?.[kind]; const id = `${run.id}|${kind}`; if (!f) return null;
+    if (cvCache.has(id)) return cvCache.get(id);
+    try { const b64 = await env.lookoutBytes(f.url); const v = b64 ? { b64, name: f.name || 'CV.pdf' } : null; if (v) cvCache.set(id, v); return v; } catch { return null; }
   }
 
   /** A tab finished loading, or it is time to look again. */
@@ -204,10 +204,12 @@ export function makeAutoApply(env) {
       await run1(tabId, formAgent, ['fill', { vocab: VOCAB, values, assign, role: { countries: prep.countries || [] } }], [p.frameId]);
     }
     let after = await scan(tabId);
-    const files = after.flatMap(p => (p.fields || []).filter(f => f.type === 'file' && f.kind === 'resume' && f.empty).map(f => ({ ...f, frameId: p.frameId })));
+    const boxes = after.flatMap(p => (p.fields || []).map(f => ({ ...f, frameId: p.frameId })));
+    // the cover letter goes in its file box, unless the form already has it in a text box
+    const typed = boxes.some(f => f.kind === 'coverLetter' && f.type !== 'file' && !f.empty);
+    const files = boxes.filter(f => f.type === 'file' && f.empty && (f.kind === 'resume' || (f.kind === 'coverLetter' && !typed)));
     if (files.length) {
-      const cv = await cvFor(run, prep);
-      if (cv) for (const f of files) await hands(tabId, f.frameId, 'attach', { key: f.key, name: cv.name, type: 'application/pdf', b64: cv.b64 });
+      for (const f of files) { const x = await fileFor(run, prep, f.kind === 'resume' ? 'cv' : 'coverLetter'); if (x) await hands(tabId, f.frameId, 'attach', { key: f.key, name: x.name, type: 'application/pdf', b64: x.b64 }); }
       // the reader is run again so the record shows the file, and formAgent's list of fields stays the page's own
       after = await scan(tabId);
     }
@@ -376,6 +378,14 @@ export function makeAutoApply(env) {
       }
       const after = await readTab(tabId);
       return { results, filled: results.filter(x => x.ok).length, failed: results.filter(x => !x.ok).length, requiredStillEmpty: after ? stillOpen(after) : undefined, errorsOnPage: after ? after.fields.filter(f => f.error).map(f => ({ id: f.id, label: f.label, error: f.error })) : undefined };
+    }
+    if (c.cmd === 'attach' && a.file === 'cover_letter') {
+      const box = f => f.control === 'file' && f.looksLike === 'coverLetter'; const target = a.id ? pg.fields.find(f => f.id === a.id) : pg.fields.find(f => box(f) && !(f.value || '').trim()) || pg.fields.find(box);
+      if (!target || target.control !== 'file') return { ok: false, why: a.id ? 'That is not a file box. Read the form again.' : 'No cover letter file box was found on this page.' };
+      let b64 = null; try { b64 = s.letterUrl ? await env.lookoutBytes(s.letterUrl) : null; } catch { b64 = null; }
+      if (!b64) return { ok: false, why: 'Lookout has no cover letter file for this form. Leave the file box for the person.' };
+      const [fid, lid] = idParts(target.id); const r = await hands(tabId, fid, 'attach', { id: lid, name: s.letterName || 'Cover-Letter.pdf', type: 'application/pdf', b64, replace: !!a.replace });
+      return r?.ok ? { ok: true, id: target.id, file: r.name, already: !!r.already } : { ok: false, why: `The file box did not take the file${r?.why ? ` (${r.why})` : ''}.` };
     }
     if (c.cmd === 'attach') {
       let target = a.id ? pg.fields.find(f => f.id === a.id) : pg.fields.find(f => f.control === 'file' && f.looksLike === 'resume' && !(f.value || '').trim()) || pg.fields.find(f => f.control === 'file' && isCvBox(f.label));
