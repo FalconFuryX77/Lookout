@@ -17,20 +17,28 @@ concurrency:
 jobs:
   rebuild:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 355   # GitHub stops a job at 360; the December 2026 run took 4 h 37 min
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # The progress cache lets a long run that is cut off pick up where it stopped next time.
-      - uses: actions/cache@v4
+      # The progress cache lets a long run that is cut off pick up where it stopped next time. Restored here and saved
+      # below on its own: actions/cache saves only after a run that went well, which is when it is not needed.
+      - uses: actions/cache/restore@v4
         with:
           path: data/crawl-cache.json
           key: crawl-cache-${{ github.run_id }}
           restore-keys: crawl-cache-
       - name: Find and check boards
+        timeout-minutes: 335   # leaves time to save the progress
         run: node starter/crawl-boards.mjs --crawls 2 --concurrency 8
+      - name: Keep the progress
+        if: always() && hashFiles('data/crawl-cache.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/crawl-cache.json
+          key: crawl-cache-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Commit the new list
         run: |
           if git diff --quiet -- starter/sources.json; then echo "No change."; exit 0; fi
