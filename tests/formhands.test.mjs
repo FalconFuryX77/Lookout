@@ -19,7 +19,7 @@ import { recorder, startServer, api, sleep, testPort, removeDir, openBrowser, AP
 import { makeData } from './fixture.mjs';
 import { formAgent } from '../extension/autofill.js';
 import { formHands } from '../extension/hands.js';
-import { FORM_VOCAB } from '../extension/vocab.js';
+import { FORM_VOCAB, SENT_ELSEWHERE } from '../extension/vocab.js';
 
 const { check, note, done } = recorder('Your agent fills the form, with the extension as its hands', { stallMs: 5 * 60e3 });
 process.env.LOOKOUT_AGENT_PROGRAM = path.join(APP, 'tests', 'fake-agent.mjs');
@@ -194,6 +194,7 @@ const dd = document.getElementById('dd'); dd.addEventListener('mousedown', () =>
  if (got === 'AB12CD34') { document.body.innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>'; return; }
  if (!got) h.innerHTML = '<fieldset><p>A verification code was sent to you. Enter the 8-character code.</p><legend>Security code</legend>' + Array.from({ length: 8 }, (_, i) => '<input id="security-input-' + i + '" maxlength="1" aria-label="Security code" style="min-width:20px;width:30px">').join('') + '</fieldset>'; });</script></body></html>`;
   FX.code = `${PAGE_HEAD}<h1>Check your email</h1><form><div class="row"><label for="otp">Verification code</label><input id="otp" autocomplete="one-time-code"></div><button type="button">Verify</button></form></body></html>`;
+  FX.absenden = `${PAGE_HEAD}<h1>Bewerbung</h1><form onsubmit="event.preventDefault(); window.__sent++; document.body.innerHTML = '<h2>Vielen Dank für Ihre Bewerbung</h2>'"><div class="row"><label for="a">Vorname *</label><input id="a"></div><div class="row"><label for="b">Nachname *</label><input id="b"></div><button type="button" onclick="window.__other++">Anmelden</button><button type="button" onclick="window.__other++">Alle akzeptieren</button><button type="button" onclick="window.__other++">Konto löschen</button><button type="button" id="send" onclick="this.form.requestSubmit()">Bewerbung absenden</button></form><script>window.__sent = 0; window.__other = 0;</script></body></html>`;
   FX.login = `${PAGE_HEAD}<h1>Sign in to continue</h1><form><label for="u">Email</label><input id="u" type="email"><label for="p">Password</label><input id="p" type="password"><button type="submit">Sign in</button></form></body></html>`;
   // the core's harness: a stand-in Lookout (LK) and the core of autoapply.js, the "tab" a frame
   const LK = { apps: [], prepared: null, reports: [], starts: [], startAnswer: () => ({ agent: false, why: 'Let Lookout start your agent is off.' }), queue: [], results: [], session: null };
@@ -262,6 +263,12 @@ frame.src = new URLSearchParams(location.search).get('fx');
   check('press: Submit with allowSubmit false (Ask me first) is refused in the page itself, and the form is not sent', p1.pressed === false && /person presses Submit/.test(p1.why) && (await br.js('return window.__submitted;')) === 0, JSON.stringify(p1));
   const p2 = await fh('pressId', { id: nxt.id, allowSubmit: false });
   check('press: Next is pressed', p2.pressed === true && p2.kind === 'next' && (await br.js('return window.__next;')) === 1);
+  await open('/fx/absenden');
+  { const r = await fa('read'); const b = t => r.buttons.find(x => x.text === t) || {}; const press = (t, allowSubmit) => fh('pressId', { id: b(t).id, allowSubmit });
+    const no = [await press('Anmelden', true), await press('Alle akzeptieren', true), await press('Konto löschen', true)]; const s0 = await press('Bewerbung absenden', false); const held = await br.js('return window.__sent + window.__other;');
+    check('press, in another language: signing in, accepting and deleting are never pressed; "Bewerbung absenden" is Submit, refused in Ask me first', b('Bewerbung absenden').kind === 'submit' && no.every(x => x.pressed === false) && s0.pressed === false && /person presses Submit/.test(s0.why) && held === 0, JSON.stringify({ kinds: r.buttons.map(x => [x.text, x.kind]), no, s0, held }));
+    const s1 = await press('Bewerbung absenden', true); check('...and pressed when Lookout may send', s1.pressed === true && s1.kind === 'submit' && await br.js('return window.__sent;') === 1, JSON.stringify(s1));
+    const o = await fh('outcome', { before: null, sent: SENT_ELSEWHERE }); check('...a thank-you in that language counts as sent', o.sent === true, JSON.stringify(o)); }
   await open('/fx/taken');
   const t0r = await fa('read'); const rb = t0r.fields.find(f => /Resume/.test(f.label)); await fh('attach', { id: rb?.id, name: 'Robin-Madeup-CV.pdf', b64: Buffer.from('%PDF-1.4 made up').toString('base64') }); const t1r = await fa('read');
   check('read: a form that swaps its file box for the file\'s name says the CV is attached; before that, and for the empty cover letter box, nothing is', !!rb && t0r.attached.length === 0 && !t1r.fields.some(f => /Resume/.test(f.label)) && JSON.stringify(t1r.attached) === JSON.stringify([{ box: 'Resume/CV', file: 'Robin-Madeup-CV.pdf' }]), JSON.stringify({ rb, a0: t0r.attached, a1: t1r.attached }));

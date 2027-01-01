@@ -2,6 +2,8 @@
 // experience, visa sponsorship, work mode, degree, normalized pay and internship term.
 import { FIELDS } from '../public/filters.mjs';
 import { sectionsOf } from '../public/skills.mjs';
+import { readingLanguage, englishLines } from '../public/languages.mjs';
+import { foreignYears, foreignPermit, foreignCitizenship, foreignMode, foreignModeWord, plainAmounts } from './foreign.mjs';
 import { classify, FIELD_OF, CS_RULES, COMPUTING_KINDS, titleRulesOut, setVocab, addComputingWords, setCompanyLean, companyLeaning, vocabWords, cleanTitle } from './kind.mjs';
 export { FIELDS, FIELD_OF, CS_RULES, titleRulesOut, setVocab, addComputingWords, setCompanyLean, companyLeaning, vocabWords, classify, cleanTitle };
 /** Every computing kind (public/filters.mjs FIELDS.Computing). */
@@ -77,6 +79,7 @@ const sentencesOf = l => l.split(/(?<=[.!?;])\s+(?=[A-Z0-9])/).map(x => x.trim()
  * byDegree. Years only implied by the level are not here (yearsImplied).
  */
 export function yearsOf(title = '', text = '') {
+  const lang = readingLanguage(text); if (lang) { const y = foreignYears(lang, title, text); if (y) return y; } // R-4.1-25
   const exp = String(text).match(/^\s*Experience:\s*([^\n]+)/im)?.[1] || '';
   if (/any \(new grads ok\)|new grads? ok|^\s*any\b/i.test(exp)) return { min: 0, max: null, sure: 'stated', quote: `Experience: ${exp.trim()}`.slice(0, 160) };
   const ent = String(text).match(/entry[- ]level to (\d+)\s*(?:years?|yrs?)/i); if (ent) return { min: 0, max: +ent[1], sure: 'stated', quote: ent[0] };
@@ -165,10 +168,12 @@ const MODE_LINE = [
 export function workModeOf(location = '', text = '', remote, title = '') {
   const tag = String(title).toLowerCase().match(/\((hybrid|remote|on-?site|in[- ]office)\)|\b(hybrid|remote|onsite|on-site)\b/)?.[0];
   if (tag) return MODE_OF(tag) || 'Not stated';
+  const said = foreignModeWord(title); if (said) return said; // "(híbrido)", "Télétravail" (R-4.1-25)
   const l = String(location).toLowerCase();
-  const fromLoc = MODE_OF(l); if (fromLoc) return fromLoc;
+  const fromLoc = MODE_OF(l) || foreignModeWord(location); if (fromLoc) return fromLoc;
   // sentences in the role, requirement and location lines (never the company's own text or benefits)
   if (text) {
+    const lang = readingLanguage(text); const own = lang && foreignMode(lang, text); if (own) return own;
     const lines = sectionsOf(text).filter(x => x.kind === 'role' || x.kind === 'required' || x.kind === 'optional' || /^\s*(?:location|work(?:place)? (?:type|mode|model)|where)\s*:/i.test(x.line)).map(x => x.line.toLowerCase()).join('\n').slice(0, 15000);
     for (const [mode, re] of MODE_LINE) if (re.test(lines)) return mode;
     const loc = lines.match(/^\s*(?:location|work(?:place)? (?:type|mode|model))\s*:\s*([^\n]+)/m)?.[1]; if (loc && MODE_OF(loc)) return MODE_OF(loc);
@@ -189,15 +194,37 @@ export function degreesOf(text = '') {
 }
 
 // Rough FX to USD so pay can be filtered on one scale. Displayed values stay in original currency.
-const FX = { usd: 1, '$': 1, eur: 1.08, '€': 1.08, gbp: 1.27, '£': 1.27, inr: 0.012, '₹': 0.012, rs: 0.012, cad: 0.73, aud: 0.66, sgd: 0.75, chf: 1.13, php: 0.017, zar: 0.055, jpy: 0.0067, pln: 0.25, sek: 0.095, nzd: 0.6, aed: 0.27 };
-/** -> { min, max } in USD thousands per year, or null. */
-export function payOf(salary = '', intern = false) {
+const FX = { usd: 1, '$': 1, eur: 1.08, '€': 1.08, gbp: 1.27, '£': 1.27, inr: 0.012, '₹': 0.012, rs: 0.012, cad: 0.73, aud: 0.66, sgd: 0.75, chf: 1.13, php: 0.017, zar: 0.055, jpy: 0.0067, pln: 0.25, sek: 0.095, nok: 0.095, dkk: 0.145, nzd: 0.6, aed: 0.27 };
+// A currency written as a word: "42.000 Euro", "4 808 zł". '' = a name that several currencies share (kroner, francs, pesos),
+// or one there is no rate for here: no pay is counted then, where an amount with no currency at all is taken for dollars.
+const MONEY = new Map();
+for (const [code, words] of [
+  ['eur', 'euro|euros'], ['pln', 'zł|zl|złoty|złotych|złote|zloty|zlotych|zlote'], ['gbp', 'pound|pounds|pounds sterling|pound sterling|british pounds|sterling|livres sterling|libras esterlinas'],
+  ['chf', 'franken|schweizer franken|zwitserse frank|swiss francs|swiss franc|francs suisses|franchi svizzeri|francos suizos|francos suíços|sfr'], ['sek', 'kronor|svenska kronor|swedish kronor|swedish krona|swedish kroner|schwedische kronen'],
+  ['nok', 'norske kroner|norwegian kroner|norwegian krone|norwegische kronen'], ['dkk', 'danske kroner|danish kroner|danish krone|dänische kronen'], ['inr', 'rupees|indian rupees|rupee'], ['cad', 'canadian dollars'], ['aud', 'australian dollars'], ['sgd', 'singapore dollars'], ['nzd', 'new zealand dollars'],
+  ['', 'kr|kroner|kronen|krone|krona|couronnes|frank|franc|francs|franchi|francos|peso|pesos|reais|kč|korun|forint|lei|yen|yuan|rubles|ringgit|baht|dirham|dirhams|riyals|naira|shillings|egyptian pounds|pakistani rupees|sri lankan rupees|hong kong dollars|taiwan dollars'],
+]) for (const w of words.split('|')) MONEY.set(w, code);
+// A dollar sign with a country's letters before it ("CA$150K", "MX$640K"); null: no rate here. "US$" and a bare "$" are US dollars.
+const DOLLARS = { us: 'usd', c: 'cad', ca: 'cad', can: 'cad', cdn: 'cad', a: 'aud', au: 'aud', aus: 'aud', nz: 'nzd', s: 'sgd', sg: 'sgd', mx: null, mex: null, hk: null, nt: null, tw: null, r: null, cl: null, clp: null, col: null, cop: null, ar: null, ars: null, rd: null };
+const MONEY_WORD = new RegExp(`(?<![a-z\u00c0-\u017f])(?:${[...MONEY.keys()].sort((a, b) => b.length - a.length).join('|')})(?![a-z\u00c0-\u017f])`);
+// Codes with no rate here whose pay is not shown either; pay in any other currency without a rate is shown as the posting writes it.
+const NOT_SHOWN = new Set('sar qar kwd hkd cny brl mxn krw myr thb idr vnd ngn kes egp try'.split(' '));
+/**
+ * -> { min, max } in USD thousands per year, or null. `toShow`: only asked whether this is pay worth showing as written
+ * (src/enrich.mjs cleanSalary), which it can be in a currency that no rate here can turn into dollars.
+ */
+export function payOf(salary = '', intern = false, toShow = false) {
   if (!salary) return null;
-  const s = salary.toLowerCase().replace(/,/g, '').replace(/\s+/g, ' ');
+  let s = plainAmounts(salary).toLowerCase().replace(/,/g, '').replace(/\s+/g, ' ');
   if (/(\d\s*(?:m|b|bn|billion|trillion)\b(?! ?per)|raised|funding|aum|valuation)/.test(s) && !/(lakh|lpa|crore|cr\b)/.test(s)) return null;
-  const code = s.match(/\b(usd|eur|gbp|inr|cad|aud|sgd|chf|php|zar|jpy|pln|sek|nzd|aed|sar|qar|kwd|hkd|cny|brl|mxn|krw|myr|thb|idr|vnd|ngn|kes|egp|try)\b/)?.[1];
-  if (code && !(code in FX)) return null; // a currency we can't convert: don't guess
-  let cur = code || s.match(/(\brs\b\.?|[$€£₹])/)?.[1]?.replace('.', '') || '$';
+  const code = s.match(/\b(usd|eur|gbp|inr|cad|aud|sgd|chf|php|zar|jpy|pln|sek|nok|dkk|nzd|aed|sar|qar|kwd|hkd|cny|brl|mxn|krw|myr|thb|idr|vnd|ngn|kes|egp|try|czk|huf|ron|isk|bgn|uah|pkr|lkr|bdt|clp|cop|ars|twd|ils)\b/)?.[1];
+  if (code && !(code in FX) && (!toShow || NOT_SHOWN.has(code))) return null; // a currency we can't convert: don't guess
+  const letters = code ? '' : s.match(/(?:\b([a-z]{1,3}))?\$/)?.[1], dollar = DOLLARS[letters]; // the first sign's letters: the first amounts are the ones read
+  if (dollar === null && (!toShow || letters === 'r')) return null; // reais, Mexican pesos: no rate here
+  let cur = code || dollar || s.match(/(\brs\b\.?|[$€£₹])/)?.[1]?.replace('.', '') || '';
+  if (!cur) { const w = s.match(MONEY_WORD)?.[0]; if (w && !(cur = MONEY.get(w)) && (!toShow || w === 'reais')) return null; }
+  if (/\d(?:euro|z[łl])/.test(s)) s = s.replace(/(\d)(euros?|z[łl])/g, '$1 $2'); // "1000euro", "31.40zł"
+  cur ||= '$';
   if (/\b(lpa|lakhs?|crores?|cr)\b/.test(s)) cur = 'inr';
   const unitRe = /(\d+(?:\.\d+)?)[ \t]?(k|lpa|lakhs?|l|crores?|cr|mn|million)?\b/g;
   let nums = [...s.matchAll(unitRe)].map(m => ({ v: parseFloat(m[1]), u: m[2] || '' })).filter(x => x.v >= 1);
@@ -230,11 +257,14 @@ export function deepAttributes(job) {
   const text = job.description || '';
   const k = classify(job);
   const yrs = yearsOf(job.title, text);
+  // what a posting in another language says about who may apply (R-4.1-25); the English words are looked for as well
+  const lang = readingLanguage(text); const permit = lang ? foreignPermit(lang, text) : null;
+  const visa = lang && foreignCitizenship(lang, job)?.k === 'citizen' ? 'Citizens only' : permit && permit.v !== 'must' ? permit.v : visaOf(`${job.title}\n${lang ? englishLines(text) : text}`);
   return {
     specialty: k.kind, field: k.field, cs: k.cs, csWhy: k.why,
     yearsMin: yrs?.min ?? null, yearsMax: yrs?.max ?? null, yearsSure: yrs?.sure || null, yearsQuote: yrs?.quote || '', yearsByDegree: yrs?.byDegree || null,
     yearsImplied: yrs ? null : yearsImplied(job.title, text, job.level),
-    visa: visaOf(`${job.title}\n${text}`),
+    visa,
     workMode: workModeOf(job.location || '', text, job.remoteBy === 'source' ? job.remote : undefined, job.title),
     degrees: degreesOf(text),
     pay: payOf(job.salary, job.type === 'Internship'),

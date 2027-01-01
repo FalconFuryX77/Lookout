@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { APPLY_DEFAULTS } from './agent.mjs';
 import { fieldRecord, cleanUrl, jobKey, looksSecret } from '../extension/records.js';
-import { KINDS } from '../extension/vocab.js';
+import { KINDS, secretElsewhere } from '../extension/vocab.js';
 
 export const OPEN_LIMIT_MS = 3 * 60e3;
 const QUIET_LIMIT_MS = 12 * 60e3;
@@ -157,7 +157,7 @@ export function applySender(d) {
       url: cleanUrl(str(pg?.url, 1200)), at: Date.now(), firstAt: Date.now(),
       fields: (Array.isArray(pg?.fields) ? pg.fields : []).slice(0, 200).map(f => {
         const label = str(f?.label, 200); const kind = KIND_KEYS.has(f?.kind) ? f.kind : 'other';
-        const secret = SENSITIVE_LABEL.test(label) || looksSecret(f?.value) || f?.recorded === false;
+        const secret = SENSITIVE_LABEL.test(label) || secretElsewhere(label) || looksSecret(f?.value) || f?.recorded === false;
         const rec = fieldRecord({ label, kind, required: !!f?.required, filledByLookout: !!f?.filled, value: f?.value ?? '', recorded: !secret });
         return { ...rec, by: rec.filled ? 'extension' : rec.value ? 'unknown' : 'empty' };
       }).filter(f => f.label || f.kind !== 'other') })).filter(pg => pg.url);

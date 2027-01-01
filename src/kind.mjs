@@ -20,10 +20,11 @@
 // the interim filter (commit 6e10665) got right: "front end" of a wafer line, selling titles, the trades list.
 import { FIELDS, COMPUTING_KINDS } from '../public/filters.mjs';
 import { skillInfo } from '../public/skills.mjs';
+import { englishTitle } from './titles.mjs';
 
 export const FIELD_OF = Object.fromEntries(Object.entries(FIELDS).flatMap(([f, l]) => l.map(k => [k, f])));
 /** Raised whenever the rules below change, so stored roles are labelled again and the scope re-run (src/store.mjs). */
-export const CS_RULES = 3;
+export const CS_RULES = 4;
 
 // ---------------------------------------------------------------- R-4.2-02 cleaning the title
 const SWAPS = [
@@ -36,8 +37,9 @@ const SWAPS = [
   [/\b(technicien|tecnico|techniker)\b/g, 'technician'], [/\bia\b/g, 'ai'], [/\b(consultor|consulente|berater(in)?)\b/g, 'consultant'],
 ];
 /** The title in lower case, accents and gender tags gone, job nouns in English, short forms written out. */
-export function cleanTitle(title = '') {
-  let t = String(title).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+export const cleanTitle = (title = '') => clean(englishTitle(lower(title))); // (R-4.1-25)
+const lower = title => String(title).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function clean(t) {
   t = t.replace(/\((?:m|w|f|h|d|x|nb|all genders?|mensch|human)(?:\s*[/|,]\s*(?:m|w|f|h|d|x|nb|div))*\)|\b[mfhwdx]\s*\/\s*[mfhwdx](?:\s*\/\s*[mfhwdx])?\b|\b(?:cdi|cdd)\b|\[[^\]]*\d[^\]]*\]|\br\d{3,}\b/g, ' ');
   for (const [re, to] of SWAPS) t = t.replace(re, to);
   t = t.replace(/\bsr\b\.?/g, 'senior').replace(/\bjr\b\.?/g, 'junior').replace(/\beng\b\.?|\bengr\b\.?/g, 'engineer').replace(/\bdev\b(?!\w)/g, 'developer').replace(/\bswe\b|\bsde\b/g, 'software engineer');
@@ -122,6 +124,7 @@ const BARE = [
   ['Data Analytics', /\b(analytics|business intelligence|insights)\b/, 'boss'],
   ['Software Engineering', /\b(software|sw|engineering|technology|it|cloud|data engineering|data platform|devops|security|machine learning|artificial intelligence|ml|ai|genai|generative ai|llms?)\b/, 'boss'],
 ];
+const IT_JOB = /\bit (?:internship|working student|student|apprentice(?:ship)?|trainee(?:ship)?|co-?op|architect)\b|\b(?:internship|working student|apprentice(?:ship)?|trainee(?:ship)?) (?:in )?it$/;
 // Rule E: business words; with a desk or boss job noun they make the role business work
 const NOT_LEAN = /\b(adoption|deployment strateg\w+|operations|strategy|strategic|planning|planner|policy|regulatory|transformation|enablement|partnerships?|commercial|revenue|business(?! (?:analyst|systems|intelligence|applications?))|sales|customer|people|workforce|supply|procurement|events?|marketing|growth|finance|financial|risk|compliance|audit|governance|legal|program|portfolio|change management|(?<!model |ai |ml |llm )training|(?<!machine |deep |reinforcement |robot |federated )learning|communications|content|community|brand|delivery|account|client|merchant|payments operations|fraud|kyc|kyb|aml|investigat\w+|claims|underwriting|pricing|real estate|facilities|hospitality|retail|store)\b/;
 const TECH_PM = /\b(technical|software|sw|it|cloud|data|ai|ml|machine learning|infrastructure|infra|platform|api|apis|developer|devops|security|cyber|sap|erp|crm|digital|mobile|engineering|iaas|saas|systems)\b/;
@@ -238,7 +241,7 @@ export function setCompanyLean(roles = []) {
   const m = new Map(), says = new Map(), keys = new Map(); // (the same titles and companies come many times: each is read once)
   for (const r of roles) {
     let k = keys.get(r.company); if (k === undefined) keys.set(r.company, k = coKey(r.company)); if (!k) continue;
-    let cs = says.get(r.title); if (cs === undefined) { const d = byTitle(cleanTitle(r.title)); says.set(r.title, cs = !d || !TITLE_STEPS.has(d.step) ? 'open' : d.cs === true); }
+    let cs = says.get(r.title); if (cs === undefined) { const { d } = readTitle(r.title); says.set(r.title, cs = !d || !TITLE_STEPS.has(d.step) ? 'open' : d.cs === true); }
     if (cs === 'open') continue;
     const l = m.get(k) || { n: 0, yes: 0 }; l.n++; if (cs) l.yes++; m.set(k, l);
   }
@@ -287,6 +290,23 @@ const fits = (where, cls) => cls && (where === cls || (where === 'engdesk' && (c
 const bareKind = (s, cls) => { for (const [k, re, where] of BARE) if (fits(where, cls) && re.test(s)) return k; return null; };
 const vocabKind = t => VOCAB.computing.find(v => v.re.test(t));
 
+/**
+ * byTitle for a title as written. A title in another language is read twice, as it is and with its job words in English
+ * (R-4.1-25). A title that names computing ("SAP", "IT", "Daten") beside another profession is never a "no" by the
+ * words put into English, only "not sure"; and what is computing as it stands stays so when they say nothing.
+ */
+const NAMES_COMPUTING = /\b(?:it|itsm|software|sw|data|cloud|cyber\w*|ai|ml|devops|network|sap|erp|firmware|embedded|computing|computer science|computer vision|(?:artificial|machine) (?:intelligence|learning))\b/;
+function readTitle(title) {
+  const l = lower(title), e = englishTitle(l), t = clean(e), d = byTitle(t);
+  if (e === l || d?.cs === true) return { t, d };
+  const own = clean(l), plain = byTitle(own), safety = /\b(?:safety|ehs)\b/.test(t);
+  if (d?.cs === false) {
+    if (plain?.cs === false || (plain?.cs === true ? safety : !NAMES_COMPUTING.test(t))) return { t, d };
+    const { primary, rest } = pickPrimary(t); return { t, d: { open: true, primary, rest, cls: 'eng' } };
+  }
+  if (plain?.cs === true && !safety) return { t, d: plain };
+  return { t, d: d?.open && NAMES_COMPUTING.test(t) && !NOT_LEAN.test(own) ? { ...d, cls: 'eng' } : d }; // rule E, by the title's own words only
+}
 /**
  * What the title alone says (Rules A to F's title steps): { kind, cs, step, why }, or null when the title leaves it
  * open (or a pre-sales title names nothing either way: { presales: true }).
@@ -350,6 +370,8 @@ function byTitle(t) {
     const bareR = bareKind(rest, cls);
     if (bareR && !NOT_LEAN.test(`${primary} ${rest}`)) return yes(refine(bareR, t), 'qualifier');
   }
+  // "IT Architect", "IT Working Student", "Intern, IT": plainly IT, when nothing above names the work more closely
+  if (IT_JOB.test(primary) || (cls === 'eng' && rest === 'it')) return yes('IT & Support', 'title');
   // Rule E waits for the skills (fewer than 3 strong ones): the caller decides
   return { open: true, primary, rest, cls };
 }
@@ -378,9 +400,8 @@ function leanKind(t) {
  * job: { title, skills (objects with where and sure, src/enrich.mjs), description, company }.
  */
 export function classify(job = {}) {
-  const t = cleanTitle(job.title);
+  const { t, d } = readTitle(job.title || '');
   if (!t) return out('Other', null, 'unsure', UNSURE_WHY);
-  const d = byTitle(t);
   if (d && !d.open && !d.presales) return d;
   const ev = skillEvidence(job.skills || []);
   const text = String(job.description || '');
@@ -410,7 +431,7 @@ export function classify(job = {}) {
  * are never skipped here, because the posting can still keep them.
  */
 export function titleRulesOut(title = '') {
-  const d = byTitle(cleanTitle(title));
-  return !!d && d.cs === false && ['profession', 'domain', 'qualifier'].includes(d.step) && !/\bconsult/.test(cleanTitle(title));
+  const { t, d } = readTitle(title);
+  return !!d && d.cs === false && ['profession', 'domain', 'qualifier'].includes(d.step) && !/\bconsult/.test(t);
 }
 export { COMPUTING_KINDS };

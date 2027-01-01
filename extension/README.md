@@ -9,7 +9,8 @@ The panel compares a job page with your Lookout profile, saves roles to Lookout,
 | `popup.html`, `popup.js`, `popup.css` | The panel. `popup.js` reads the job and asks Lookout; it hands the top of the panel to `fill-panel.js`. |
 | `fill-panel.js` | The **Fill this form** part of the panel: states, the "needs you" list, the remember offer, "What this form asked", and `pickFiller()`. |
 | `autofill.js` | `formAgent(cmd, arg)`, the form reader and filler injected into the page. Self-contained: no imports. |
-| `vocab.js` | What forms ask, as data: every kind of question, its patterns, what Lookout does with it. |
+| `vocab.js` | What forms ask, as data: every kind of question, its English patterns, what Lookout does with it. |
+| `vocab-langs.js` | The same questions in German, French, Spanish, Italian, Portuguese, Dutch, Polish, Swedish, Danish, Norwegian and Finnish, one block for each language; `vocab.js` adds them to its kinds. |
 | `records.js` | Plain functions: which details may be saved, the record of each application, the remember offer. |
 | `options.html`, `options.js` | Pairing, My details, the applications you filled, Remove everything. |
 | `reader.js` | Reads job and profile pages. |
@@ -32,6 +33,14 @@ In order, the first that decides wins:
 1. The page's `autocomplete` token (`given-name`, `email`, `tel`, `address-line1`, `cc-number`, ...).
 2. A careers system's stable attribute names (below).
 3. Scored label matching. The texts around a field are its label (`aria-labelledby`, `label[for]`, a wrapping label, `aria-label`, `legend`, a careers system's label element), nearby text (the closest short text before it), placeholder and title, and its name/id. Each is matched, lower-cased and without accents and punctuation, against every kind's patterns in `vocab.js`. A match in a label counts 10, nearby text 7, a placeholder 6, a name or id 5; a weak pattern half, and only in a label of six words or fewer; a `not` pattern rules a kind out for that text, and in a label for the whole field. Kinds that must never be filled (passwords, IDs) score ×2 and personal or agreement kinds ×1.5, so a close call goes the safe way. A label put as a question ("Are you…", "Do you…") can only be a question kind (work authorisation, sponsorship, notice, …), never a plain detail. A label with two questions in it is left for you, and so is one that hangs on another answer ("If yes, please give their name"). Work permission and sponsorship are answered from two lists, the countries you may work in and the countries where you need sponsorship (which may be "Every other country"), for the country the question asks about: the one it names, the one you live in when it asks about that, or else the job's own. A country on both lists means you may work there and need sponsorship. A country on neither list, a place that is no country ("in Texas"), and a job whose country Lookout does not know are left for you, and the panel says why. Below a score of 5 a field is "other".
+
+**Forms in other languages.** Before any field is judged, the form's languages are worked out from all its labels (a word only one of them uses, or three of its small words in one question) and the page's `lang`. Then:
+
+- Words for what is filled count only in the languages of this form; words for what must never be filled, for personal questions and for consents count in every language on every form.
+- A label in another language is held to more than an English one. A yes or no question (by how it starts, by its two answers, or a question mark without a "what" or "how") takes only a yes or a no; any other question never gets one. A label of more than 9 words is not taken for a plain detail. A word for somebody else (a manager, a referee, the mother) rules out your own name, e-mail and phone.
+- A box that says only "Name", "Nom" or "Nombre" is the last name beside a first name, the first name beside a last name, and both when it stands alone.
+- Number ranges ("mehr als 5 Jahre"), countries (by their own names, `Intl.DisplayNames`), degree names, "please choose" and "required" are known in each language. Your answers are typed as you saved them; nothing is translated.
+- Sign-in, consent, delete and pay buttons are never pressed in any language, and "Bewerbung absenden" counts as Submit, so Ask me first holds. Lookout's own rules look for Next, Submit and Apply by their English words only, or by a known careers system's markup.
 
 The answer is then put in the way frameworks notice: the native value setter, then `input` and `change` events, with focus and blur. Selects and radios are matched by value or visible text with tolerance for country names and codes (all ISO countries via `Intl.DisplayNames`), dial codes, yes/no wordings, degree names and number ranges; two equally good options mean no choice. A yes or no is only an option that starts with that word, and never one that says more than you saved ("Yes, Green Card holder", "Yes, with sponsorship"). Pay asked in another currency or by the month or hour, and a grade on another scale, are left for you unless what you saved says the same. Comboboxes are opened, searched if they are searchable, and an option is chosen only if exactly one fits; otherwise they are closed and left empty. A filled field gets a green outline on itself, which comes off when you change it.
 
@@ -65,7 +74,7 @@ These rules are in `autofill.js` and hold for any filler, including a future age
 
 To add one: add an entry to `SYSTEMS` with `id`, `name`, `host` (a regex on the hostname), `marker` (a selector only that system's forms have), `attrs`, `container` and `labelIn`. Map only names that are stable across that system's customers, never one company's ids. Then add a stand-in page to `tests/autofill.test.mjs` written from a public application page's structure, with checks for what it fills and what it must leave.
 
-To teach the matcher a new kind or language, edit `vocab.js`: add patterns under `words.<language>`. Patterns are matched on lower-cased text without accents or punctuation.
+To teach the matcher a new kind, edit `vocab.js`; to teach it a word in another language, or another language, edit `vocab-langs.js`, whose head says what each entry is for. Patterns are matched on lower-cased text without accents or punctuation (ß is ss, æ is ae, ø is o, ł is l). Then add the question to `tests/form-langs.mjs`, which holds each language's ordinary questions and the traps real forms set.
 
 ## Answers prepared by the person's agent
 

@@ -3,6 +3,8 @@
 // A skill is "technical" when it names a tool, language, framework or engineering discipline.
 // Everything else ("Sales", "Operations", "Communication") is general: still filterable, shown quieter.
 
+import { readingLanguage, foreignHeading, foreignNice, plain } from './languages.mjs';
+
 export const SKILLS = {
   Languages: ['Python', 'JavaScript', 'TypeScript', 'Java', 'Go', 'Golang', 'Rust', 'C', 'C++', 'C#', 'Kotlin', 'Swift', 'Ruby', 'PHP', 'Scala', 'Elixir', 'Dart', 'R', 'MATLAB', 'Solidity', 'Bash', 'SQL', 'Haskell', 'Julia', 'Lua', 'Verilog', 'VHDL'],
   Frontend: ['React', 'Next.js', 'Vue', 'Nuxt', 'Angular', 'Svelte', 'Redux', 'Tailwind', 'HTML', 'CSS', 'Webpack', 'Vite', 'React Native', 'Flutter', 'SwiftUI', 'Jetpack Compose', 'Three.js', 'WebGL'],
@@ -189,21 +191,29 @@ export function sectionsOf(text = '', { company = '' } = {}) {
 }
 function sectionsNow(text, company) {
   const lines = lineSplit(text); const out = []; let kind = 'unknown'; let any = false;
+  // a posting in another language (R-4.1-25): its own headings and "nice to have" words first, then the English ones, which such postings use too
+  const lang = readingLanguage(text);
+  const heading = lang ? l => foreignHeading(l, lang) || headingKind(l) : headingKind;
+  const nice = lang ? l => NICE_LINE.test(l) || foreignNice(plain(l), lang) : l => NICE_LINE.test(l);
   const co = companyIn(company);
   for (let l of lines) {
     // "Requirements: 3+ years of Python", "Experience: 2+ years": a heading and its first line on one line
-    const inl = l.match(/^([^:]{3,40}):\s+(\S.*)$/); const hi = inl && headingKind(`${inl[1]}:`);
+    const inl = l.match(/^([^:]{3,40}):\s+(\S.*)$/); const hi = inl && heading(`${inl[1]}:`);
+    // ("Salaire : 45 k€" among the requirements says one thing about that line only)
+    if (hi === 'pay' && lang) { any = true; out.push({ line: l, kind: 'pay' }); continue; }
     if (hi) { kind = hi; any = true; l = inl[2]; }
     else {
-      const h = headingKind(l);
+      const h = heading(l);
       if (h) { kind = h; any = true; out.push({ line: l, kind: h, head: true }); continue; }
     }
+    // (of: the heading that stood on the same line, "Experiencia: 2 a 3 años", for the readers of src/foreign.mjs)
+    const of = lang && hi ? { of: inl[1] } : null;
     let k = kind;
     if (k === 'unknown') k = co && l.length > 120 && co.test(l) ? 'company' : 'role';
     // (was: the kind the heading gave; a reader that works sentence by sentence may read the other sentences of the line
     // as that kind, R-4.1-09)
-    else if ((k === 'required' || k === 'role') && NICE_LINE.test(l)) { out.push({ line: l, kind: 'optional', was: k }); continue; }
-    out.push({ line: l, kind: k });
+    else if ((k === 'required' || k === 'role') && nice(l)) { out.push({ line: l, kind: 'optional', was: k, ...of }); continue; }
+    out.push(of ? { line: l, kind: k, ...of } : { line: l, kind: k });
   }
   if (!any) return out.map(x => ({ line: x.line, kind: x.kind === 'company' ? 'company' : 'role' }));
   return out;

@@ -6,7 +6,8 @@
 //
 //   formHands('attach',   { key, name, type, b64 })   put a file into a file box (the CV PDF), and check it took
 //   formHands('submit',   { system })                 press the form's single submit control; never anything else
-//   formHands('outcome',  { before })                 after a press: a confirmation, error messages, or still the form
+//   formHands('outcome',  { before, sent })           after a press: a confirmation (`sent`: how other languages say it),
+//                                                     error messages, or still the form
 //   formHands('applyLink')                            on a posting page, press its single "Apply" link or button
 //   formHands('checkDone')                            whether a check inside the form has been completed (its token is set)
 //   formHands('banner',   { text, tone })             the line at the top of the page; { text: '' } removes it
@@ -17,7 +18,7 @@
 // It never types into a password or code box, never touches a CAPTCHA or bot check, never ticks an agreement.
 export async function formHands(cmd, arg = {}) {
   const clean = s => String(s ?? '').replace(/\s+/g, ' ').trim();
-  const norm = s => clean(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const norm = s => clean(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[ßæøłœđ]/g, c => ({ ß: 'ss', æ: 'ae', ø: 'o', ł: 'l', œ: 'oe', đ: 'd' })[c]).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const shown = el => { if (!el || !el.isConnected) return false; const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; try { if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true })) return false; } catch { } return true; };
   const textOf = el => clean(el?.innerText ?? el?.textContent ?? '');
   const OFF = '.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey], [id*="captcha" i], [class*="captcha" i], #onetrust-consent-sdk, [id*="cookie" i], [class*="cookie" i], #lookout-banner';
@@ -96,8 +97,10 @@ export async function formHands(cmd, arg = {}) {
     const BLOCK = /sign ?in|log ?in|sign ?up|register|create (an )?account|forgot|password|agree|accept|consent|cookie|delete|withdraw|remove|linkedin|indeed|google|facebook|apple|github|pay\b|purchase|buy|subscribe|log ?out|sign ?out|verify|captcha|human/;
     const SUB = /^(submit|submit (my |your |the )?application|send( my| the)? application|apply|apply now|apply for (this|the) (job|position|role)|send|complete( my)? application|finish|finish and submit|review and submit|submit and finish|confirm and submit|submit now)$/;
     const NXT = /^(next|continue|save and continue|save continue|next step|continue to next step|proceed|review|review application|save and next|next page|continue to review)$/;
-    if (BLOCK.test(t)) return { pressed: false, why: `Lookout never presses "${clean(t).slice(0, 60)}": signing in or up, agreeing to something, cookies and bot checks are the person's.` };
-    const kind = SUB.test(t) ? 'submit' : NXT.test(t) ? 'next' : el.closest('form') && (el.type === 'submit' || el.getAttribute('type') === 'submit') ? 'submit' : 'other';
+    // what the reader makes of it, which also knows the buttons of other languages (vocab-langs.js)
+    const read = window.__lookoutForm?.kindOfButton?.(el);
+    if (BLOCK.test(t) || read === 'blocked') return { pressed: false, why: `Lookout never presses "${clean(t).slice(0, 60)}": signing in or up, agreeing to something, cookies and bot checks are the person's.` };
+    const kind = SUB.test(t) || read === 'submit' ? 'submit' : NXT.test(t) ? 'next' : el.closest('form') && (el.type === 'submit' || el.getAttribute('type') === 'submit') ? 'submit' : 'other';
     if (kind === 'submit' && !arg.allowSubmit) return { pressed: false, kind, why: arg.whyNot || 'Ask me first is on: the person presses Submit. Fill everything else, then call form_finish with result "filled".' };
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { pressed: false, kind, why: 'The button is greyed out: something on the form is still missing. Read the form again for errors.' };
     const before = snapshot(); const label = clean(el.tagName === 'INPUT' ? el.value : textOf(el)).slice(0, 80);
@@ -123,7 +126,7 @@ export async function formHands(cmd, arg = {}) {
     const now = snapshot();
     // only words that were not on the page before the press count (a posting's own "thank you for your interest" does not)
     const newText = b.text && now.text.includes(b.text) ? now.text.replace(b.text, ' ') : now.text;
-    const said = (newText.match(SENT_TEXT) || [])[0] || '';
+    const said = (newText.match(SENT_TEXT) || (arg.sent ? newText.match(new RegExp(arg.sent, 'u')) : null) || [])[0] || '';
     const fresh = !!said && !(b.text && b.text.includes(said) && now.url === b.url);
     const formGone = now.fields < 2;
     const urlSays = now.url !== b.url && SENT_URL.test(new URL(now.url).pathname + '/');

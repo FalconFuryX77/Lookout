@@ -341,6 +341,16 @@ To keep every field (nursing, sales, civil engineering and the rest), choose **S
 
 **Niches** on the Signals page shows what computing teams are hiring for, learned from role titles rather than a fixed list: the most hired-for niches in the last 14 days, and, once Lookout has watched for four weeks, the ones rising fastest. Click one to see its roles.
 
+## Postings in other languages
+
+Lookout reads postings in English, German, French, Spanish, Portuguese, Italian, Dutch, Polish, Swedish, Danish, Norwegian and Finnish. From all of them it takes the kind of work, the years, degree and languages asked for, the pay, where the work is done, whether you must still be a student, and whether you need the right to work there. It does this with fixed word lists on your computer: no AI, and nothing is sent to a translation service. The posting stays in its own language, and so do the lines Lookout quotes from it. Lookout's own screens are in English.
+
+A role that asks for a language you do not list is set aside, and a posting written in one says so ("The posting is written in German."). List your languages in **Settings → Profile**; with none listed, English is assumed.
+
+Italian, Polish, Danish, Norwegian and Finnish were checked on few real postings (5 to 27 each), so look twice at what Lookout says there. Postings in Czech, Slovak, Hungarian, Romanian, Lithuanian, Latvian and Turkish are only recognised as such; what is inside them is not read.
+
+**Application forms** in the same languages are recognised by the browser extension: it fills name, contact details, address, links, notice period, expected pay, the right to work and the like from **My details**, and leaves everything it is not sure of to you. A question about years with one tool, pay per month, two things asked at once, or somebody else's name or e-mail is left. Personal questions, ID and bank numbers, passwords and consents are never filled, in any of these languages. What it fills is what you saved, in your own words: it translates nothing. When Lookout sends applications by itself, on a form in another language it finds the Next and Submit buttons only on the careers systems it knows (Greenhouse, Lever, Ashby); elsewhere it fills the form and stops for you. Tested on 405 real public forms in these languages, Polish on 3 of them only.
+
 ## Updates
 
 Once a day Lookout reads three public files of the project on GitHub. Nothing about you is sent.
@@ -405,6 +415,7 @@ src/
   discovery.mjs        board harvesting, GitHub list discovery, adaptive polling
   taxonomy.mjs         field/role, years, visa, work mode, degree, pay, term
   enrich.mjs           skills, requirements, level, type, country, salary, emails
+  foreign.mjs          the same facts in postings in the other languages; titles.mjs reads their titles
   dedupe.mjs           cross-source deduplication
   contacts.mjs         published-contact discovery
   store.mjs            persistence, migrations, ingestion
@@ -413,7 +424,7 @@ src/
   root.mjs             link directness, re-post detection, same-role matching
   resume.mjs           résumé reading (PDF, .docx, text) and parsing, all local
   util.mjs             HTTP with conditional requests, HTML/RSS parsing
-public/                the web UI (index.html, app.js, app.css, filters.mjs, skills.mjs, links.mjs, logo.svg)
+public/                the web UI (index.html, app.js, app.css, filters.mjs, skills.mjs, languages.mjs, links.mjs, logo.svg)
 extension/             the Edge/Chrome extension (reader.js reads a job page; popup compares it with your profile)
 mcp/                   the agent connector: server.mjs (stdio MCP server), tools.mjs, playbooks/, README.md
 bin/lookout.mjs        lookout connect / status / start (src/connect.mjs edits the agents' settings files)

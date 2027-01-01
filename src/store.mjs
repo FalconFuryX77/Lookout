@@ -7,12 +7,14 @@ import { setCompanyAliases, companyWords, DESCRIPTORS } from '../public/filters.
 import { detectInText } from './ats.mjs';
 import { EMPLOYER_SOURCES, isCareers, joinPlaces } from './careers.mjs';
 import { bestLink, linkRank } from './root.mjs';
+import { readingLanguage, titleSigns } from '../public/languages.mjs';
 import { enrich, inferCountry, inferType, relevel, extractSalary, extractPay, extractEmails, cleanSalary, requirementLines, readSkills } from './enrich.mjs';
 import { hash, domainOf, canonicalKey, canonicalUrl, honestPrecision } from './util.mjs';
 import { deepAttributes, titleRulesOut, CS_RULES, setCompanyLean, classify } from './taxonomy.mjs';
 import { normalizeFilters, renameFilters, renamed } from '../public/filters.mjs';
 import { openDb, SavedSet } from './db.mjs';
 import { openReadings } from './readings.mjs';
+import { readPosting } from './posting.mjs';
 
 /**
  * Links of roles set aside as not computing work (R-4.2-12), each with the title and company it had, so a role set
@@ -219,6 +221,29 @@ export class Store {
       }
       if (n) console.log(`store: the pay of ${n} roles was read again, from the pay part of the posting only`);
       this.state.payRules = 1; this.dirty = true;
+    }
+    if (this.state.languagesRead !== 1) { // R-4.1-25: what is stored of postings in the other languages, read again with their words
+      let n = 0, paid = 0;
+      // The JavaScript engine makes only so many search patterns fast, the first ones used. Most postings are English, so some
+      // of those are read first: otherwise all English ones are read nearly twice as slowly until the next start.
+      const some = Math.ceil(this.state.jobs.length / 1200); for (let i = 0; i < this.state.jobs.length; i += some) { const j = { ...this.state.jobs[i] }; if (j.description?.length > 1500 && !readingLanguage(j.description)) { deepAttributes(j); readPosting(j); } }
+      for (const j of this.state.jobs) {
+        const text = j.description || '', lang = readingLanguage(text);
+        // "CA$107,000 – CA$165,000" in the text was kept as "$107,000"
+        if (j.salary?.[0] === '$' && /[A-Z]/.test(text[text.indexOf(j.salary) - 1] || '')) { const now = cleanSalary(extractPay(text, { company: j.company, intern: j.type === 'Internship' })?.s || '', j.type); if (now !== j.salary) { j.salary = now; paid++; } }
+        if (!lang && !titleSigns(j.title)) continue;
+        const was = JSON.stringify([j.type, j.level, j.salary, j.skills?.length]);
+        if (j.type === 'Full-time' || !j.type) j.type = inferType(j.title); // by the title's own words
+        if (lang) {
+          j.skills = readSkills(j); j.requirements = requirementLines(text);
+          if (!j.salary) j.salary = cleanSalary(extractPay(text, { company: j.company, intern: j.type === 'Internship' })?.s || '', j.type); // (a pay that is there may be the source's own)
+          j.yearsMin = deepAttributes(j).yearsMin; // the level goes by it
+        }
+        relevel(j); if (JSON.stringify([j.type, j.level, j.salary, j.skills?.length]) !== was) n++;
+      }
+      if (n) console.log(`store: ${n} roles posted in other languages were read again (sort of job, level, skills, pay)`);
+      if (paid) console.log(`store: the pay of ${paid} roles was read again, with the country's letters before the dollar sign`);
+      this.state.languagesRead = 1; this.dirty = true;
     }
     if (this.db) this.readings = this.db.beside = await openReadings(this.dir); // what each posting said when it was last read; closed with the database
     this.relabel({ why: 'load' });

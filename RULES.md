@@ -363,6 +363,7 @@ Reading never uses AI. For each fact it gives stated, not stated (or not read), 
   - found outside required lines, or two different overall figures in required lines: `unsure`;
   - "Experience: Any (new grads ok)" gives 0 and no maximum.
   - Years implied by level (Intern gives 0 to 0, Entry or "new grad" anywhere gives 0 to 1) become a separate `yearsImplied`, shown as "Not stated (an internship)", never used to set aside.
+  - In another language: R-4.1-25.
 - **Missing:** null; "Experience: not stated".
 - **Sees:** "Asks for 5+ years ('5+ years of experience in backend development')." or "Prefers 8+ years ('Ideally 8+ years ...'); not a requirement."
 - **Used in:** years rule (R-4.5-10), level reading, the experience filter, agent search.
@@ -447,7 +448,7 @@ Reading never uses AI. For each fact it gives stated, not stated (or not read), 
 - **Missing:** "Pay: not stated".
 - **Sees:** the pay in its own currency.
 - **Used in:** pay filter, rank `pay` facet, push "Where" line.
-- **Code today:** `src/enrich.mjs` `extractPay` (2026-12-11): the pay section, then any line with a pay word, an amount with its currency and period, or a range with its currency code; perk words within 40 characters before or 20 after drop an amount (an internship's own stipend is pay); long dashes, double hyphens, "and" and "200, 000" keep both figures; a figure the source sent is kept. `cleanSalary`, `src/taxonomy.mjs` `payOf` and the fixed FX rates are unchanged and used only for the pay filter. The role shows the pay as written, in its own currency, or "Pay: Not stated"; stored roles were read again once (`payRules`).
+- **Code today:** `src/enrich.mjs` `extractPay` (2026-12-11): the pay section, then any line with a pay word, an amount with its currency and period, or a range with its currency code; perk words within 40 characters before or 20 after drop an amount (an internship's own stipend is pay); long dashes, double hyphens, "and" and "200, 000" keep both figures; a figure the source sent is kept. `cleanSalary`, `src/taxonomy.mjs` `payOf` and the fixed FX rates are used only for the pay filter (since 2026-12-27 with currencies written as words, R-4.1-25). A dollar sign with a country's letters is that country's dollar (2026-12-29): "CA$", "C$", "A$", "AU$", "NZ$", "S$" at their rates; "MX$", "HK$", "NT$" and "R$" count as no pay, since there is no rate for them. The letters and both figures are kept when pay is taken from the text ("CA$107,000–CA$165,000" was kept as "$107,000"); stored roles were read again once (`languagesRead`). Pay in a currency with no rate is shown as written, only not counted; reais and the codes in `NOT_SHOWN` are not shown at all, as before. The role shows the pay as written, in its own currency, or "Pay: Not stated"; stored roles were read again once (`payRules`).
 - **Status:** **In the app**, except: "Up to X" and "From X" are not yet kept as a maximum and a minimum, and the quote is not stored. Measured on the 28,242 postings: 6,256 roles with pay (6,025 before), 248 readings dropped (most next to a perk), ranges that lost their second figure now keep it.
 - **Measured:** 206 of 6,025 pay readings sit next to a perk word; 201 postings write a range with an em dash or double hyphen and lose the second figure.
 - **Examples:** Mercor: "$1.5K monthly meal stipend" becomes 18k a year. Ramp: "Fertility HRA (up to $10,000 per year)" becomes pay. Anduril intern: "$28 [em dash] $45" gives nothing. Monzo: "£150,000 - £200, 000" gives nothing.
@@ -524,6 +525,57 @@ Reading never uses AI. For each fact it gives stated, not stated (or not read), 
 - **Code today:** `src/careers.mjs` `turnsOf`, `furtherOf`, `one`, `waitsOf`, `turnWords`, `wideWords`; `theirHomes` in `server.mjs`.
 - **Status:** **In the app** since 2026-12-26 (not released).
 
+#### R-4.1-25 Postings in other languages
+- **For:** a posting in German, French, Spanish, Portuguese, Italian, Dutch, Polish, Swedish, Danish, Norwegian or Finnish is read for the same facts as an English one. No AI and no translation service: fixed word lists, on this computer.
+- **Reads:** the title and the posting's text.
+- **Decides:** (2026-12-27)
+  - *Which language.* The short words each language uses most are counted in the first 6,000 characters. A text with 15 or more such words of a language, and more than three for every four English ones, is read in that language; so a job in German under a company story in English is read in German. Anything else is read as English, by the old rules, unchanged. Czech, Slovak, Hungarian, Romanian, Lithuanian, Latvian and Turkish are only recognised (R-4.5-14): there are too few real postings to test a reading on. Other alphabets are not read.
+  - *Sections* (R-4.1-01): the headings of each language ("Dein Profil", "Vos missions", "Se valorará"), and its words for a wish ("von Vorteil", "serait un plus", "een pre", "mile widziane").
+  - *Years* (R-4.1-09): the figure must stand by a word for experience. The company's own age, a contract's length, an age and years of study are not experience. "No experience needed" is 0. "Bac+2 et 5 ans" is 5.
+  - *Degree* (R-4.1-13): the lowest that qualifies. Where training below a degree is an equal choice ("Ausbildung oder Studium", "Bac+2 à Bac+5"), no degree is asked.
+  - *Still a student* (R-4.5-08): "immatrikuliert", "convention de stage", "cursando", "je volgt een opleiding", for an internship, an apprenticeship or a student job, or where it is said plainly.
+  - *Languages asked* (R-4.5-14): the name of a language next to a word for how well it is spoken. "Deutsche Kunden", "le marché français" name none.
+  - *Work mode* (R-4.1-14): "hybrides Arbeiten", "2 jours de télétravail par semaine", "presencial". Hybrid is also taken from the list of what is offered, since that is where most European postings say it; remote and on-site never are.
+  - *Pay* (R-4.1-16): "42.000 € bis 55.000 €", "45 000 € brut par an", "15,70 €/heure". A dot, a space or an apostrophe in thousands is not a decimal point, in English postings too. A bare "$" is not read: it is a peso in one country and a dollar in another. In the pay filter a currency written as a word is that currency ("1200 euros brut/mois", "35 000 kronor", "85'000 Franken", "50,000 pounds"). A name that several currencies share ("kroner", "francs", "pesos"), or a currency there is no rate for (Czech, Hungarian, Romanian, Chilean and others), counts as no pay there, never as dollars; this holds in English postings too.
+  - *Right to work* (R-4.1-12): "gültige Arbeitserlaubnis", "permis de travail". A nationality asked for sets aside as in English; an official security check ("Sicherheitsüberprüfung", "säkerhetsprövning") is only something to check (R-4.5-06), since it is open to more than citizens and is done after the offer.
+  - *Unpaid* (R-4.5-17): "non rémunéré", "onbetaalde stage". A posting that only says nothing about pay is not unpaid.
+  - *Title* (R-4.2-02): its job words are put into the English ones the title rules know ("Mitarbeiter Lagerlogistik" is a warehouse employee, "Ingénieur logiciel" a software engineer), also inside words written together ("Softwareentwickler"). A word that could mean two kinds of work is left alone, and the title is then "not sure". A title gets the answer its English twin gets: an internship or an apprenticeship in IT ("Meewerkstage IT", "APRENDIZ - TI") is computing like "IT Intern", and "KI-Spezialist" is "not sure" like "AI Specialist". Where the English rules have no word for a plain IT job, the other language is still read as one ("IT-Architekt", "IT-Mitarbeiter", "Netzwerkspezialist", "Applicatiebeheerder"). `tests/computing-titles.mjs` holds the everyday computing titles of each language that have to be read, and the ones that stay open. An English title is not touched, unless it is written the way these languages write it ("IT-Support", "Linux-Administrator").
+  - *Level and type* (R-4.1-10, R-4.1-11): "Prácticas", "Tirocinio", "Staż", "Pflichtpraktikum" are internships; "Duales Studium", "Ausbildung", "Apprenti" apprenticeships; "débutant", "Júnior" entry; "Pleno", "Semi Senior", "confirmé" mid; "Sênior" senior; "Direktor", "Directeur" senior+; "Teilzeit" part-time; "CDD", "befristet" contract. The window shows the word the title has.
+- **Missing:** as for each fact: "not stated".
+- **Sees:** the same words as for an English posting, with the posting's own line as the quote, and "The posting is written in German." (R-4.5-14).
+- **Used in:** every rule those facts are used in. Stored roles are read again once after the update.
+- **Code today:** `public/languages.mjs` (which language, headings, wishes, level and type words; copied to the extension by `extension/sync-shared.mjs`), `src/foreign.mjs` (the facts), `src/titles.mjs` (titles); called from `yearsOf`, `workModeOf`, `visaOf`, `readPosting`, `extractPay`, `inferType`, `inferLevel`, `titleLevel` and `classify`; `languagesRead` in `src/store.mjs`.
+- **Status:** **In the app** since 2026-12-27 (not released).
+- **Measured:** on the stored postings of 26 December 2026 (34,194; about 3,100 in these languages: German 1,235, French 1,230, Spanish 252, Portuguese 234, Dutch 211, Swedish 71, Polish 27, Italian 26, Finnish 11, Danish 10, Norwegian 5). Two samples read by hand. The second, 106 postings, was drawn after the rules were written, and these are its first results (right / wrong / missed):
+
+  | Fact | Before | Now |
+  | --- | --- | --- |
+  | Language | 89 / 5 / 11 | 105 / 0 / 0 |
+  | Computing or not | 35 / 2 / 69 | 77 / 1 / 28 |
+  | Years | 0 / 0 / 41 | 32 / 1 / 9 |
+  | Degree | 2 / 1 / 41 | 36 / 7 / 4 |
+  | Still a student | 0 / 0 / 20 | 12 / 1 / 8 |
+  | Pay | 3 / 0 / 12 | 15 / 0 / 0 |
+  | Work mode | 11 / 5 / 31 | 35 / 2 / 10 |
+  | Languages asked | 2 / 5 / 46 | 45 / 2 / 4 |
+
+  "Missed" for computing means "not sure". What that sample showed was then corrected too, so what is true now should be a little better, and has not been measured on a third. Italian, Polish, Danish, Norwegian and Finnish rest on 5 to 27 postings each: read them as untested beyond that. Every English posting was read before and after: of 20,187, about 20,050 are the same to the letter, and every difference was looked at (pay in European figures put right, titles in another language on an English text).
+- **Not done:** grades and backlogs, start dates and programmes for one group (R-4.5-15, 16, 18) are still read in English only. Experience in months ("18 mois") is not read.
+
+#### R-4.1-26 Application forms in other languages
+- **For:** the browser extension knows the questions of a form in the 11 languages of R-4.1-25 as it does in English, and leaves to the person whatever it is not sure of. A wrong answer is worse than none. Fixed word lists, no AI, no translation.
+- **Reads:** the labels, options and buttons of the open form.
+- **Decides:** (2026-12-29)
+  - *Filled* from My details, as saved: names, contact, address, links, work now, years in all, notice, expected pay, right to work, sponsorship, moving, education, skills, how you heard.
+  - *Left to the person:* years with one tool, in one field or in one role; pay per month, hour or day; two things asked at once ("Do you live here and have a permit?"); which kind of permit; whether a named degree is held; somebody else's name, e-mail or phone; where one wants to work.
+  - *Never filled, in any language on any form:* passwords and codes, ID, card and bank numbers; birth date and place, gender, origin, nationality, disability, religion, family; consents and declarations.
+  - *Buttons:* signing in, accepting, deleting and paying are never pressed. A Submit button is known as one ("Bewerbung absenden"), so Ask me first holds. Pressing Next, Submit or Apply by Lookout's own rules still goes by the English words or a known careers system.
+- **English, put right at the same time:** "authorised to work without sponsorship?" was answered No from the sponsorship answer; "How did you hear about this position?" and "salary expectations for this position" got the job title; "Do you need a work authorisation?" was answered Yes; "Country of birth" got the country lived in; "relocation support?" was answered Yes; "Are you living and eligible to work in ...?" was answered Yes. The first three now go by what is asked or are left; the others are left.
+- **Code today:** `extension/vocab-langs.js` (the words), `extension/vocab.js` (the kinds), `extension/autofill.js` `languagesOf`, `classify`, `whoseName`, `btnKind`; `extension/hands.js` `pressId`, `outcome`; `secretElsewhere` in `src/agent.mjs` and `src/applysend.mjs`. Tests: `tests/form-langs.mjs`, `tests/autofill.test.mjs`, `tests/formhands.test.mjs`.
+- **Status:** **In the app** since 2026-12-29 (not released).
+- **Measured:** 651 real public forms, opened on this computer with their scripts taken out and filled with made-up details; nothing was sent. 405 of them ask in these languages (Portuguese 89, French 77, Spanish 45, German 43, Danish 36, Finnish 28, Norwegian 26, Dutch 24, Swedish 21, Italian 13, Polish 3), with 4,779 questions: answers written 1,840 before and 2,219 now, wrong ones 52 before and 3 now (all three are questions put in English, wrong before too); personal, secret or consent questions known as such 234 before and 680 now. 125 of the 405 were not looked at while the words were written; the first result on them: 573 answers before, 7 wrong; 619 now, none found wrong, one that asks two things and gets one. Every answer was judged by eye. Polish is close to untested; European Portuguese forms were in English. The Danish and Italian forms were almost all seen while the words were written, so their figures are the kinder ones. On 246 forms in English from these countries, and on English questions elsewhere, every change was looked at: apart from the kinds above, they are consents now known as such and a few questions that now get their right answer.
+- **Not done:** answers are not translated and written answers are still in English (the next piece). Czech, Slovak, Hungarian, Romanian and other languages are not read on forms.
+
 ### 4.2 What a role is
 
 One decision gives the kind of work, and every kind is either computing or not, so a role can never again be "Sales" and computing at once. Computing has three answers: yes, no, unsure. Only rules that read the title may answer no (ruling E).
@@ -543,14 +595,14 @@ One decision gives the kind of work, and every kind is either computing or not, 
 
 #### R-4.2-02 Cleaning the title
 - **For:** titles in any language and format read the same.
-- **Decides:** lower-case, strip accents; remove gender tags ("(m/w/d)", "H/F", "(all genders)"), contract tags, requisition codes in brackets; translate job nouns (ingénieur, ingeniero, Ingenieur to engineer; développeur, desarrollador, Entwickler, ontwikkelaar to developer; logiciel to software; données to data; sécurité to security; informatique to IT; stagiaire, Praktikant, Werkstudent, estágio, alternance to intern; analista to analyst; IA to AI); expand sr, jr, eng, engr, dev, swe, sde. Then cut the title at a comma, " - ", "|", ":", "/", a bracket, " for ", " at ". The **primary part** is the first part with a job noun; the rest is the **qualifier**.
+- **Decides:** lower-case, strip accents; remove gender tags ("(m/w/d)", "H/F", "(all genders)"), contract tags, requisition codes in brackets; put a title in another language into English job words (R-4.1-25); expand sr, jr, eng, engr, dev, swe, sde. Then cut the title at a comma, " - ", "|", ":", "/", a bracket, " for ", " at ". The **primary part** is the first part with a job noun; the rest is the **qualifier**.
 - **Missing:** no title: Other, unsure.
 - **Used in:** every rule below. Decides nothing by itself.
 - **Reads:** the raw title.
 - **Sees:** nothing directly.
 - **Measured:** not measured on its own; part of the computing proposal, judged as a whole on the samples in R-4.2-11.
 - **Code today:** none (titles are searched as a bag of words).
-- **Status:** **In the app** (2026-12-11: `src/kind.mjs` `cleanTitle`).
+- **Status:** **In the app** (2026-12-11: `src/kind.mjs` `cleanTitle`; 2026-12-27: `englishTitle` in `src/titles.mjs`, 11 languages).
 - **Examples:** "GE Vernova - Project Engineer Intern" reads "project engineer intern".
 
 #### R-4.2-03 Another profession (Rule A)
@@ -567,6 +619,7 @@ One decision gives the kind of work, and every kind is either computing or not, 
 #### R-4.2-04 A computing job noun (Rule B)
 - **For:** titles that name computing work are computing, with the most specific kind.
 - **Decides:** phrase lists per kind in the primary part, for example machine learning / ML / AI engineer, applied scientist, computer vision; data scientist; data engineer, database administrator, analytics engineer; data analyst, BI analyst; security engineer / analyst, penetration testing, SOC analyst; DevOps, SRE, cloud / platform / infrastructure engineer; QA engineer, SDET; iOS, Android, mobile developer; front-end, back-end, full stack; embedded, firmware, kernel, device drivers; RTL, ASIC, FPGA, VLSI, design verification, physical design (Chip Design); robotics engineer, autonomy, perception, motion planning, SLAM; quant developer / researcher / trader, quantitative developer / engineer / analyst (not "quantitative consumer research"); IT support, help desk, system administrator, network engineer, data center technician; SAP, ABAP, Salesforce developer, Dynamics 365, ERP / CRM / IT business analyst, implementation consultant; sales engineer, solutions engineer, customer engineer, forward deployed, developer advocate (through Rule F); technical program / product manager; software, developer, programmer, member of technical staff, founding engineer, engineering manager, CTO, tech lead, software architect, game programmer, compiler, blockchain, RPA. Then a generic Software Engineering title is refined by a specific word anywhere in it (AI, ML, LLM to AI / ML; security to Security; data platform to Data Engineering; infrastructure, cloud, SRE to DevOps / Cloud; iOS, Android to Mobile; front end, web, UI to Frontend; back end, API to Backend; embedded, firmware; test, QA). Exceptions: a physical domain (Rule C) in the same primary part beats a weak computing noun (support / test / systems engineer) unless a strong word is there (software, developer, programmer, data, cloud, ML, AI, firmware, embedded, DevOps, cyber, web, front / back end, full stack, IT, RTL, FPGA, ASIC, verification, help desk, network); robotics with mechanical, electrical, technician, operator, service, maintenance or coach is not computing.
+- **Plain IT jobs (2026-12-29):** "IT Architect", "IT Apprentice", "IT Trainee", "IT Working Student", "IT Internship" and "Intern, IT" are IT & Support, computing, when no other rule names the work more closely ("IT Internship - AI Engineer" stays AI / ML). They were "not sure".
 - **Sees:** "The title names computing work."
 - **Missing:** does not fire; later rules decide.
 - **Used in:** kind on the card, computing scope, kinds filter, the person's kinds ordering.
@@ -991,7 +1044,7 @@ Settled by rulings C, D and H. These rules compare stated posting facts with sta
 #### R-4.5-06 Citizenship and security clearance
 - **For:** roles only citizens of a country (or people who can hold its clearance) may take.
 - **Reads:** visa reading including the title and location field.
-- **Decides:** set aside when the posting requires citizenship of X, "U.S. person" status with a requirement word, or a clearance held or obtainable (US Confidential, Secret, Top Secret, TS/SCI, Q, L, polygraph, "clearance eligible"; UK SC or DV; Australia Baseline, NV1, NV2; Canada Reliability or Secret), and the person's citizenship does not include X. If citizenship is empty, the country lived in stands in, and the words say so (D11). Close call for the person: US Public Trust, ITAR or export-control mention without a requirement word, or a clearance stated as preferred. Never fires on "No clearance required", "Secret Management", "secrets", "Citizen Developer", BPSS or a background check. Merges the old `clearance` deal-breaker; no deal-breaker needed.
+- **Decides:** set aside when the posting requires citizenship of X, "U.S. person" status with a requirement word, or a clearance held or obtainable (US Confidential, Secret, Top Secret, TS/SCI, Q, L, polygraph, "clearance eligible"; UK SC or DV; Australia Baseline, NV1, NV2; Canada Reliability or Secret), and the person's citizenship does not include X. If citizenship is empty, the country lived in stands in, and the words say so (D11). Close call for the person: US Public Trust, ITAR or export-control mention without a requirement word, a clearance stated as preferred, or an official security check in a posting in another language (R-4.1-25). Never fires on "No clearance required", "Secret Management", "secrets", "Citizen Developer", BPSS or a background check. Merges the old `clearance` deal-breaker; no deal-breaker needed.
 - **Missing:** no country and no citizenship: no verdict; banner.
 - **Sees:** "Needs US citizenship or a US security clearance: 'Top Secret Clearance'. Your profile says you live in India and names no citizenship: add it in Profile if you are a US citizen." Check line: "It mentions ITAR export control, which usually means US persons only."
 - **Used in:** as R-4.5-04.
@@ -1087,7 +1140,7 @@ Settled by rulings C, D and H. These rules compare stated posting facts with sta
 - **Sees:** "Asks for Dutch speakers; your profile lists English, Hindi." / "The posting is written in German."
 - **Used in:** For you, alerts.
 - **Code today:** none.
-- **Status:** **In the app** (2026-12-11, D15: `languagesOf`, `postingLanguage`).
+- **Status:** **In the app** (2026-12-11, D15: `languagesOf`, `postingLanguage`; 2026-12-27: read in 11 languages, R-4.1-25; Czech, Slovak, Hungarian, Romanian, Lithuanian, Latvian and Turkish postings are recognised as written in them).
 - **Measured:** 104 titles name a language; in text 469 require one (75 in the title), 169 only "a plus"; 265 postings are written in German or French.
 - **Examples:** "Dutch speaking Support Specialist", "Native Finnish Speakers for AI Training": shown to everyone today.
 

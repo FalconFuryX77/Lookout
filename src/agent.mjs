@@ -31,7 +31,7 @@ import { workPlaces } from './countries.mjs';
 const SUGGESTIONS = ['apply', 'consider', 'stretch', 'skip'];
 import { orderKey, compareKeys, OUTCOME_WORD } from '../public/outcome.mjs';
 import { fieldRecord, cleanUrl, jobKey, looksSecret } from '../extension/records.js';
-import { KINDS } from '../extension/vocab.js';
+import { KINDS, secretElsewhere } from '../extension/vocab.js';
 import { lookoutCommand } from './connect.mjs';
 
 // Apply for me sends only for a role that fits by the rules (RULES.md D1: no match minimum any more)
@@ -364,7 +364,7 @@ export function agentApi(d) {
       url: cleanUrl(str(pg?.url, 1200) || url), at: Date.now(), firstAt: Date.now(),
       fields: (Array.isArray(pg?.fields) ? pg.fields : []).slice(0, 200).map(f => {
         const label = str(f?.label, 200); const kind = KIND_KEYS.has(f?.kind) ? f.kind : 'other';
-        const secret = SENSITIVE_LABEL.test(label) || looksSecret(f?.value);
+        const secret = SENSITIVE_LABEL.test(label) || secretElsewhere(label) || looksSecret(f?.value);
         const rec = fieldRecord({ label, kind, required: !!f?.required, filledByLookout: f?.filled_by === 'agent', value: f?.value ?? '', recorded: !secret });
         return { ...rec, by: ['agent', 'person'].includes(f?.filled_by) ? f.filled_by : rec.value ? 'unknown' : 'empty' };
       }) }));

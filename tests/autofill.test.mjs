@@ -14,7 +14,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { recorder, openBrowser, sleep, APP } from './lib.mjs';
 import { formAgent } from '../extension/autofill.js';
-import { KINDS, STORABLE, FORM_VOCAB } from '../extension/vocab.js';
+import { KINDS, STORABLE, FORM_VOCAB, secretElsewhere, isCvBox } from '../extension/vocab.js';
+import { FORMS, questions, wrong } from './form-langs.mjs';
+import { COUNTRY_NAMES } from '../public/countries.mjs';
 import { cleanDetails, cleanUrl, jobKey, upsertApplication, fieldRecord, appText, appJson, rememberOffers, looksSecret, fromProfile, withProfile, followProfile } from '../extension/records.js';
 
 const { check, note, done } = recorder('Extension: Fill this form (headless browser, made-up forms)');
@@ -397,6 +399,43 @@ const PLACE_Q = [
 const askPage = list => `<h1>Apply</h1><form>${list.map(([label, o], i) => `<div><label for="t${i}">${label.replace(/"/g, '&quot;')}</label><select id="t${i}"><option value="">Select...</option>${(o || YN).map((x, k) => `<option value="${k + 100}">${x}</option>`).join('')}</select></div>`).join('')}<button type="submit">Submit application</button></form>`;
 FIX.where = page('Apply', askPage(PLACE_Q.map(q => [q[0], q[3]])));
 FIX.traps = page('Apply', `<h1>Apply</h1><form>${TRAP_LIST.map(([label, , o], i) => `<div><label for="t${i}">${label.replace(/"/g, '&quot;')}</label>${o ? `<select id="t${i}"><option value="">Select...</option>${o.map((x, k) => `<option value="${k + 100}">${x}</option>`).join('')}</select>` : `<input id="t${i}">`}</div>`).join('')}<button type="submit">Submit application</button></form>`);
+// forms in the other languages: the page itself says it is English, as many careers systems do
+const ask = (q, i, yes, no) => q.type === 'yesno' ? `<fieldset><legend>${q.label}</legend><label><input type="radio" name="q${i}" value="1">${yes}</label><label><input type="radio" name="q${i}" value="2">${no}</label></fieldset>`
+  : q.type === 'tick' ? `<label><input type="checkbox" name="q${i}"> ${q.label}</label>` : `<label for="q${i}">${q.label}</label><input id="q${i}" name="q${i}">`;
+for (const code of Object.keys(FORMS)) FIX[`lang-${code}`] = page('Apply', `<h1>Apply</h1><form>${questions(code).map((q, i) => ask(q, i, FORMS[code][0], FORMS[code][1])).join('')}</form>`);
+const boxes = (...labels) => page('Apply', `<h1>Apply</h1><form>${labels.map((l, i) => ask({ label: l }, i)).join('')}</form>`);
+const NAMES = { 'names-fr': ['Prénom', 'Nom', 'Adresse e-mail'], 'names-fr2': ['Nom', 'Prénom', 'Nom de famille légal', 'Adresse e-mail'], 'names-de': ['Name', 'Telefonnummer', 'Wohnort'], 'names-de2': ['Vorname', 'Name', 'Telefonnummer'], 'names-es': ['Nombre', 'Correo electrónico'], 'names-pt': ['Nome próprio', 'Apelido', 'Telefone'], 'names-nl': ['Voornaam', 'Naam', 'Telefoonnummer'] };
+for (const [k, l] of Object.entries(NAMES)) FIX[k] = boxes(...l);
+FIX['lang-choices'] = page('Apply', `<h1>Apply</h1><form>
+<label for="v">Vorname</label><input id="v">
+<label for="y">Wie viele Jahre Berufserfahrung haben Sie?</label><select id="y"><option value="0">Bitte wählen</option><option>weniger als 1 Jahr</option><option>1-2 Jahre</option><option>3-5 Jahre</option><option>mehr als 5 Jahre</option></select>
+<label for="l">Land</label><select id="l"><option value="0">Bitte auswählen</option><option>Deutschland</option><option>Indien</option><option>Österreich</option></select>
+<label for="d">Höchster Bildungsabschluss</label><select id="d"><option value="0">Bitte wählen</option><option>Ausbildung</option><option>Bachelor</option><option>Master</option><option>Promotion</option></select>
+<div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title">Besitzen Sie eine Arbeitserlaubnis für Deutschland?</label><div><button type="button" onclick="window.__yn = 'Ja'">Ja</button><button type="button" onclick="window.__yn = 'Nein'">Nein</button></div></div>
+<fieldset><legend>Bisherige Berufserfahrung als Schichtleiter</legend><label><input type="radio" name="s" value="1">1-2 Jahre</label><label><input type="radio" name="s" value="2">3-5 Jahre</label></fieldset></form>`);
+FIX['lang-human'] = page('Einen Moment', '<h1>Bitte bestätigen Sie, dass Sie ein Mensch sind</h1><p>Das dauert nur einen Augenblick.</p>');
+// Work permission asked in another language: for the country it names, else the job's own (here Germany); one that cannot
+// be told is left ('' below). [question, person A, person B] as in PLACE_Q: y and n are that form's own yes and no
+const PLACE_ABROAD = {
+  de: [['Besitzen Sie eine gültige Arbeitserlaubnis?', 'y', 'n'], ['Besitzen Sie eine Arbeitserlaubnis für die Schweiz?', '', 'n'], ['Benötigen Sie Visumsponsoring, um in den USA zu arbeiten?', 'y', 'y'], ['Besitzen Sie eine Arbeitserlaubnis für das oben ausgewählte Land?', '', ''], ['Sind Sie berechtigt, in Bayern zu arbeiten?', '', ''], ['Sind Sie berechtigt, in Indien zu arbeiten?', 'y', 'y'], ['Besitzen Sie eine Arbeitserlaubnis für Ihr Wohnsitzland?', '', ''], ['Besitzen Sie eine Arbeitserlaubnis außerhalb der EU?', '', ''], ['Benötigen Sie Sponsoring (z. B. für die USA)?', '', ''], ['Falls ja, besitzen Sie eine Arbeitserlaubnis?', '', ''], ['Besitzen Sie eine Arbeitserlaubnis für diese Position in Vollzeit?', 'y', 'n']],
+  fr: [['Êtes-vous autorisé à travailler aux États-Unis ?', 'n', 'n'], ['Avez-vous besoin d’un parrainage pour travailler en Allemagne ?', 'n', 'y'], ['Êtes-vous autorisé à travailler au Québec ?', '', ''], ['Êtes-vous autorisé à travailler dans votre pays de résidence ?', '', ''], ['Êtes-vous autorisé à travailler dans l’UE ?', '', 'n']],
+  es: [['¿Tienes permiso de trabajo en Alemania?', 'y', 'n'], ['¿Tienes permiso de trabajo en CDMX?', '', ''], ['¿Tienes permiso de trabajo en un país fuera de la UE?', '', ''], ['¿Necesitas patrocinio de visa para trabajar en los Estados Unidos?', 'y', 'y'], ['¿Cuentas con permiso de residencia y permiso de trabajo en España?', '', 'n']],
+  pt: [['Você está autorizado a trabalhar na Índia?', 'y', 'y'], ['Você está legalmente autorizado a trabalhar no país selecionado?', '', ''], ['Você está autorizado a trabalhar no Brasil?', '', 'n']],
+  it: [['Sei autorizzato a lavorare negli Stati Uniti?', 'n', 'n'], ['Sei autorizzato a lavorare in Germania?', 'y', 'n'], ['Sei autorizzato a lavorare in Lombardia?', '', '']],
+  nl: [['Heb je een geldige werkvergunning voor Duitsland?', 'y', 'n'], ['Heb je een geldige werkvergunning voor Nederland?', '', 'n'], ['Heb je een geldige werkvergunning voor Vlaanderen?', '', '']],
+  pl: [['Czy posiadasz pozwolenie na pracę w Niemczech?', 'y', 'n'], ['Czy posiadasz pozwolenie na pracę w Czechach?', '', 'n'], ['Czy posiadasz pozwolenie na pracę w Krakowie?', '', '']],
+  sv: [['Har du arbetstillstånd i Indien?', 'y', 'y'], ['Har du arbetstillstånd i Skåne?', '', ''], ['Har du arbetstillstånd i landet där du är bosatt?', '', '']],
+  da: [['Har du arbejdstilladelse i Tyskland?', 'y', 'n'], ['Har du arbejdstilladelse uden for EU?', '', '']],
+  no: [['Har du arbeidstillatelse i Canada?', 'n', 'n'], ['Har du arbeidstillatelse i Norge?', '', 'n']],
+  fi: [['Onko sinulla työlupa Saksassa?', 'y', 'n'], ['Onko sinulla työlupa Tampereella?', '', ''], ['Onko sinulla työlupa?', 'y', 'n']],
+};
+for (const [code, list] of Object.entries(PLACE_ABROAD)) FIX[`where-${code}`] = page('Apply', `<h1>Apply</h1><form>${list.map(([label], i) => ask({ type: 'yesno', label }, i, FORMS[code][0], FORMS[code][1])).join('')}</form>`);
+FIX['where-more'] = page('Apply', `<h1>Apply</h1><form><label for="v">Vorname</label><input id="v"><label for="a">Besitzen Sie eine Arbeitserlaubnis für Deutschland?</label><select id="a"><option value="">Bitte wählen</option><option>Ja, als EU-Bürger</option><option>Ja, mit einem Visum</option><option>Nein</option></select>
+<label for="b">Besitzen Sie eine gültige Arbeitserlaubnis?</label><select id="b"><option value="">Bitte wählen</option><option>Ja</option><option>Ja, mit einem Visum</option><option>Nein</option></select></form>`);
+// English questions that were answered wrongly on real forms, and what must stand in them now
+const EN = [['yesno', 'Are you legally authorized to work in Sweden without requiring employer sponsorship now or in the future?', ''], ['yesno', 'Do you need a work authorization to work in France?', ''], ['yesno', 'Will you require relocation support?', ''], ['yesno', 'If offered this position, would you be able to fill it without relocation assistance?', ''], ['yesno', 'Are you currently living and eligible to work in the Netherlands?', ''],
+  ['text', 'Country of birth', ''], ['text', 'How did you hear about this position?', ME.howHeard], ['text', 'What are your salary expectations for this position?', ME.expectedSalary], ['text', 'Current position', ME.currentTitle], ['yesno', 'Are you legally authorized to work in the country where this role is based?', 'Yes'], ['yesno', 'Will you now or in the future require visa sponsorship?', 'No'], ['yesno', 'Are you willing to relocate for this position?', 'Yes']];
+FIX['en-traps'] = page('Apply', `<h1>Apply</h1><form>${EN.map(([type, label], i) => ask({ type, label }, i, 'Yes', 'No')).join('')}</form>`);
 FIX.website = page('Apply', '<h1>Apply</h1><form><label for="a">First name</label><input id="a"><label for="web">Website</label><input id="web"><label for="gh">GitHub</label><input id="gh"><button type="submit">Submit application</button></form>');
 FIX.phones = page('Apply', '<h1>Apply</h1><form><label for="a">First name</label><input id="a"><label for="cc">Phone country code</label><input id="cc"><label for="ph">Phone number</label><input id="ph"><button type="submit">Submit application</button></form>');
 FIX['auto-post'] = page('Software Engineer at Acme', '<h1>Software Engineer</h1><p>You will build services in Python and SQL.</p><p><a href="/f/auto-gh">Apply for this job</a></p><p><a href="/f/other">Other jobs at Acme</a></p>');
@@ -654,6 +693,32 @@ try {
     check('...with nothing saved nothing is answered, not even from the Yes and No kept by an older version', (await read()).every(x => !x) && by(none, 'Are you legally authorized to work in Germany').status === 'missing');
     await open('/f/where'); await agent('fill', { values: { country: 'India', ...people.B }, role: { countries: ['India', 'United States'] } }); const two = await read();
     check('...a job in two countries with different answers is left, and one the person may not work in at all is answered', two[6] === '' && two[7] === '' && two[0] === 'No', JSON.stringify(two.slice(0, 9))); }
+  // ---- the other languages: 11 forms, their ordinary questions and the traps real forms set
+  // ... for somebody who may work everywhere, and for somebody who needs a sponsor outside India
+  const ALL = COUNTRY_NAMES.join(', '); const AT = { de: 'Germany', fr: 'France', es: 'Spain', pt: 'Brazil', it: 'Italy', nl: 'Netherlands', pl: 'Poland', sv: 'Sweden', da: 'Denmark', no: 'Norway', fi: 'Finland' };
+  for (const code of Object.keys(FORMS)) for (const may of [true, false]) {
+    await open(`/f/lang-${code}`); const r = await agent('fill', { values: { ...VALUES, noticePeriod: '30 days', relocate: 'Yes', ...(may ? { workCountries: ALL, sponsorCountries: '' } : { workCountries: 'India', sponsorCountries: 'Every other country' }) }, role: { countries: [AT[code]] } }); const qs = questions(code); const [yes, no] = FORMS[code];
+    // somebody who may work there is asked about a visa or a permit, not about a sponsor: theirs to answer, as in English
+    const visa = q => may && q.want === 'sponsorship' && !/spons|patroc|parrain/i.test(q.label);
+    const bad = qs.map((q, i) => { const f = r.fields[i]; if (!f) return `${q.label}: not read`; const w = visa(q) ? (f.status === 'needs' ? '' : `${q.label}: ${f.status} "${f.value}"`) : wrong(q, f); return w || (q.type === 'yesno' && f.status === 'filled' && f.value !== (q.want === 'relocate' || (q.want === 'sponsorship') !== may ? yes : no) ? `${q.label}: "${f.value}"` : ''); }).filter(Boolean);
+    check(`a form in another language (${code}): ${qs.length} questions, each filled right or left to the person${may ? '' : ', for somebody who needs a sponsor there'}`, r.fields.length === qs.length && !bad.length, bad.slice(0, 6).join(' / '));
+  }
+  { const people = { A: { workCountries: 'India, Germany', sponsorCountries: 'United States, Canada' }, B: { workCountries: 'India', sponsorCountries: 'Every other country' } };
+    for (const [code, list] of Object.entries(PLACE_ABROAD)) { const bad = []; const [yes, no] = FORMS[code];
+      for (const [n, who] of Object.keys(people).entries()) { await open(`/f/where-${code}`); const r = await agent('fill', { values: { country: 'India', ...people[who] }, role: { countries: ['Germany'] } });
+        list.forEach((q, i) => { const f = r.fields[i]; const got = f?.status === 'filled' ? f.value : ''; const want = { y: yes, n: no }[q[n + 1]] || ''; if (got !== want) bad.push(`${q[0]} (${who}) -> "${got}", not "${want}" (${f?.kind}/${f?.status} ${f?.say || ''})`); }); }
+      check(`work permission asked in another language (${code}): the country it names, else the job's own; one that cannot be told is left`, !bad.length, bad.join(' / ')); }
+    await open('/f/where-more'); await agent('fill', { values: { country: 'India', ...people.A }, role: { countries: ['Germany'] } }); const got = [await val('#a'), await val('#b')].join('|');
+    check('a yes in another language that says more ("Ja, mit einem Visum") is never picked; the bare "Ja" is', got === '|Ja', got); }
+  { const held = async k => { await open(`/f/${k}`); await agent('fill', { values: { ...VALUES } }); return Promise.all(NAMES[k].map((_, i) => val(`#q${i}`))); }; const both = `${ME.firstName} ${ME.lastName}`; const got = {}; for (const k of Object.keys(NAMES)) got[k] = (await held(k)).slice(0, 3).join('|');
+    check('a box that says only "Name", "Nom" or "Apelido": the last name beside a first name, the first name beside a last name, both when it stands alone', got['names-fr'] === `${ME.firstName}|${ME.lastName}|${ME.email}` && got['names-fr2'] === `${ME.lastName}|${ME.firstName}|${ME.lastName}` && got['names-de'].startsWith(`${both}|`) && got['names-de2'].startsWith(`${ME.firstName}|${ME.lastName}|`) && got['names-es'] === `${both}|${ME.email}` && got['names-pt'].startsWith(`${ME.firstName}|${ME.lastName}|`) && got['names-nl'].startsWith(`${ME.firstName}|${ME.lastName}|`), JSON.stringify(got)); }
+  { await open('/f/lang-choices'); await agent('fill', { values: { ...VALUES, yearsExp: '3', workCountries: 'Germany' } }); const got = [await val('#y'), await val('#l'), await val('#d'), await br.js('return window.__yn;')].join('|');
+    check('choices in another language: the range the years fall in, the country by its own name there, the degree; "Bitte wählen" is no answer; the Ja button; years in one role are left', got === '3-5 Jahre|Indien|Bachelor|Ja' && await br.js(`return !document.querySelector('[name=s]:checked');`), got); }
+  { await open('/f/lang-human'); const g = await agent('scan'); check('a "prove you are human" page in another language is a check for you', g.gates.some(x => x.kind === 'check'), JSON.stringify(g.gates)); }
+  { await open('/f/en-traps'); const r = await agent('fill', { values: { ...VALUES, relocate: 'Yes' } }); const bad = EN.map(([, label, want], i) => (r.fields[i]?.status === 'filled' ? r.fields[i].value : '') === want ? '' : `${label}: "${r.fields[i]?.value}"`).filter(Boolean);
+    check('English: "authorised without sponsorship", "do you need a permit", relocation support and "do you live there and" are left to the person; "this position" is not your job title', r.fields.length === EN.length && !bad.length, bad.join(' / ')); }
+  check('what is secret in another language is known before anything is kept: ID numbers, bank details, passwords; a name is not', ['CPF', 'DNI / NIE', 'Codice fiscale', 'PESEL', 'Personnummer', 'Numéro de sécurité sociale', 'Passwort', 'Rekeningnummer'].every(secretElsewhere) && !['Vorname', 'Apellidos', 'Código postal', 'Puhelinnumero', 'First name'].some(secretElsewhere));
+  check('the résumé box is known in another language; the cover letter box is not one', ['Lebenslauf hochladen', 'Currículum', 'Životopis / CV', 'Ansioluettelo', 'Resume/CV'].every(isCvBox) && !['Anschreiben', 'Lettre de motivation', 'Cover Letter'].some(isCvBox));
   await open('/f/login');
   const g1 = await agent('scan'); const g1f = await agent('fill', { values: VALUES });
   check('sign-in page: recognised; nothing filled, not even the email', g1.gates.some(g => g.kind === 'signin') && g1f.refused && await val('#u') === '' && !g1f.fields.some(f => f.status === 'filled'));
