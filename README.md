@@ -98,11 +98,15 @@ Lookout only scans while it's running, so keep the computer awake if you want ar
 
 1. Install **ntfy** (free on [Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy) and [iOS](https://apps.apple.com/app/ntfy/id1625396347)). Subscribe to a long, hard-to-guess topic name.
 2. In Lookout, open **Settings → Phone alerts**, enter the same topic, and press **Send test push**.
-3. That's it: with **Only tell me about roles that fit my profile** on (Settings → AI, on at first), the roles that fit reach your phone, as chosen in **Settings → How roles are chosen** (see [For you and How roles are chosen](#for-you-and-how-roles-are-chosen)). Each alert records why it was sent.
+3. In **Settings → Profile**, set the country you live in. Without it Lookout cannot tell where you may work, and sends no alerts for roles that fit.
 
-**Bells.** With that switch off, alerts come from saved views instead, as before: click the **bell** next to a view and choose **My phone**. While the switch is on the bells are not used at all (a bell neither narrows nor sends).
+**What alerts you.** A new role that clearly fits your profile, in a country where you may work; one that a rule of yours says to alert on; and a new match of any saved view whose **bell** is on. Close calls never alert. **Settings → How roles are chosen** decides what fits (see [For you and How roles are chosen](#for-you-and-how-roles-are-chosen)), and each alert records why it was sent.
 
-**Sending a view to someone else** (with that switch off). Each view has its own alert destination. Click its bell and pick **A separate channel**, then enter either a topic name (`lookout-aisha-7fk2`, on your ntfy server) or a full address (`https://ntfy.sh/lookout-aisha-7fk2`). That person subscribes to the same name in their ntfy app. One view per friend means each of them only hears about roles that fit them. A role that matches several views is sent once per channel. Quiet hours only mute your own phone.
+**Bells.** Click the bell next to a saved view and choose **My phone**. A role that your profile's rules set aside is not sent by a bell either, except that a view naming a country in its filters also sends that country's roles.
+
+**When.** At most one alert with sound an hour and three a day; the rest come in one roundup at 7 pm. Change the number (0 means no limit) and set quiet hours in **Settings → When to alert**.
+
+**Sending a view to someone else.** Each view has its own alert destination. Click its bell and pick **A separate channel**, then enter either a topic name (`lookout-aisha-7fk2`, on your ntfy server) or a full address (`https://ntfy.sh/lookout-aisha-7fk2`). That person subscribes to the same name in their ntfy app. The view still follows your own profile's rules. To send somebody the roles that fit them, give them a profile of their own in Lookout, with its own topic. A role that matches several views is sent once per channel. Quiet hours only mute your own phone.
 
 ### LinkedIn
 
@@ -446,7 +450,7 @@ npm start                     # run the scanner + UI on http://127.0.0.1:4173
 | The window stays on "Starting Lookout…" or shows an error | Check `lookout-desktop.log` next to `Lookout.exe` (at 2 MB it is set aside as `lookout-desktop.log.1`). The usual causes are a missing `runtime` folder or port 4173 in use. |
 | "Node.js was not found" | The `runtime` folder that comes with Lookout is missing. Unzip the download again, keeping every folder, or install Node.js 22.13 or newer. |
 | Port 4173 is already in use | Another Lookout is probably running (check the tray). The app reuses it. Otherwise set `PORT`. |
-| No phone alerts | Send a test push from Settings. Check quiet hours aren't active. With smart alerts on, only roles that fit (How roles are chosen) are sent; with them off, check the view's bell is on. |
+| No phone alerts | Send a test from **Settings → Phone alerts**, check that quiet hours aren't active, and that your profile names the country you live in. For a saved view, check that its bell is on. **Settings → Recent alerts** shows what was sent, held or left out. |
 | A role is classified wrongly | The rules are in `src/taxonomy.mjs`. Exclude it with a keyword, or hide the company. |
 
 ## Browser extension
