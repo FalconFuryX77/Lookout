@@ -23,7 +23,8 @@
 // package whose form was read (src/agent.mjs, public/app.js).
 import crypto from 'node:crypto';
 import { ACTIVE, PERSON_PART } from './applysend.mjs';
-import { AgentError } from './agent.mjs';
+import { AgentError, workPermission } from './agent.mjs';
+import { roleCountries } from './fit.mjs';
 import { applyPrompt } from './rolerun.mjs';
 import { cleanDetails, looksSecret } from '../extension/records.js';
 import { scrub } from './fit.mjs';
@@ -36,6 +37,7 @@ export const ANSWER_RULES = [
   'A box for a website, portfolio or personal site, required or not: links.website from get_contact_details (their own site, or their GitHub address when they have none).',
   'Write free-text answers in the person\'s voice, from real facts only, short and plain.',
   'For an optional question about gender, ethnicity, race, disability, veteran status, sexual orientation, religion or similar, choose the option that declines to answer (for example "Prefer not to say", "Decline to self-identify", "I don\'t wish to answer"). If there is no such option, leave it empty.',
+  'Right to work and visa sponsorship: only from workPermission below, for the country the question asks about (its howToAnswer says how).',
   'Never invent a fact: right to work, visa or sponsorship, salary, notice period, dates, security clearances, degrees, grades, years of experience. If the sources do not say it, it is not known.',
   'An optional question you cannot answer truthfully: leave it empty. A required one: fill everything else, then form_finish with result "needs", naming that question.',
   'Never type into a password or code box, never tick an agreement or consent, never press sign-in, sign-up or bot-check buttons: the extension refuses them and the person does them.',
@@ -169,7 +171,7 @@ export function formHandsService(d) {
       if (o.apId && session.apId === o.apId) { session.tabId = o.tabId; session.bound = o.tabId !== undefined && o.tabId !== null; flush(); return { agent: true, session: extView(), already: true }; }
       return { agent: false, why: `Your agent is already filling another form (${session.title || session.host}). One form at a time.`, busy: true };
     }
-    const s = { id: rid(), pid: op.id, startedAt: iso(), state: 'starting', details: cleanDetails(o.details || {}).values, ...o, host: hostOf(o.url) };
+    const s = { id: rid(), pid: op.id, startedAt: iso(), state: 'starting', ...o, details: cleanDetails(o.details || {}).values, host: hostOf(o.url) };
     s.bound = s.tabId !== undefined && s.tabId !== null;
     s.cv = await cvFor(op, s);
     const why = launch(s);
@@ -286,10 +288,11 @@ export function formHandsService(d) {
     const src = await d.cvSource?.get(op.id).catch(() => null);
     return { notice: PAGE_NOTICE,
       form: { title: s.title || 'not stated', company: s.company || 'not stated', address: s.url, from: s.source === 'apply' ? 'an application in Lookout\'s Approvals' : s.source === 'panel' ? 'the person pressed "Have my agent fill this" in the extension' : 'you opened it with form_open', mayPressSubmit: m.ok, submit: m.ok ? 'Apply for me: when every required question is answered truthfully, press Submit (form_press), wait, read, and finish with "sent".' : m.why },
-      role: j ? { id: j.id, title: j.title, company: j.company, place: j.location || 'not stated', posting: String(j.description || '').slice(0, 8000) } : null,
+      role: j ? { id: j.id, title: j.title, company: j.company, place: j.location || 'not stated', countries: roleCountries(j), posting: String(j.description || '').slice(0, 8000) } : null,
       package: pkg ? { answers: pkg.answers, coverLetter: pkg.coverLetter || '', note: 'Prepared earlier by an agent, from the posting: use an answer only where the form asks the same question.' } : null,
       cvFile: s.cv ? `${s.cv.name} (form_attach_cv puts it in the CV box)` : 'none: leave a CV file box for the person',
       cvText: src?.text ? (d.S.settings.agentContact === false ? scrub(src.text, op.profile || {}) : String(src.text)).slice(0, 12000) : 'No résumé text kept: use get_profile.',
+      workPermission: workPermission(op.profile || {}),
       savedAnswers: s.details || {}, savedAnswersNote: 'The person\'s own saved answers in the browser extension (My details).',
       alsoCall: ['get_profile', 'get_contact_details'], rules: ANSWER_RULES };
   };

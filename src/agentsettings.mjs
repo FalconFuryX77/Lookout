@@ -35,7 +35,7 @@ const personOnly = name => PERSON_ONLY.find(g => g.names.some(n => n.toLowerCase
 export const refusal = g => `Refused: ${g.said} can only be changed by the person, at the computer running Lookout (Settings). ${WHY}`;
 
 // profile fields an agent may change (contact details are the person's)
-const PROFILE_FIELDS = ['headline', 'skills', 'yearsExp', 'degree', 'gradYear', 'country', 'mayWorkIn', 'citizenship', 'languages', 'education', 'experience', 'projects', 'pitch',
+const PROFILE_FIELDS = ['headline', 'skills', 'yearsExp', 'degree', 'gradYear', 'country', 'mayWorkIn', 'needsSponsorIn', 'citizenship', 'languages', 'education', 'experience', 'projects', 'pitch',
   // the tailored CV (Settings, Profile): who chooses what goes in, what the header shows, deleting rendered CVs of finished roles
   'cvChooser', 'cvShow', 'cvDelete'];
 const CONTACT_FIELDS = ['name', 'email', 'phone', 'github', 'linkedin', 'portfolio', 'otherLinks', 'link', 'links', 'city'];

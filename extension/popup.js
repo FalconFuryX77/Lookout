@@ -169,7 +169,7 @@ function render(r, online) {
   const warns = o ? (o.o === 'aside' || o.o === 'closed' ? [o.why, ...(o.also || [])] : o.o === 'close' ? (o.open || []).map(x => x.line) : []).concat(o.cautions || []) : [];
   const facts = [role.type, role.level && role.level !== 'Intern' ? role.level : '', role.workMode && role.workMode !== 'Not stated' ? role.workMode : '', role.yearsMin === 0 && !role.yearsMax ? 'No experience needed' : role.yearsMin ? `${role.yearsMin}${role.yearsMax && role.yearsMax !== role.yearsMin ? `–${role.yearsMax}` : '+'} yrs` : ''].filter(Boolean);
   const chip = (n, c) => `<span class="sk ${c}">${esc(n)}</span>`;
-  if (r.onFile?.id) formCtl.then(c => c.setJob({ title: role.title, company: role.company, lookoutId: r.onFile.id })); else formCtl.then(c => c.setJob({ title: role.title, company: role.company }));
+  if (r.onFile?.id) formCtl.then(c => c.setJob({ title: role.title, company: role.company, lookoutId: r.onFile.id, countries: r.countries })); else formCtl.then(c => c.setJob({ title: role.title, company: role.company, countries: r.countries }));
   jobBox().innerHTML = `
     <h1>${esc(role.title)}</h1><div class="co">${esc(role.company)}${facts.length ? ` · ${esc(facts.join(' · '))}` : ''}</div>
     ${fund ? `<div class="fact">${link(fund.url) ? `<a href="${esc(fund.url)}" target="_blank" rel="noreferrer">${esc(fund.label)}</a>` : esc(fund.label)}${fund.publisher ? `, reported by ${esc(fund.publisher)}` : ''}${fund.at ? ` ${ago(Date.parse(fund.at))}` : ''}</div>` : ''}

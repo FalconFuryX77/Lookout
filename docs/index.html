@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lookout: startup jobs, minutes after they're posted</title>
-<meta name="description" content="Lookout is a free Windows app that scans company career pages and job boards around the clock, and pushes matching computer-science jobs and internships to your phone minutes after they go up. It runs on your computer; your data stays there.">
+<meta name="description" content="Lookout is a free job scanner for Windows, Mac and Linux. It reads company career pages and job boards around the clock, and pushes matching computer-science jobs and internships to your phone minutes after they go up. It runs on your computer; your data stays there.">
 <meta property="og:title" content="Lookout: startup jobs, minutes after they're posted">
 <meta property="og:description" content="A local job scanner that finds roles early, cuts out middlemen, matches them to the skills your résumé, LinkedIn and GitHub show, and alerts your phone.">
 <meta name="theme-color" content="#0b0b0e">
@@ -113,6 +113,10 @@ h2{font-size:clamp(1.9rem,4vw,2.9rem);letter-spacing:-.03em;line-height:1.1;marg
 .steps div::before{content:counter(s);font:500 .9em var(--mono);color:var(--live);display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--live-dim);margin-bottom:14px}
 .steps h3{margin:0 0 6px;font-size:1.08em}
 .steps p{margin:0;color:var(--text2);font-size:.96em}
+.other{display:grid;grid-template-columns:1fr 1fr;gap:16px 32px;align-items:center;margin-top:16px;padding:26px;border-radius:18px;border:1px solid var(--line);scroll-margin-top:90px}
+.other h3{margin:0 0 6px;font-size:1.08em}.other p{margin:0;color:var(--text2);font-size:.96em}.other p+p{margin-top:8px}.other a,.hero .fine a,details p a{color:var(--live)}
+.other pre{margin:0;padding:16px 18px;border-radius:12px;background:var(--raised);font:.88em/1.8 var(--mono);overflow-x:auto;min-width:0}
+@media (max-width:900px){.other{grid-template-columns:minmax(0,1fr)}}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center;margin-top:8px}
 .ticks{list-style:none;padding:0;margin:26px 0 0;display:grid;gap:14px}
 .ticks li{display:grid;grid-template-columns:22px 1fr;gap:12px;color:var(--text2)}
@@ -279,7 +283,7 @@ code{font:.9em var(--mono);background:var(--raised);padding:2px 6px;border-radiu
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Windows</a>
     <a class="btn" href="https://github.com/FalconFuryX77/Lookout">View the source</a>
   </div>
-  <p class="fine">Free. Windows 10 or 11; Node.js comes with it. No account, no sign-up.</p>
+  <p class="fine">Free. Windows 10 or 11; Node.js comes with it. No account, no sign-up.<br>On a Mac or Linux? <a href="#mac-linux">Run it in your browser</a>.</p>
 
   <figure class="stage">
     <div class="shot">
@@ -527,6 +531,12 @@ code{font:.9em var(--mono);background:var(--raised);padding:2px 6px;border-radiu
     <div><h3>Add your résumé</h3><p>Lookout fills in your profile and ranks the roles it has already found against your skills.</p></div>
     <div><h3>Save a view, turn on the bell</h3><p>Pick your filters, save them, and connect the free ntfy app on your phone. New matches reach you wherever you are.</p></div>
   </div>
+  <div class="other" id="mac-linux">
+    <div><h3>On a Mac or Linux</h3><p>You get the same scanner and screens, in your browser instead of a window of its own. There is no tray icon: Lookout scans for as long as the terminal stays open.</p><p>Install <a href="https://nodejs.org">Node.js 22.13 or newer</a>, run these three lines, then open <code>http://127.0.0.1:4173</code>.</p></div>
+    <pre tabindex="0" aria-label="Commands for a Mac or Linux">git clone https://github.com/FalconFuryX77/Lookout.git
+cd Lookout
+npm start</pre>
+  </div>
 </div></section>
 
 <section id="privacy"><div class="wrap">
@@ -554,7 +564,7 @@ code{font:.9em var(--mono);background:var(--raised);padding:2px 6px;border-radiu
   <h2 data-rv>Good to know before you download.</h2>
   <div class="faq">
     <details><summary>Does my computer have to stay on?</summary><p>Yes. Lookout scans only while it is running, so roles posted while your computer is asleep are found when it wakes up. A slower sweep of the last day catches those, but the alert will be later.</p></details>
-    <details><summary>What do I need installed?</summary><p>Just Windows 10 or 11. Lookout brings its own copy of Node.js, so there is nothing else to install; the Edge WebView2 runtime it uses is already on Windows 11. To run it from source on a Mac or Linux, you need Node.js 22.13 or newer.</p></details>
+    <details><summary>What do I need installed?</summary><p>On Windows 10 or 11, nothing else: Lookout brings its own copy of Node.js, and the Edge WebView2 runtime it uses is already on Windows 11. On a Mac or Linux you need Node.js 22.13 or newer.</p></details>
     <details><summary>Is it only for computer science?</summary><p>That is what it is built for: software, AI, data, security, infrastructure, robotics, embedded, chips, quant, and new niches as they appear, recognised by the skills a posting asks for. Other fields are skipped unless you choose "Every field" in Settings.</p></details>
     <details><summary>Will it keep up with new kinds of work?</summary><p>It is built to. A role counts as computing when its title says so, or when its title leaves room and the posting asks for several technical skills, so a niche that does not exist yet still gets in on the Python, C++ or CUDA it asks for. The Signals page shows which niches companies are hiring for, learned from role titles rather than a fixed list. Once a day Lookout also picks up the project's board list, rebuilt every month from Common Crawl, and words for new kinds of work, and it tells you when a new version is out.</p></details>
     <details><summary>Can I back it up or move it to another computer?</summary><p>Yes. Settings → Your data → Back up everything gives you one file with your roles, pipeline, notes, profiles, boards and settings. Put it in the new copy's <code>data</code> folder as <code>lookout.db</code> before opening Lookout. To share only your boards with a friend, use Settings → Sources → Share your list.</p></details>
@@ -564,7 +574,7 @@ code{font:.9em var(--mono);background:var(--raised);padding:2px 6px;border-radiu
     <details><summary>What does the browser extension need?</summary><p>Edge or Chrome. It comes in the download's <code>extension</code> folder: turn on Developer mode on the extensions page, choose Load unpacked, then paste the pairing key from Lookout's Settings. It reads a page only when you click its button.</p></details>
     <details><summary>Can I use it on my phone?</summary><p>Alerts come to your phone through the free ntfy app. To browse Lookout itself on your phone, switch on Settings → Other devices and open its link while on the same Wi-Fi; the link carries a key, so share it like a password.</p></details>
     <details><summary>Does it apply for me?</summary><p>Lookout itself does not. It finds roles, tells you fast, opens the right link and drafts an outreach note. If you connect your own AI agent, it can prepare an application for you to approve (Ask me first, the default), or fill and send forms in your name within your limits if you choose Apply for me. It always stops at a sign-in or a bot check.</p></details>
-    <details><summary>Mac or Linux?</summary><p>The scanner itself runs anywhere Node.js does: run <code>npm start</code> and open it in your browser. The packaged app with the tray icon is Windows only for now.</p></details>
+    <details><summary>Does it work on a Mac or Linux?</summary><p>Yes, in your browser: the scanner, the screens, phone alerts and the browser extension are the same. The packaged app, with its own window and tray icon, is Windows only for now. <a href="#mac-linux">Three lines start it</a>.</p></details>
   </div>
 </div></section>
 

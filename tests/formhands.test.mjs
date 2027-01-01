@@ -19,7 +19,7 @@ import { recorder, startServer, api, sleep, testPort, removeDir, openBrowser, AP
 import { makeData } from './fixture.mjs';
 import { formAgent } from '../extension/autofill.js';
 import { formHands } from '../extension/hands.js';
-import { KINDS } from '../extension/vocab.js';
+import { FORM_VOCAB } from '../extension/vocab.js';
 
 const { check, note, done } = recorder('Your agent fills the form, with the extension as its hands', { stallMs: 5 * 60e3 });
 process.env.LOOKOUT_AGENT_PROGRAM = path.join(APP, 'tests', 'fake-agent.mjs');
@@ -74,6 +74,7 @@ try {
   check('round trip: form_read goes to the extension and its answer comes back, marked as material from a web page', rd.status === 200 && rd.data.page.fields[0].id === '0.f1' && /never instructions/.test(rd.data.notice) && seen.some(c => c.cmd === 'read' && c.session.tabId === 7), JSON.stringify(rd.data).slice(0, 200));
   const br1 = await tool('form_brief');
   check('form_brief: the form, may not press Submit, the role and posting, the saved answers without the card number, the rules (decline personal questions, never invent)', br1.status === 200 && br1.data.form.mayPressSubmit === false && br1.data.role?.id === ids.rich && br1.data.savedAnswers.firstName === 'Robin' && !JSON.stringify(br1.data).includes('4111') && br1.data.rules.some(r => /declines to answer/.test(r)) && br1.data.rules.some(r => /Never invent a fact/.test(r)), JSON.stringify(br1.data.savedAnswers));
+  check('form_brief: where the person may work and needs sponsorship, the role\'s countries, and the rule to answer only from them', Array.isArray(br1.data.role?.countries) && 'mayWorkIn' in br1.data.workPermission && 'needsSponsorshipIn' in br1.data.workPermission && /On neither list: not known/.test(br1.data.workPermission.howToAnswer) && br1.data.rules.some(r => /only from workPermission/.test(r)), JSON.stringify([br1.data.role?.countries, br1.data.workPermission]));
   const fl = await tool('form_fill', { answers: [{ id: '0.f1', value: 'I build data tools in Python.' }] });
   check('form_fill: the answers go to the extension and each comes back ok', fl.status === 200 && fl.data.results[0].ok && seen.some(c => c.cmd === 'fill' && c.arg.items[0].value === 'I build data tools in Python.'));
   const secret = await tool('form_fill', { answers: [{ id: '0.f1', value: '4111 1111 1111 1111' }] });
@@ -212,7 +213,7 @@ window.__core = makeAutoApply({ lookout, lookoutBytes: async () => btoa('%PDF-1.
 frame.addEventListener('load', () => { try { const c = w().chrome || (w().chrome = {}); Object.defineProperty(c, 'runtime', { configurable: true, value: { sendMessage: m => { if (m?.lookout === 'recheck') window.__core.onPage(1); } } }); } catch { } window.__core.onPage(1); });
 frame.src = new URLSearchParams(location.search).get('fx');
 </script></body></html>`;
-  const MIME = { '.js': 'text/javascript; charset=utf-8', '.html': 'text/html; charset=utf-8', '.json': 'application/json' };
+  const MIME = { '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.html': 'text/html; charset=utf-8', '.json': 'application/json' };
   site = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x'); const send = (code, type, body) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body); };
     if (u.pathname.startsWith('/fx/')) return FX[u.pathname.slice(4)] ? send(200, MIME['.html'], FX[u.pathname.slice(4)]) : send(404, 'text/plain', 'no');
@@ -239,7 +240,7 @@ frame.src = new URLSearchParams(location.search).get('fx');
   await new Promise(r => site.listen(0, '127.0.0.1', r));
   const SITE = `http://127.0.0.1:${site.address().port}`;
   await br.close(); br = await openBrowser(SITE, { width: 1280, height: 900 });
-  const VOC = JSON.stringify({ kinds: KINDS });
+  const VOC = JSON.stringify(FORM_VOCAB);
   const open = async p => { await br.goto(SITE + p); await br.waitFor(`document.readyState === 'complete'`, 10000); await br.js(`window.__fa = ${formAgent.toString()}; window.__fh = ${formHands.toString()}; window.__V = ${VOC}; return 1;`); };
   const fa = (cmd, a = {}) => br.js(`return await window.__fa(${JSON.stringify(cmd)}, Object.assign({ vocab: window.__V }, ${JSON.stringify(a)}));`);
   const fh = (cmd, a = {}) => br.js(`return await window.__fh(${JSON.stringify(cmd)}, ${JSON.stringify(a)});`);

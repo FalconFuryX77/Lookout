@@ -1,11 +1,10 @@
 // The "Fill this form" part of the panel. It reads the form on the page you are looking at (autofill.js,
 // injected only now, into this tab and its same-origin frames), shows what it found, fills it when you click,
 // and keeps the record of what the form asked (records.js) in this browser's extension storage.
-import { KINDS, kindLabel } from './vocab.js';
+import { FORM_VOCAB as VOCAB, kindLabel, kindOf } from './vocab.js';
 import { formAgent } from './autofill.js';
 import { upsertApplication, rememberOffers, cleanDetails, cleanUrl, appText, appJson } from './records.js';
 
-const VOCAB = { kinds: KINDS };
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ------------------------------------------------------------------ who fills: one button, one decision
@@ -14,7 +13,7 @@ export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;'
  * is the one place that changes: `pickFiller({ agent })` returns an agent filler with the same shape, and the
  * button, the record and the "what needs you" list stay as they are.
  *
- * A filler is { id, label, fill({ tabId, frameIds, values }) } and resolves to one result per frame, each what
+ * A filler is { id, label, fill({ tabId, frameIds, values, role }) } (role.countries: where the job is, when known) and resolves to one result per frame, each what
  * formAgent('fill') returns. An agent filler would read the page with formAgent('scan') (labels, kinds, options,
  * required flags), decide answers, and apply them with formAgent('fill', { values, assign: { fieldKey: answer } }),
  * so the same rules about never submitting, never passing a check and never overwriting you hold for it too.
@@ -28,7 +27,7 @@ export function pickFiller({ agent = null } = {}) {
 }
 export const rulesFiller = {
   id: 'rules', label: 'Rules',
-  async fill({ tabId, frameIds, values }) { return run(tabId, 'fill', { values }, frameIds); },
+  async fill({ tabId, frameIds, values, role }) { return run(tabId, 'fill', { values, role }, frameIds); },
 };
 
 // ------------------------------------------------------------------ prepared answers, from an application approved in Lookout
@@ -58,11 +57,11 @@ export function preparedAssign(fields, prepared) {
 }
 function preparedFiller(prepared) {
   return { id: 'prepared', label: 'Prepared in Lookout', prepared,
-    async fill({ tabId, frameIds, values, pages = [] }) {
+    async fill({ tabId, frameIds, values, role, pages = [] }) {
       const out = [];
       for (const fid of frameIds) { // the answers for each frame's own fields
         const assign = preparedAssign((pages.find(p => p.frameId === fid) || { fields: [] }).fields, prepared);
-        out.push(...await run(tabId, 'fill', { values, assign }, [fid]));
+        out.push(...await run(tabId, 'fill', { values, assign, role }, [fid]));
       }
       return out;
     } };
@@ -98,7 +97,7 @@ const WHY = {
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 /**
- * Show the form section in `box`. Resolves to a controller: { state, setJob({ title, company, lookoutId }) }.
+ * Show the form section in `box`. Resolves to a controller: { state, setJob({ title, company, lookoutId, countries }) }.
  * `agent`: an approved application's prepared answers, or a function that fetches them when Fill this form is clicked.
  */
 export async function formPanel({ tab, box, agent = null, onState = () => {} }) {
@@ -135,7 +134,7 @@ export async function formPanel({ tab, box, agent = null, onState = () => {} }) 
     } else if (v.isForm || result) {
       ctl.state = result ? 'filled' : 'form';
       const ask = v.fields.filter(f => f.cls === 'fill').length;
-      const could = v.fields.filter(f => f.cls === 'fill' && (s.details[f.kind] !== undefined || (f.kind === 'fullName' && s.details.firstName) || (f.kind === 'location' && s.details.city) || (f.kind === 'portfolio' && s.details.github))).length;
+      const could = v.fields.filter(f => f.cls === 'fill' && (s.details[f.kind] !== undefined || (f.kind === 'fullName' && s.details.firstName) || (f.kind === 'location' && s.details.city) || (f.kind === 'portfolio' && s.details.github) || (kindOf(f.kind)?.by === 'countries' && (s.details.workCountries || s.details.sponsorCountries)))).length;
       if (result) html += filledHtml(result, v);
       else html += `<div class="found fill-card"><b>Application form · ${plural(v.fields.length, 'question')}</b><div class="sub">${v.system ? `${esc(v.system)} · ` : ''}${hasDetails ? `My details has answers for ${could} of ${ask === v.fields.length ? 'them' : `the ${ask} it can fill`}` : 'Add your details once, then fill forms like this in one click'}</div></div>`;
       if (!result && prepN()) html += `<div class="note fill-prepared"><b>Your agent prepared ${plural(prepN(), 'answer')} for this form</b>${prep.title ? `, for ${esc(prep.title)}${prep.company ? ` at ${esc(prep.company)}` : ''}` : ''}, and you approved it in Lookout. One click puts them in, with your details. You check the form and send it.</div>`;
@@ -158,10 +157,10 @@ export async function formPanel({ tab, box, agent = null, onState = () => {} }) 
     const all = result.fields; const n = all.filter(f => f.status === 'filled').length;
     const yours = all.filter(f => f.status === 'yours').length;
     const open = all.filter(f => f.status !== 'filled' && f.status !== 'yours' && !f.value);
-    const need = open.filter(f => f.required && f.cls !== 'left' && f.status !== 'left').concat(open.filter(f => !f.required && (f.status === 'file' || f.status === 'missing' || f.status === 'nochoice')));
+    const need = open.filter(f => f.required && f.cls !== 'left' && f.status !== 'left').concat(open.filter(f => !f.required && (f.status === 'file' || f.status === 'missing' || f.status === 'nochoice' || f.say)));
     const left = open.filter(f => f.status === 'left');
     const optional = open.filter(f => !need.includes(f) && !left.includes(f) && f.status !== 'never');
-    const item = f => `<li><a href="#" data-go="${f.frameId}:${esc(f.key)}" data-sig="${esc(f.sig)}">${esc(f.label || kindLabel(f.kind))}</a><span>${esc((WHY[f.status] || WHY.needs)(f))}</span></li>`;
+    const item = f => `<li><a href="#" data-go="${f.frameId}:${esc(f.key)}" data-sig="${esc(f.sig)}">${esc(f.label || kindLabel(f.kind))}</a><span>${esc(f.say || (WHY[f.status] || WHY.needs)(f))}</span></li>`;
     const prep = result.prepared;
     return `<div class="big"><b>Filled ${n} of ${all.length}</b><span>on this page${yours ? ` · ${yours} already had your answer` : ''}</span></div><div class="bar"><i style="width:${all.length ? Math.round(100 * (n + yours) / all.length) : 0}%"></i></div>
       ${prep ? `<div class="note fill-prepared">${prep.n ? `<b>${plural(prep.n, 'answer')} came from the application you approved in Lookout</b>, written by ${esc(prep.by)}. Check them before you send the form.` : `None of this page's questions matched the answers prepared in Lookout${prep.title ? ` for ${esc(prep.title)}` : ''}.`}</div>` : ''}
@@ -197,7 +196,7 @@ export async function formPanel({ tab, box, agent = null, onState = () => {} }) 
         // an application approved in Lookout for this page, if there is one (asked of Lookout only now)
         const prepared = typeof agent === 'function' ? await agent().catch(() => prep) : agent;
         const filler = pickFiller({ agent: prepared });
-        const res = await filler.fill({ tabId: tab.id, frameIds: frameIds.length ? frameIds : [0], values: saved.details, pages });
+        const res = await filler.fill({ tabId: tab.id, frameIds: frameIds.length ? frameIds : [0], values: saved.details, role: { countries: prepared?.countries?.length ? prepared.countries : ctl.job.countries || [] }, pages });
         if (res.some(r => r.refused)) { pages = res; render(); return; }
         const used = filler.id === 'prepared' ? preparedAssign(pages.flatMap(p => p.fields), prepared) : {};
         pages = res;

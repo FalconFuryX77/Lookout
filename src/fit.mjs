@@ -20,7 +20,7 @@ import { readPosting } from './posting.mjs';
 import { kindsOf } from '../public/person.mjs';
 import { matchLayer, applyLayer } from '../public/yours.mjs';
 import { sha, dayKey } from './ai.mjs';
-export { gradYearsOf, workRightOf, readPosting } from './posting.mjs';
+export { gradYearsOf, workRightOf, readPosting, roleCountries } from './posting.mjs';
 export { outcomeOf, personOf } from '../public/outcome.mjs';
 
 export const LEVELS = ['fresher', 'junior', 'mid', 'senior'];
@@ -61,7 +61,7 @@ export function profileFacts(p = {}) {
     experience: (p.experience || []).map(sc).filter(Boolean).slice(0, 40).map(x => x.slice(0, 220)),
     projects: (p.projects || []).map(sc).filter(Boolean).slice(0, 60).map(x => x.slice(0, 400)),
     // where the person lives and may work: a change rebuilds the fit profile's places (R-4.4-06)
-    country: String(p.country || '').slice(0, 60), mayWorkIn: (Array.isArray(p.mayWorkIn) ? p.mayWorkIn : []).map(String).slice(0, 20),
+    country: String(p.country || '').slice(0, 60), mayWorkIn: (Array.isArray(p.mayWorkIn) ? p.mayWorkIn : []).map(String).slice(0, 100),
   };
 }
 // A saved profile is a new object each time it changes, so the hash is kept per object.

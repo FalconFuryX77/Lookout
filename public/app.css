@@ -78,6 +78,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--line3)}
 ::placeholder{color:var(--text3)}
 kbd{font:500 10.5px/1 var(--mono);color:var(--text3);border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:3px 5px;white-space:nowrap}
 code{font:.88em var(--mono);background:var(--raised);padding:2px 6px;border-radius:5px}
+#dataFile,#extFolder{overflow-wrap:anywhere}
 .hidden{display:none!important}
 .muted{color:var(--text2)} .small{font-size:.88em} .mono{font-variant-numeric:tabular-nums}
 .fine{color:var(--text3);font-size:14px;line-height:1.55;margin:12px 0 0}
@@ -972,6 +973,7 @@ dialog::backdrop{animation:fade .16s}
 #profileForm textarea{field-sizing:content;min-height:4.6em;max-height:70vh}
 /* a part switched off in Settings → Appearance leaves the phone's bottom bar too, and the rest share its width */
 @media (max-width:760px){.tabbar{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}}
+@media (max-width:400px){.tabbar{padding-left:0;padding-right:0}.tabbar a{font-size:.68em;letter-spacing:-.01em}} /* seven labels side by side: Apple's wider font made two of them touch */
 
 /* ── Guide pictures: taken from the app by tests/shots.mjs; the numbers on a picture match the list under it ── */
 .guide figure{margin:4px 0 16px}

@@ -6,7 +6,7 @@ Lookout is open source under the GNU Affero General Public License, version 3 or
 
 1. Open an issue first for anything larger than a small fix, so we can agree on the approach before you spend time on it.
 2. Keep a pull request to one change. Match the style around it: plain JavaScript (Node 22, ES modules), no new dependencies without discussing it first.
-3. Run the tests from PowerShell before you send it: `npm test`. They run offline on made-up data and must all pass. Add tests for what you change.
+3. Run the tests from PowerShell before you send it: `npm test`. They run offline on made-up data and must all pass; GitHub runs them again on your pull request. Add tests for what you change.
 4. Anything a person reads in the app uses plain words. No em dashes. No score for a role or a company, and nothing that reads as a chance of getting a job.
 5. Lookout never works around a bot check and never signs in to a site. A change that does either will not be taken in.
 

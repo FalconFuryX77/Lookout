@@ -21,11 +21,10 @@
 //   entered, in the record shape of records.js, and kept in this browser too, as Fill this form keeps it.
 import { formAgent } from './autofill.js';
 import { formHands } from './hands.js';
-import { KINDS } from './vocab.js';
+import { FORM_VOCAB as VOCAB } from './vocab.js';
 import { preparedAssign } from './fill-panel.js';
 import { upsertApplication, fieldRecord, followProfile, cleanUrl, jobKey } from './records.js';
 
-const VOCAB = { kinds: KINDS };
 export const LIMITS = { formMs: 10 * 60e3, waitMs: 365 * 24 * 3600e3, outcomeMs: 30e3, listMs: 15e3, pages: 8, agentMs: 365 * 24 * 3600e3, pollS: 20, pressMs: 15e3 };
 export const SAY = {
   signin: 'Sign in on this page, then Lookout carries on by itself.',
@@ -203,7 +202,7 @@ export function makeAutoApply(env) {
     const values = await details();
     for (const p of formPages.concat(pages.filter(x => !x.isForm && x.fields?.length))) {
       const assign = preparedAssign(p.fields, prep);
-      await run1(tabId, formAgent, ['fill', { vocab: VOCAB, values, assign }], [p.frameId]);
+      await run1(tabId, formAgent, ['fill', { vocab: VOCAB, values, assign, role: { countries: prep.countries || [] } }], [p.frameId]);
     }
     let after = await scan(tabId);
     const files = after.flatMap(p => (p.fields || []).filter(f => f.type === 'file' && f.kind === 'resume' && f.empty).map(f => ({ ...f, frameId: p.frameId })));

@@ -49,9 +49,9 @@ import { recordFunding, recordRole, recordBoard } from './src/history.mjs';
 import { candidates, baseRates, trackPredictions, scorecard, WINDOW, MIN_N } from './src/predict.mjs';
 import { extractSkills, skillInfo, addSkillWords, setSkillOverlay } from './public/skills.mjs';
 import { makeAi, GEMINI_MODELS, DEFAULT_MODEL, DEFAULT_BUDGET, validModel, dayKey } from './src/ai.mjs';
-import { FitEngine, decideAlerts, editFit, RULE_SAID, FIT_FIELDS, KINDS, fitHash, readPosting } from './src/fit.mjs';
+import { FitEngine, decideAlerts, editFit, RULE_SAID, FIT_FIELDS, KINDS, fitHash, readPosting, roleCountries } from './src/fit.mjs';
 import { sectionOf, orderKey, compareKeys, RULES, NOT_OPEN, languageName } from './public/outcome.mjs';
-import { countryName } from './src/countries.mjs';
+import { countryName, EVERY_OTHER, workPlaces } from './src/countries.mjs';
 import { reputationService } from './src/reputation.mjs';
 import { roleRunService } from './src/rolerun.mjs';
 import { formHandsService, FORM_TOOLS } from './src/formhands.mjs';
@@ -411,7 +411,7 @@ function cleanProfile(b = {}, prev = {}) {
   const list = (v, n, len) => (Array.isArray(v) ? v : []).map(x => str(x, len)).filter(Boolean).slice(0, n);
   const num = (v, lo, hi) => (v === '' || v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Math.min(hi, Math.max(lo, Number(v))));
   const pick = k => (k in b ? b[k] : prev[k]);
-  const countries = v => [...new Set((Array.isArray(v) ? v : []).map(x => countryName(x)).filter(Boolean))].slice(0, 20);
+  const countries = v => [...new Set((Array.isArray(v) ? v : []).map(x => countryName(x)).filter(Boolean))].slice(0, 100);
   const out = {
     name: str(b.name, 80), pitch: str(b.pitch, 1500), link: str(b.link, 300),
     // every skill is kept: SKILL_BOUND (1,000) only guards against a runaway request, and a cut is logged (R-4.4-02)
@@ -424,6 +424,8 @@ function cleanProfile(b = {}, prev = {}) {
     // rule reads it), other countries they may work in, their citizenship(s) (R-4.4-06; empty: the country lived in
     // stands in, and says so, D11) and the languages they work in (empty: English is assumed, and says so, R-4.5-14)
     country: countryName(pick('country')) || str(pick('country'), 60), mayWorkIn: countries(pick('mayWorkIn')), citizenship: countries(pick('citizenship')),
+    // where they would need visa sponsorship: only for the questions application forms ask (workPlaces), no rule reads it
+    needsSponsorIn: [...((Array.isArray(pick('needsSponsorIn')) ? pick('needsSponsorIn') : []).includes(EVERY_OTHER) ? [EVERY_OTHER] : []), ...countries(pick('needsSponsorIn'))],
     // a language not in Lookout's list (Profile's "Other…") is kept as typed; the rules read only the listed ones
     languages: [...new Set(list(pick('languages'), 20, 30).map(x => languageName(x) || (/^[\p{L}][\p{L} '’-]{1,29}$/u.test(x) ? x.replace(/^./, c => c.toUpperCase()) : '')).filter(Boolean))],
     projects: list(pick('projects'), 60, 400), manualSkills: list(pick('manualSkills'), SKILL_BOUND, 40),
@@ -1931,7 +1933,8 @@ async function route(req, res) {
     const prof = S.settings.profile || {}; const label = S.profiles.find(x => x.id === S.activeProfile)?.label || 'Me';
     const you = { label, name: prof.name || '', skills: prof.skills || [], strength: prof.strength || {}, yearsExp: prof.yearsExp ?? null };
     // only when paired: the profile's details that the extension's My details follows (extension/records.js, withProfile)
-    const details = () => ({ email: prof.email || '', phone: prof.phone || '', headline: prof.headline || '', github: prof.github || '', linkedin: prof.linkedin || '', portfolio: prof.portfolio || '', otherLinks: prof.otherLinks || [], education: prof.education || [], experience: prof.experience || [], degree: prof.degree || '', gradYear: prof.gradYear ?? null });
+    const where = workPlaces(prof);
+    const details = () => ({ country: prof.country || '', workCountries: where.work, sponsorCountries: where.sponsor, email: prof.email || '', phone: prof.phone || '', headline: prof.headline || '', github: prof.github || '', linkedin: prof.linkedin || '', portfolio: prof.portfolio || '', otherLinks: prof.otherLinks || [], education: prof.education || [], experience: prof.experience || [], degree: prof.degree || '', gradYear: prof.gradYear ?? null });
     // Lookout's own check of the tunnel address (checkTunnel): note that its one-time value arrived, and how it looked
     const rv = m === 'GET' && p === '/api/ext/hello' && url.searchParams.get('reach');
     if (rv && reachNonce && sameKey(rv, reachNonce)) reachSaw = { outside: isOutside(req) };
@@ -1956,6 +1959,8 @@ async function route(req, res) {
         role: { title: e.title, company: e.company, type: e.type, level: e.level, yearsMin: e.yearsMin ?? null, yearsMax: e.yearsMax ?? null, visa: e.visa, workMode: e.workMode, country: e.country, skills: e.skills.map(x => x.name) },
         // the same outcome and skills sentence as in Lookout (public/outcome.mjs)
         fit: { have: ft.have, missing: ft.missing, general: ft.general, genHave: ft.genHave, state: r.skills.state, line: r.skills.line, nice: r.skills.nice }, outcome: outcomeOut(r),
+        // where the role is, for a form's "may you work where this job is?": as the page says it and as Lookout has it (when they differ, a form gets an answer only if it is the same for both)
+        countries: [...new Set([...roleCountries(e), ...(hit ? roleCountries(hit) : [])])],
         onFile: hit ? { id: hit.id, title: hit.title, sources: hit.sources.map(x => x.source === 'ats' ? 'the company’s careers site' : x.source === 'browser' ? 'your browser' : srcLabel(x.source)), postedAt: hit.postedAt, firstSeen: hit.firstSeen, applyUrl: hit.applyUrl || hit.url, applyKind: ['copy', 'site', 'near', 'direct'][Math.max(0, linkRank(hit.applyUrl || hit.url, hit.company))], status: S.tracking[hit.id]?.status || '' } : null,
         board: detectInText(raw.url) || null,
         // what Lookout knows about the company: its site, the latest funding news with where it was reported, and how many of its roles are open here

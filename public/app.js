@@ -9,7 +9,7 @@ const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
 import { NOT_KEY, filterWords, mentionsInSummary } from './filters.mjs';
 import { matches, matcher, evaluate, freshness, fit, effectiveTime, normalizeFilters, normCo, placeOptions, setCompanyAliases, EMPTY_FILTERS, FIELDS, STAGES, LEVEL_STAGES, stagesOf, VISA, WORK_MODES, DEGREES, FUND_STAGES, AGE_MS } from './filters.mjs';
 import { outcomeOf, outcomeTag, outcomeLine, orderKey, compareKeys, skillsOf, LANGUAGES, withYours } from './outcome.mjs';
-import { COUNTRY_NAMES, countryName } from './countries.mjs';
+import { COUNTRY_NAMES, countryName, theCountry, workPlaces, EVERY_OTHER } from './countries.mjs';
 import { roleLine, eduLine, projectLine, entriesFor, yearsOf, spanWords, eduOf, editEntry, EDU_LEVELS, eduLevelValue } from './person.mjs';
 
 // ───────────────────────────────────────────── utilities
@@ -2318,7 +2318,7 @@ function renderProfile() {
     P.for = active.id; P.dirty = false; P.skills = [...(p.skills || [])]; P.manual = [...(p.manualSkills || [])]; P.resumeSkills = [...(p.resumeSkills || [])]; P.resume = p.resume || null; P.linkedin = null;
     countryOptions(f, p.country);
     for (const k of ['name', 'headline', 'email', 'phone', 'pitch', 'degree', 'github', 'linkedin', 'portfolio', 'country', 'city']) f[k].value = p[k] || '';
-    for (const k of ['mayWorkIn', 'citizenship', 'languages']) if (f[k]) f[k].value = (p[k] || []).join(', ');
+    for (const k of ['mayWorkIn', 'needsSponsorIn', 'citizenship', 'languages']) if (f[k]) f[k].value = (p[k] || []).join(', ');
     for (const k of cvShowKeys()) f[`cvShow_${k}`].checked = (p.cvShow || {})[k] !== false; // On my CV, show: all on unless switched off
     P.cvChooser = p.cvChooser || 'agent'; showCvChooser(P.cvChooser);
     f.cvDelete.checked = p.cvDelete === true; // off unless switched on: tailored CVs are kept
@@ -2356,13 +2356,28 @@ function renderPickers() {
   const may = pickList('mayWorkIn'); const home = countryName(f.country.value) || '';
   $('#mayWorkChips').innerHTML = pickChips('mayWorkIn', may, 'the countries you may also work in');
   $('#mayWorkAdd').innerHTML = `<option value="">${may.length ? 'Add another country' : 'Add a country'}</option>${COUNTRY_NAMES.filter(c => c !== home && !may.some(m => (countryName(m) || m) === c)).map(c => `<option>${esc(c)}</option>`).join('')}`;
+  // where you need a sponsor: "Every other country" is one pick, and after it only a country you may work in can still be added
+  const need = pickList('needsSponsorIn'), every = need.includes(EVERY_OTHER); const w = workPlaces({ country: home, mayWorkIn: may, citizenship: cz, needsSponsorIn: need });
+  $('#sponsorChips').innerHTML = pickChips('needsSponsorIn', need, 'the countries where you need visa sponsorship');
+  $('#sponsorAdd').innerHTML = `<option value="">${need.length ? 'Add another country' : 'Add a country'}</option>${every ? '' : `<option>${EVERY_OTHER}</option>`}${COUNTRY_NAMES.filter(c => !need.includes(c) && (!every || w.work.includes(c))).map(c => `<option>${esc(c)}</option>`).join('')}`;
+  $('#worksSay').textContent = worksSay(w);
   const langs = pickList('languages');
   $('#langChips').innerHTML = pickChips('languages', langs, 'your languages');
   $('#langAdd').innerHTML = `<option value="">${langs.length ? 'Add another language' : 'Add a language'}</option>${LANGUAGES.filter(l => !langs.some(x => x.toLowerCase() === l.toLowerCase())).map(l => `<option>${esc(l)}</option>`).join('')}<option value="__other">Other…</option>`;
-  for (const id of ['#citizenMore', '#mayWorkChips', '#langChips']) hydrateIcons($(id));
+  for (const id of ['#citizenMore', '#mayWorkChips', '#sponsorChips', '#langChips']) hydrateIcons($(id));
+}
+/** What application forms are told about work permission, in one sentence, so nobody has to guess it from the lists. */
+function worksSay({ work, opened, sponsor }) {
+  if (!work.length && !sponsor.length) return 'Application forms ask where you may work and whether you need sponsorship. Set the country you live in and Lookout can answer for you.';
+  const and = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`); const every = sponsor.includes(EVERY_OTHER), named = sponsor.filter(c => c !== EVERY_OTHER);
+  const may = work.filter(c => !opened.includes(c)).map(theCountry); if (opened.length) may.push(`the ${opened.length} other countries your citizenship opens`);
+  const need = [...named.map(theCountry), ...(every ? ['every other country'] : [])];
+  return `On application forms, Lookout answers that you ${[may.length && `may work in ${and(may)}`, need.length && `need sponsorship in ${and(need)}`].filter(Boolean).join(may.length > 1 || need.length > 1 ? ', and ' : ' and ')}.${every ? '' : ' Questions about any other country are left to you.'}`;
 }
 $('#citizenSel').onchange = e => { const rest = pickList('citizenship').slice(1); pickSet('citizenship', e.target.value ? [e.target.value, ...rest] : rest); };
 $('#mayWorkAdd').onchange = e => { if (e.target.value) pickSet('mayWorkIn', [...pickList('mayWorkIn'), e.target.value]); };
+$('#sponsorAdd').onchange = e => { if (e.target.value) pickSet('needsSponsorIn', [...pickList('needsSponsorIn'), e.target.value]); };
+$('#profileForm').country.addEventListener('change', () => renderPickers());
 $('#langAdd').onchange = e => {
   const v = e.target.value; if (!v) return;
   if (v === '__other') { $('#langOther').hidden = false; $('#langOtherAdd').hidden = false; $('#langOther').focus(); return; }
@@ -2458,14 +2473,14 @@ $('#eduAdd').onclick = () => {
 async function saveProfile(msg = 'Saved') {
   const f = $('#profileForm'); const lines = v => v.split('\n').map(s => s.trim()).filter(Boolean);
   if (f.skillAdd.value.trim()) { addSkills(f.skillAdd.value, true); f.skillAdd.value = ''; }
-  const body = { name: f.name.value, headline: f.headline.value, link: '', email: f.email.value, phone: f.phone.value.trim(), pitch: f.pitch.value, degree: f.degree.value, yearsExp: f.yearsExp.value, gradYear: f.gradYear.value, country: f.country.value.trim(), ...Object.fromEntries(['mayWorkIn', 'citizenship', 'languages'].filter(k => f[k]).map(k => [k, f[k].value.split(/[,;\n]/).map(s => s.trim()).filter(Boolean)])),
+  const body = { name: f.name.value, headline: f.headline.value, link: '', email: f.email.value, phone: f.phone.value.trim(), pitch: f.pitch.value, degree: f.degree.value, yearsExp: f.yearsExp.value, gradYear: f.gradYear.value, country: f.country.value.trim(), ...Object.fromEntries(['mayWorkIn', 'needsSponsorIn', 'citizenship', 'languages'].filter(k => f[k]).map(k => [k, f[k].value.split(/[,;\n]/).map(s => s.trim()).filter(Boolean)])),
     education: lines(f.education.value), experience: lines(f.experience.value), projects: lines(f.projects.value), entries: entriesNow(), skills: P.skills, manualSkills: P.manual, resumeSkills: P.resumeSkills, resume: P.resume,
     github: f.github.value.trim(), linkedin: f.linkedin.value.trim(), portfolio: f.portfolio.value.trim(), otherLinks: lines(f.otherLinks.value), rescan: f.rescan.checked, ...(P.linkedin ? { linkedinSkills: P.linkedin.skills, linkedinPdf: P.linkedin.pdf } : {}),
     city: f.city.value.trim(), cvShow: Object.fromEntries(cvShowKeys().map(k => [k, f[`cvShow_${k}`].checked])), cvChooser: P.cvChooser || 'agent', cvDelete: f.cvDelete.checked };
   await api('/api/settings', { method: 'POST', body: JSON.stringify({ profile: body }) });
   P.dirty = false; await loadMeta();
   // names that are not a country (or a language) Lookout knows are not kept: say which, rather than drop them silently
-  const kept = profile(); const left = ['mayWorkIn', 'citizenship', 'languages'].flatMap(k => (body[k] || []).filter(x => !(kept[k] || []).some(y => y.toLowerCase() === String(x).toLowerCase()) && !(kept[k] || []).includes(countryName(x))));
+  const kept = profile(); const left = ['mayWorkIn', 'needsSponsorIn', 'citizenship', 'languages'].flatMap(k => (body[k] || []).filter(x => !(kept[k] || []).some(y => y.toLowerCase() === String(x).toLowerCase()) && !(kept[k] || []).includes(countryName(x))));
   $('#profileMsg').textContent = left.length ? `${msg}. Not in Lookout’s lists, so not kept: ${left.join(', ')}.` : msg; renderProfile(); evCache = null; renderList();
   if (CH.d) renderChoose(); // a changed profile builds How roles are chosen again by rules (its kinds, fields and places)
 }

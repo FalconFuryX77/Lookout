@@ -3,7 +3,8 @@
 // variables. Everything it knows about what forms ask comes in as `arg.vocab` (vocab.js).
 //
 //   formAgent('scan',  { vocab })                    what the page asks, any sign-in or check in the way
-//   formAgent('fill',  { vocab, values, assign })    fill what it can; `assign` ({ fieldKey: value }) overrides the
+//   formAgent('fill',  { vocab, values, assign, role })  fill what it can (role.countries: where the job is, when known,
+//                                                    for "may you work where this job is?"); `assign` ({ fieldKey: value }) overrides the
 //                                                    rules for chosen fields (the seam for an AI agent later)
 //   formAgent('focus', { key })                      scroll to a field and put the cursor in it
 //   formAgent('read',  { vocab })                    the form for the person's agent: fields and buttons with ids (1.7.0)
@@ -217,15 +218,21 @@ export async function formAgent(cmd, arg = {}) {
     }
     // 3. labels, scored. A label put as a yes/no question ("Are you…", "Do you have…") is only one of the kinds
     // that are questions (work authorisation, sponsorship, relocation, notice, …), never a plain detail like a country.
-    const question = /^(are|do|does|will|would|have|has|can|could|is|did|were|should)\b/i.test(stripReq(f.raw || f.label));
+    // The question may stand after a sentence or two ("This role travels. Are you able to…?"). One that starts with
+    // how, why or when never asks for a plain detail either ("How many people worked at your current company?").
+    const asked = stripReq(f.raw || f.label); const last = asked.split(/(?<=[.!?:])\s+/).filter(x => /\?\s*$/.test(x)).pop() || asked;
+    const YESNO = /^(are|do|does|will|would|have|has|can|could|is|did|were|should|may|might|shall|am)\b/i;
+    const question = YESNO.test(asked) || YESNO.test(last), other = /^(how|why|when)\b/i.test(asked);
     let best = null, bestScore = 0;
     for (const k of KINDS) {
-      if (question && k.cls === 'fill' && !k.q) continue;
+      if (k.cls === 'fill' && !k.q && (question || (other && k.key !== 'gradYear'))) continue;
+      // words in the label that rule a kind out do so for the whole field, whatever its name or placeholder says
+      if (k.cls === 'fill' && f.texts.some(({ src, t }) => src === 'label' && k.notRe.some(r => r.test(norm(t))))) continue;
       let s = 0; const used = new Set();
       for (const { src, t } of f.texts) {
         const n = norm(t); if (!n || used.has(src + n)) continue; used.add(src + n);
         if (k.notRe.some(r => r.test(n))) continue;
-        if (k.re.some(r => r.test(n))) s += W[src]; else if (k.weakRe.some(r => r.test(n))) s += W[src] / 2;
+        if (k.re.some(r => r.test(n))) s += W[src]; else if (n.split(' ').length <= 6 && k.weakRe.some(r => r.test(n))) s += W[src] / 2;
       }
       if (k.optRe && f.options.length >= 2) { const real = f.options.filter(o => !isPlaceholder(o.text)); if (real.length && real.filter(o => k.optRe.test(norm(o.text))).length / real.length >= 0.6) s += 30; }
       s *= k.boost;
@@ -245,6 +252,13 @@ export async function formAgent(cmd, arg = {}) {
     if (f.type === 'checkbox' && f.els.length === 1 && f.cls === 'fill' && !/^(relocate|sponsorship|workAuth)$/.test(k)) { f.kind = 'other'; f.cls = 'other'; }
     // two questions in one label ("What city are you in? Will you come to the office?") are for you to answer
     if (f.cls === 'fill' && (String(f.raw).match(/\?/g) || []).length >= 2) { f.kind = 'whyCompany'; f.cls = 'needs'; }
+    const l = norm(f.raw || f.label);
+    // ... also when they share one question mark ("What is your location, and are you open to travel?")
+    if (f.cls === 'fill' && /\band (are|do|does|will|would|can|could|have|what|how|when|why|where) (you|your|is|are|does|do|the|will|would)\b/.test(l)) { f.kind = 'whyCompany'; f.cls = 'needs'; }
+    // "If yes, please give their name": it hangs on another answer, which Lookout does not know. "If you do not live here,
+    // would you relocate?" does not: your answer is the same either way.
+    const hangs = /^(relocate|sponsorship)$/.test(k) ? /^if (yes|no|so|other|you are (\w+ ){0,2}(authori[sz]ed|eligible)|you (have )?(answered|selected|select|chose|choose|said))\b/ : /^if (?!(applicable|available|any|possible|needed|relevant|offered|hired|selected for|you have one)\b)/;
+    if (f.cls === 'fill' && hangs.test(l)) { f.kind = 'whyCompany'; f.cls = 'needs'; }
     // a long free-text box that is not plainly one of the short answers is a question in your own words
     if (f.cls === 'other' && (f.type === 'textarea' || f.type === 'editable') && f.label.length > 25) { f.kind = 'whyCompany'; f.cls = 'needs'; }
   }
@@ -346,11 +360,27 @@ export async function formAgent(cmd, arg = {}) {
   };
   const candidates = (value, kind) => {
     const v = norm(value);
-    if (/^(workAuth|sponsorship|relocate)$/.test(kind) || /^(yes|no)$/.test(v)) return v.startsWith('y') ? YES : v.startsWith('n') ? NO : [v];
+    if (MINE.test(kind) || /^(yes|no)$/.test(v)) return v.startsWith('y') ? YES : v.startsWith('n') ? NO : [v];
     if (kind === 'country' || kind === 'phoneCountryCode' && /[a-z]/.test(v)) return countryCands(value);
     if (kind === 'phoneCountryCode') return []; // a dial code is matched by its digits alone (see ccDigits), never by an option's value "1"
     if (kind === 'degree') { const g = DEGREES.find(g => g.some(d => v === d || v.startsWith(d + ' '))); return g ? [v, ...g] : [v]; }
     return [v];
+  };
+  // A yes or a no: the word alone, or a choice that starts with it. "I am…" or "I will…" with more behind it can be
+  // anything ("I am an EU citizen", "I will require sponsorship"), so only the bare words count.
+  const yesNoScore = (t, v, yes) => (yes ? YES : NO).includes(t) ? 100 : (yes ? /^(yes|y|true)\b/ : /^(no|n|false)\b/).test(t) ? 80 : (yes ? NO : YES).includes(t) || /^(yes|no|y|n|true|false)\b/.test(t) ? 0 : (yes ? YES : NO).includes(v) ? 100 : 0;
+  // A choice that says more than yes or no says it for you: "Yes, I live in Canada", "Yes, with sponsorship". "Yes, without
+  // restriction" is yours to say only when you may work there and need no sponsorship (`here`, see workFor).
+  const FREE = /\b(without|unrestricted|any employer|(not|don t|no) (\w+ ){0,2}(need|require|sponsor|visa|restrict))/;
+  const MINE = /^(workAuth|sponsorship|workFree|relocate)$/;
+  const claimsMore = (t, kind, text = '') => {
+    if (/\b(but|except|unless|citizen|resident|live|living|based|located|reside|already|holder|card|indefinitely|permanently)\b/.test(t)) return true;
+    // "No, I am eligible to work in the U.S." says something about a country this question is not about
+    if (here && kind !== 'relocate' && named(spelt(text)).list.some(c => !here.where.includes(c))) return true;
+    if (kind !== 'workAuth' || !/^(yes|y|true)\b/.test(t)) return kind === 'sponsorship' && !!here?.may && /\bcurrently\b/.test(t);
+    const rest = t.replace(/\b(without|(will |do )?not (\w+ )?(need|require)|don t (need|require)) .*$/, '');
+    if (/\b(sponsor|permit|visa|permanent)/.test(rest)) return true;
+    return FREE.test(t) && !(here && here.may && !here.needs);
   };
   const range = t => { // "1-3 years", "5+", "less than 1", "10 or more", "3"
     const n = norm(t); let m;
@@ -366,10 +396,15 @@ export async function formAgent(cmd, arg = {}) {
     const real = opts.filter(o => !o.ph && !isPlaceholder(o.text));
     const scored = [];
     const numeric = /^(yearsExp|gradYear)$/.test(kind) && /^\d+(\.\d+)?$/.test(String(value).trim());
-    const cands = candidates(value, kind);
+    // several kinds of yes ("Yes, citizen", "Yes, work visa"): which one is a claim of its own, so it is yours to pick
+    const starts = opts.filter(o => /^y/.test(norm(value)) ? /^(yes|y)\b/.test(norm(o.text)) : /^(no|n)\b/.test(norm(o.text))); const kindsOf = starts.length > 1 && !starts.some(o => /^(yes|y|no|n)$/.test(norm(o.text)));
+    const cands = candidates(value, kind); const mine = MINE.test(kind);
+    // not allowed there, and one choice says why ("I would need sponsorship"): that one says more than a bare No
+    if (kind === 'workAuth' && here?.needs && !here.may) { const own = real.filter(o => { const t = norm(o.text); return /\b(need|require)\b.*\bspons/.test(t) && !/^y|\b(not|don t|without|no need)\b/.test(t); }); if (own.length === 1) return own[0].i; } const yesNo = /^(yes|no)$/.test(norm(value)) || (mine && /^[yn]/.test(norm(value)));
     const ccDigits = kind === 'phoneCountryCode' ? String(value).replace(/\D/g, '') : '';
     for (const o of real) {
       const t = norm(o.text), v = norm(o.value); let s = 0;
+      if (yesNo) { if (mine && (claimsMore(t, kind, o.text) || (kindsOf && !(kind === 'workAuth' ? FREE.test(t) : kind === 'relocate' && /\b(willing|open|able) to relocate\b/.test(t))))) continue; s = yesNoScore(t, v, /^y/.test(norm(value))); if (s) scored.push({ i: o.i, s, len: t.length }); continue; }
       if (numeric) { const n = Number(value); const r = range(o.text); if (r) { if (r[0] === n && r[1] === n) s = 100; else if (r[0] <= n && n < r[1]) s = 95; else if (r[0] <= n && n <= r[1]) s = 85; } }
       if (ccDigits) { const m = String(o.text).match(/\+\s?(\d{1,4})\b/) || String(o.value).match(/^\+?(\d{1,4})$/); if (m && m[1] === ccDigits) s = Math.max(s, 90); }
       for (const c of cands) {
@@ -497,9 +532,92 @@ export async function formAgent(cmd, arg = {}) {
   };
 
   // the saved details, as the value for one kind of question on this page
+  // Pay is written as you saved it, so a box that asks for it in another currency, or by the month or the hour, is left to
+  // you, unless what you saved says the same.
+  const MONEY = [['eur', /€|\beuros?\b|\beur\b/i], ['usd', /us\$|u\$s|\busd\b|us dollars?/i], ['gbp', /£|\bgbp\b|\bpounds?\b/i], ['inr', /₹|\binr\b|\brupees?\b|\blpa\b|\blakhs?\b/i], ['cad', /\bcad\b|\bca?\$/i], ['aud', /\baud\b|\ba\$/i],
+    ['pln', /\bpln\b|zł|zloty/i], ['chf', /\bchf\b|swiss francs?/i], ['sek', /\bsek\b/i], ['nok', /\bnok\b/i], ['dkk', /\bdkk\b/i], ['cny', /\bcny\b|\brmb\b|\byuan\b/i], ['jpy', /¥|\bjpy\b|\byen\b/i], ['sgd', /\bsgd\b|\bs\$/i], ['brl', /\bbrl\b|\br\$|\breais\b/i], ['mxn', /\bmxn\b|mexican pesos?/i], ['cop', /\bcop\b|colombian pesos?/i], ['aed', /\baed\b|\bdirhams?\b/i],
+    ['krw', /\bkrw\b|\bwon\b/i], ['ils', /₪|\b(ils|nis)\b|shekels?/i], ['huf', /\bhuf\b|forints?/i], ['czk', /\bczk\b|koruna/i], ['ron', /\bron\b/i], ['try', /₺/], ['zar', /\bzar\b/i], ['nzd', /\bnzd\b/i], ['hkd', /\bhkd\b/i], ['twd', /\b(twd|ntd)\b/i], ['php', /₱|\bphp\b|philippine pesos?/i], ['idr', /\bidr\b/i], ['thb', /\bthb\b/i], ['vnd', /\bvnd\b/i], ['myr', /\bmyr\b/i], ['sar', /\bsar\b|\briyals?\b/i]];
+  const EVERY = [['hour', /\bhour|\/ ?hr?\b/i], ['day', /\bper day\b|\bdaily\b|\/ ?day\b/i], ['week', /\bweek/i], ['month', /\bmonth/i], ['year', /\byear|\bannual|\bp\.? ?a\b\.?|\blpa\b|\bper annum\b/i]];
+  function payFor(saved, label) {
+    const names = (list, t) => list.filter(([, re]) => re.test(t)).map(([k]) => k);
+    const asks = names(MONEY, label), has = names(MONEY, saved); if (asks.length && has.length && !has.some(x => asks.includes(x))) return '';
+    const per = names(EVERY, label), said = names(EVERY, saved); if (!per.length) return saved;
+    return said.length ? (said.some(x => per.includes(x)) ? saved : '') : per.includes('year') ? saved : ''; // no period saved: taken as a year's
+  }
+  // "City and state": all of what the box asks for. A whole address in one box is left to you.
+  function placeFor(s, f) {
+    const l = norm(f.raw || f.label);
+    if (/\b(street|zip|postal|postcode)\b/.test(l)) return '';
+    if (f.type === 'select' || f.type === 'combo') return s('city');
+    return [s('city'), /\b(state|province)\b/.test(l) && s('state'), /\bcountry\b/.test(l) && s('country')].filter(Boolean).join(', ');
+  }
+
+  // ------------------------------------------------------------------ work permission, for the country a question asks about
+  // My details holds two lists: the countries you may work in, and those where you need sponsorship. A question is
+  // answered for the country it names, for the one you live in when it asks about that, and otherwise for the job's own.
+  // A country on neither list, several that differ, or a place Lookout cannot tell is left to you, with the reason (f.say).
+  let here = null; // the question being answered: may you work there, do you need a sponsor there
+  // "Georgia" is a country and a state, "New England" is not England: these name nothing for certain
+  const NAMED = [...(V.countries || []).flatMap(([c, alts]) => [c, ...alts].map(w => [norm(w), c === 'Georgia' ? null : [c]])).filter(([w]) => w.length > 2),
+    ...Object.entries(V.regions || {}).map(([r, list]) => [norm(r), list]), ...['European Union', 'European Economic Area'].map(r => [norm(r), V.regions?.EU || null]), ['latin america', V.regions?.LATAM || null],
+    ...['south america', 'central america', 'new south wales', 'new england', 'new mexico', 'north korea'].map(w => [w, null])].filter(([w]) => w.length > 2).sort((a, b) => b[0].length - a[0].length);
+  const COUNTRY = new Map((V.countries || []).flatMap(([c, alts]) => [c, ...alts].map(w => [norm(w), c])));
+  const countryList = text => [...new Set(String(text ?? '').split(/[,;\n]/).map(x => COUNTRY.get(norm(x))).filter(Boolean))];
+  /** The countries named in a text: { list, unsure } (unsure: it names a place that could be more than one thing). */
+  function named(text) {
+    let t = ` ${norm(text)} `; const list = new Set(); let unsure = false;
+    for (const [w, cs] of NAMED) { if (!t.includes(` ${w} `)) continue; t = t.split(` ${w} `).join(' | '); if (cs) cs.forEach(c => list.add(c)); else unsure = true; }
+    return { list: [...list], unsure };
+  }
+  const PLACE = /\b(country|countries|location|region|state|province|city|place|territory|jurisdiction|here)\b/;
+  const LIVE = /\b(country|location|place|region)( \w+){0,3} you (\w+ )?(reside|live|are (\w+ )?(living|located|based|residing))\b|\bcountry of (your )?residence\b|\bwhere you (\w+ )?(reside|live|are (\w+ )?(living|located|based))\b|\byour (own |current |home )*(country|location)\b/;
+  // "US", "U.S." and "UK" only as written so: "tell us" names no country
+  const spelt = t => String(t ?? '').replace(/\bU\.\s?S\.?(\s?A\b\.?)?(?![A-Za-z])|\bUSA?\b/g, ' United States ').replace(/\bU\.\s?K\.?(?![A-Za-z])|\bUK\b/g, ' United Kingdom ').replace(/\b(EU|EEA)\b/g, ' European Union ');
+  /** Where a question about work permission is about: a list of countries, or null when it cannot be told. */
+  function askedWhere(f) {
+    const full = spelt(f.raw || f.label);
+    if (/\b(skip|except|excluding|outside|other than|unless)\b/i.test(full)) return null; // the country it names is the one it is not about
+    if (/\byou( have| ve)? (selected|select|chose|chosen|choose|indicated|listed|entered|mentioned)\b|\b(selected|chosen) (country|location)\b|\babove\b/.test(norm(full))) return null; // it hangs on another answer
+    // examples ("e.g. an H-1B visa", "for example, in the U.S. on an F-1") do not say where the job is
+    const cut = []; const drop = m => { cut.push(m); return ' '; };
+    const text = full.replace(/\([^()]*\b(?:for example|for instance|e\.?\s?g\b|i\.?\s?e\b|such as|ex:|incl)[^()]*\)/gi, drop).replace(/\b(?:for example|for instance|e\.\s?g\b|i\.\s?e\b|such as)[^?]*/gi, drop);
+    const role = countryList((arg.role?.countries || []).join(',')); const same = l => l.length === role.length && l.every(c => role.includes(c));
+    // the question itself first; what stands before or after it only when the question names no place of its own
+    const ask = text.split(/(?<=[.!?:])\s+/).filter(x => /\?\s*$/.test(x)).pop() || text; const n = norm(ask);
+    const q = named(ask); if (q.unsure) return null; if (q.list.length) return q.list;
+    if (LIVE.test(n)) { const c = countryList(arg.values?.country); return c.length ? c : null; }
+    // a place Lookout does not know ("in Texas", "in Dubai")
+    const odd = ask.match(/\b(?:in|within|inside|working from|work from|en|au|aux|im|em)\s+(?:the\s+|an?\s+|la\s+|l['’])?(\p{Lu}[\p{L}.-]*)/u);
+    if (odd && !/^(country|countries|job|location|region|role|position|posting|place|state|province|city|territory|company|area|future|order)/i.test(odd[1])) return null;
+    if (!PLACE.test(n)) {
+      const rest = named(text); if (rest.unsure) return null; if (rest.list.length) return !role.length || same(rest.list) ? rest.list : null;
+      if (cut.some(x => named(x).list.length)) return role.length && same(named(cut.join(' ')).list) ? role : null;
+    }
+    return role.length ? role : null;
+  }
+  function workFor(kind, f) {
+    const d = arg.values || {}; const may = countryList(d.workCountries), need = countryList(d.sponsorCountries), rest = /\b(every|all|any) other\b/i.test(d.sponsorCountries || '');
+    if (!may.length && !need.length && !rest) return ''; // nothing saved: "not in My details yet"
+    const where = askedWhere(f); if (!where) { f.say = 'answer this yourself: Lookout cannot tell which country it asks about'; return ''; }
+    const at = where.map(c => ({ c, may: may.includes(c), needs: need.includes(c) || (rest && !may.includes(c)) }));
+    const open = at.filter(x => !x.may && !x.needs); if (open.length) { f.say = `answer this yourself: ${open.length === 1 ? `${open[0].c} is` : 'one of its countries is'} on neither of your country lists`; return ''; }
+    const said = [...new Set(at.map(x => (kind === 'workAuth' ? x.may : kind === 'sponsorship' ? x.needs : x.may && !x.needs)))];
+    // "Do you require a visa?" is not about a sponsor: a permit you hold already is one too
+    const visa = kind === 'sponsorship' && !said[0] && !/spons|support|assist|parrain|patrocin/.test(norm(f.raw || f.label));
+    if (said.length > 1 || visa) { f.say = visa ? 'answer this yourself: it asks about a visa, not about sponsorship' : 'answer this yourself: it names countries with different answers'; return ''; }
+    here = { where, may: at.every(x => x.may), needs: at.some(x => x.needs) };
+    return said[0] ? 'Yes' : 'No';
+  }
+
   function valueFor(kind, f, fields) {
     const d = arg.values || {}; const s = k => String(d[k] ?? '').trim();
     switch (kind) {
+      case 'workAuth': case 'sponsorship': case 'workFree': return workFor(kind, f);
+      case 'city': return placeFor(s, f);
+      case 'state': return !/^(select|combo)$/.test(f.type) && s('state') && /\bcountry\b/.test(norm(f.raw || f.label)) ? [s('state'), s('country')].filter(Boolean).join(', ') : s('state');
+      case 'expectedSalary': case 'currentSalary': return payFor(s(kind), `${f.raw || ''} ${f.label}`);
+      // a grade out of 10 is not one "on a 4.0 scale"
+      case 'grade': { const m = String(f.raw || f.label).match(/(?:out of|scale of|\/)\s*(\d+)|\b(\d+)(?:\.0+)?[\s-]*(?:point )?scale/i); const top = m && (m[1] || m[2]); return top && !new RegExp(`(/|out of)\\s*${top}\\b`, 'i').test(s('grade')) ? '' : s('grade'); }
       case 'fullName': return s('fullName') || [s('firstName'), s('lastName')].filter(Boolean).join(' ');
       case 'location': return s('location') || [s('city'), s('country')].filter(Boolean).join(', ');
       case 'phone': { const cc = s('phoneCountryCode'); const n = s('phone'); if (!n) return ''; const split = fields.some(x => x.kind === 'phoneCountryCode'); if (split && cc && n.startsWith('+')) return n.replace(new RegExp(`^\\+${cc.replace(/\D/g, '')}[\\s-]*`), ''); /* the code has its own box here */ return split || !cc || n.startsWith('+') ? n : `${cc.startsWith('+') ? cc : '+' + cc} ${n}`; }
@@ -523,8 +641,9 @@ export async function formAgent(cmd, arg = {}) {
     const now = current(f);
     const ours = S.filled.has(f.el) && S.filled.get(f.el) === now;
     if (now && !ours) return 'yours'; // never overwrite what you typed or chose
+    here = null;
     const value = assigned !== null ? assigned : f.cls === 'fill' ? valueFor(f.kind, f, fields) : '';
-    if (!value) return f.cls !== 'fill' ? 'unknown' : String(arg.values?.[f.kind] ?? '').trim() ? 'needs' : 'missing'; // saved, but not in a form this control takes
+    if (!value) return f.cls !== 'fill' ? 'unknown' : f.say || (!KIND[f.kind]?.by && String(arg.values?.[f.kind] ?? '').trim()) ? 'needs' : 'missing'; // saved, but not in a form this control takes
     if (f.el.readOnly && (f.type !== 'combo')) return 'needs';
     if (value === now) { S.ever.add(f.el); return 'filled'; }
     let done = false; const el = f.el;
@@ -569,7 +688,7 @@ export async function formAgent(cmd, arg = {}) {
     // empty: whether anything is in the field, without its value (so a required question left open is seen, even one
     // whose value is never read out, such as a personal question)
     let empty = true; try { empty = !String(current(f) ?? '').trim(); } catch { }
-    return { key: f.key, sig: sig(f), label: f.label, kind: f.kind, cls: f.cls, how: f.how, score: f.score, type: f.type, required: !!f.required, status: status || '', empty,
+    return { key: f.key, sig: sig(f), label: f.label, kind: f.kind, cls: f.cls, how: f.how, score: f.score, type: f.type, required: !!f.required, status: status || '', empty, ...(f.say ? { say: f.say } : {}),
       value: v === null ? null : String(v).slice(0, 4000), recorded: !unrecorded, filledByLookout: S.ever.has(f.el), changedByYou: S.ever.has(f.el) && !(S.filled.has(f.el) && S.filled.get(f.el) === current(f)),
       options: f.type === 'select' || f.type === 'radio' || f.type === 'buttons' || f.type === 'checkbox' ? f.options.filter(o => !isPlaceholder(o.text)).slice(0, 60).map(o => o.text.slice(0, 120)) : [] };
   };
