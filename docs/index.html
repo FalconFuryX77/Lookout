@@ -128,6 +128,10 @@ summary::after{content:"+";color:var(--text3);font-weight:400}
 details[open] summary::after{content:"–"}
 details p{color:var(--text2);margin:10px 0 0;max-width:70ch}
 .faq{max-width:780px;margin-top:30px}
+.faq details p+p{margin-top:8px}
+#faq .lede a{color:var(--live)}
+.odd{margin-top:64px;scroll-margin-top:90px}.odd h3{margin:0;font-size:1.45em;letter-spacing:-.01em}.odd .muted{color:var(--text2);margin:10px 0 0}
+.odd h4{margin:34px 0 0;color:var(--text2);font-size:.86em;font-weight:600}.odd .more{margin-top:26px}
 .end{margin:110px 0 0;padding:72px 24px;text-align:center;border-radius:24px;background:radial-gradient(520px 240px at 50% 0,var(--live-dim),transparent 70%),var(--panel);border:1px solid var(--line)}
 .end h2{margin:0 auto;max-width:18ch}
 footer{padding:44px 0 56px;color:var(--text3);font-size:.9em}
@@ -562,6 +566,7 @@ npm start</pre>
 <section id="faq"><div class="wrap">
   <span class="eyebrow" data-rv>Questions</span>
   <h2 data-rv>Good to know before you download.</h2>
+  <p class="lede" data-rv>Already using Lookout and something looks odd? <a href="#normal">It may be meant to work that way</a>.</p>
   <div class="faq">
     <details><summary>Does my computer have to stay on?</summary><p>Yes. Lookout scans only while it is running, so roles posted while your computer is asleep are found when it wakes up. A slower sweep of the last day catches those, but the alert will be later.</p></details>
     <details><summary>What do I need installed?</summary><p>On Windows 10 or 11, nothing else: Lookout brings its own copy of Node.js, and the Edge WebView2 runtime it uses is already on Windows 11. On a Mac or Linux you need Node.js 22.13 or newer.</p></details>
@@ -575,6 +580,30 @@ npm start</pre>
     <details><summary>Can I use it on my phone?</summary><p>Alerts come to your phone through the free ntfy app. To browse Lookout itself on your phone, switch on Settings → Other devices and open its link while on the same Wi-Fi; the link carries a key, so share it like a password.</p></details>
     <details><summary>Does it apply for me?</summary><p>Lookout itself does not. It finds roles, tells you fast, opens the right link and drafts an outreach note. If you connect your own AI agent, it can prepare an application for you to approve (Ask me first, the default), or fill and send forms in your name within your limits if you choose Apply for me. It always stops at a sign-in or a bot check.</p></details>
     <details><summary>Does it work on a Mac or Linux?</summary><p>Yes, in your browser: the scanner, the screens, phone alerts and the browser extension are the same. The packaged app, with its own window and tray icon, is Windows only for now. <a href="#mac-linux">Three lines start it</a>.</p></details>
+  </div>
+  <div class="faq odd" id="normal">
+    <h3>It looks like a bug, but it isn't</h3>
+    <p class="muted">Things that can look broken or worrying the first time, and what is really going on.</p>
+    <h4>Starting and closing</h4>
+    <details><summary>Windows says it “protected your PC”</summary><p>Lookout.exe is not code-signed, so Windows does not know who made it and warns you the first time. Choose <b>More info</b>, then <b>Run anyway</b>. Each release comes with <code>SHA256SUMS.txt</code>, so you can check that your download is exactly the file that was published.</p></details>
+    <details><summary>The first start after an update takes long</summary><p>A new version reads every stored role again with its newer rules. With tens of thousands of roles that can take a minute or more, and the window says “Starting Lookout…” until it is done. Let it finish. The starts after that are much quicker: 10 to 12 seconds with 34,000 roles on the computer it was measured on.</p></details>
+    <details><summary>I closed the window, but Lookout is still running</summary><p>That is on purpose: closing the window leaves it scanning in the background. Its icon sits near the clock in the taskbar, sometimes behind the small arrow. Double-click it to open Lookout again, or right-click it and choose <b>Exit Lookout</b> to stop it.</p></details>
+    <details><summary>It uses a lot of memory and disk space</summary><p>Lookout keeps the roles and their full postings on your computer, which is why searching and filtering feel instant. With 40,000 roles, expect roughly half a gigabyte of memory and about as much on disk. It does not grow forever: most roles leave 60 days after they were posted.</p></details>
+    <details><summary>Windows asks whether Lookout may use my network</summary><p>You may see this after switching on <b>Other devices</b>, which lets your phone open Lookout over your Wi-Fi. Allow private networks if you want that. Unless you set this up yourself, only your own computer can reach Lookout.</p></details>
+    <h4>The list of roles</h4>
+    <details><summary>There is not much in it at first</summary><p>A new copy knows about 7,000 company job boards, and it reads them a few at a time so your computer stays usable. The first roles show within a minute, and the number keeps climbing for an hour or two.</p></details>
+    <details><summary>The number of roles went down</summary><p>Roles leave when the employer takes them down, when two copies turn out to be the same job, when they are 60 days old, or when the full posting shows it is not computing work. Internships may stay longer, for as long as the employer still lists them. Roles you saved or applied to stay in your Pipeline, marked Closed if the employer took them down.</p></details>
+    <details><summary>For you shows far fewer roles than Jobs</summary><p>Jobs holds everything Lookout found. For you holds the roles that fit your profile, plus recent close calls. <b>Why roles were left out</b>, at the top of For you, gives the reasons. If too much is missing, check that your country, degree and experience are filled in under Settings → You.</p></details>
+    <details><summary>Sources says a site asked Lookout to slow down</summary><p>Nothing is broken. Careers platforms limit how often anyone may ask, so Lookout rests the whole platform, usually for between two minutes and an hour, and then asks more slowly. No board loses its place, and Sources says when they are read again.</p></details>
+    <details><summary>Only some of Google’s or Microsoft’s jobs show</summary><p>Lookout reads their careers sites only as far as each site allows, for the countries in your profile plus remote roles. Sources says how much of each was read. Amazon and Apple are off until you switch them on, because their terms forbid automated reading.</p></details>
+    <h4>Alerts</h4>
+    <details><summary>My phone only makes a sound a few times a day</summary><p>That is the starting setting: at most one alert with sound an hour and three a day. Nothing is dropped, and the rest comes in one roundup at 7 pm. Change the number in Settings → Alerts → When to alert, where 0 means no limit.</p></details>
+    <details><summary>A role is in the list, but I got no alert</summary><p>Alerts are for news. When Lookout reads a company’s board for the first time, the roles already on it join the list quietly, and so do roles posted some time ago. Close calls do not alert either. If you never get alerts for roles that fit, check that Settings → You has the country you live in: without it, Lookout cannot tell where you may work.</p></details>
+    <h4>Forms and the extension</h4>
+    <details><summary>It left some questions on a form empty</summary><p>On purpose: a wrong answer in your name is worse than an empty box. Lookout leaves you the agreements to tick, questions that ask two things at once, and anything your profile does not settle.</p><p>For work permission and visa sponsorship it goes by country. List the countries you may work in, and those where you need sponsorship, in Settings → You. If you come from 3.0.2, do this once: the Yes and No you saved in the extension before are no longer used.</p></details>
+    <details><summary>My agent filled in the form but did not send it</summary><p>With <b>Ask me first</b>, the setting Lookout starts with, you check the form and press Submit yourself. In both modes it also stops at a sign-in, an emailed code, a bot check or a question only you can answer. If phone alerts are set up, your phone tells you it is waiting.</p></details>
+    <details><summary>I updated Lookout, but the extension is still the old one</summary><p>Browsers do not update an extension you loaded from a folder. Replace that folder with the <code>extension</code> folder from the new download, then press reload on your browser’s Extensions page. The release notes say which version it should show.</p></details>
+    <p class="muted more">Does something else look wrong? <a href="https://github.com/FalconFuryX77/Lookout/issues">Tell us on GitHub</a>.</p>
   </div>
 </div></section>
 
