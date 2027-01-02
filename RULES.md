@@ -1138,6 +1138,7 @@ Settled by rulings C, D and H. These rules compare stated posting facts with sta
 - **Decides:** set aside when the title or a requirement names a human language as needed ("{L} speaking", "Native {L}", "Bilingual ({L}/English)", "fluent {L} required", "{L} (C1/C2)", "business-level {L}") and the person does not list it. Close call: "{L} is a plus / preferred"; a posting written in another language. Never fires on programming or product names (Java, Go, Rust, Swift, "Fluent OMS"), on English for an English speaker, or on a market name with no requirement word ("for the DACH market").
 - **Missing:** no languages on the profile: English assumed, and the words say "assumed English".
 - **Sees:** "Asks for Dutch speakers; your profile lists English, Hindi." / "The posting is written in German."
+- **Writing:** a cover letter and free answers are written in the posting's language only when the person lists it (or their own profile is written in it); otherwise in English, or in their first language when they do not list English. A letter, an answer or a form field the agent writes in another language is refused (`src/writein.mjs`, 2027-01-02). The CV keeps the language of the profile's entries, since each line is checked against them.
 - **Used in:** For you, alerts.
 - **Code today:** none.
 - **Status:** **In the app** (2026-12-11, D15: `languagesOf`, `postingLanguage`; 2026-12-27: read in 11 languages, R-4.1-25; Czech, Slovak, Hungarian, Romanian, Lithuanian, Latvian and Turkish postings are recognised as written in them).

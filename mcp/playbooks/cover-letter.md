@@ -13,7 +13,7 @@ Write a short cover letter for one role from the person's profile and the postin
 ## Steps
 
 1. Call `get_role` and `get_profile`.
-2. Write 150 to 250 words, plain and specific:
+2. Write 150 to 250 words, plain and specific, in the language `writeIn` in `get_role` names (the posting's own when the person knows it, otherwise one they do know):
    - which role, in one sentence;
    - two or three things the posting asks for, each matched to something the profile shows (name the project, the employer or the course);
    - one sentence about the company, only if it comes from a page you can name (the posting, the company's site, a funding article Lookout gave);

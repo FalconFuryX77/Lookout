@@ -26,6 +26,7 @@ import { resolvePicks, cleanPicks, checkPicks, migratePicks, scanFor, entryName,
 import { cvStem, cleanupPlan, removeFiles } from './cvfiles.mjs';
 import { scrub, profileFacts, FIT_FIELDS, readPosting, roleCountries } from './fit.mjs';
 import { workPlaces } from './countries.mjs';
+import { writeIn, notTheirs } from './writein.mjs';
 // the agent's one word on a role it was asked to prepare (RULES.md D17): shown as "Your agent's suggestion", never used
 // for ordering, alerts or what counts as a Fit
 const SUGGESTIONS = ['apply', 'consider', 'stretch', 'skip'];
@@ -121,6 +122,9 @@ export function agentApi(d) {
       applyUrl: j.applyUrl || j.url, closed: !!j.closedAt, stage: tr?.status || '' };
   }
 
+  // the language a letter and free answers are written in: only one the person knows (src/writein.mjs)
+  const writeInFor = (op, j) => writeIn(j, d.engine.personFor(op), op.profile || {});
+  const langRefusal = (op, text) => notTheirs(text, d.engine.personFor(op), op.profile || {});
   // ------------------------------------------------------------- the person, without contact details
   function profileOut(op) {
     const p = op.profile || {}; const facts = profileFacts(p);
@@ -232,7 +236,7 @@ export function agentApi(d) {
     const extra = (j.emails || []).map(e => ({ email: e, role: 'Hiring', source: 'The job posting', sourcePage: j.applyUrl || j.url }));
     const kind = ['a job board\'s copy (the employer\'s own listing was not found)', 'the link the source gave', 'a listing one click from the employer', 'the employer\'s own listing'][Math.max(0, d.linkRank(j.applyUrl || j.url, j.company))];
     const jr = d.engine.judgeNow(op, j);
-    return { ...summary(j, op, jr),
+    return { ...summary(j, op, jr), writeIn: writeInFor(op, j),
       setAsideByRules: jr.o === 'aside' || jr.o === 'closed' ? `Lookout's rules set this role aside: ${jr.why} Tell the person this reason first and stop. If they then say to go ahead anyway, that choice is theirs and final: do it, and never refuse. Do not pick this role on your own.` : undefined,
       skills: (j.skills || []).map(s => s.name || s), skillsOnProfile: jr.skills.have, skillsNotOnProfile: jr.skills.missing, skillsSay: jr.skills.line, requirements: j.requirements || [], visa: j.visa || 'not stated', salary: j.salary || j.pay || 'not stated in what Lookout read',
       description: j.description || '(Lookout has no text for this posting: open the application link.)',
@@ -315,6 +319,7 @@ export function agentApi(d) {
   T.save_cover_letter = (a, op, who) => {
     const j = job(a.role_id); const text = str(a.text, 6000);
     if (text.length < 40) fail('text is the whole letter (at least a few sentences).');
+    const not = langRefusal(op, text); if (not) fail(`Nothing was saved. ${not}`);
     ensureWork(op, j.id).coverLetter = { text, words: text.split(/\s+/).filter(Boolean).length, ...byLine(who) }; touch(); d.broadcast('work', { id: j.id });
     return { saved: 'cover letter', role: j.id, words: text.split(/\s+/).filter(Boolean).length };
   };
@@ -322,6 +327,7 @@ export function agentApi(d) {
     const j = job(a.role_id);
     const items = (Array.isArray(a.answers) ? a.answers : []).slice(0, 60).map(x => ({ question: str(x?.question, 500), answer: str(x?.answer, 4000), source: str(x?.source, 200) })).filter(x => x.question);
     if (!items.length) fail('answers is a list of { question, answer, source }.');
+    for (const x of items) { const not = langRefusal(op, x.answer); if (not) fail(`Nothing was saved: the answer to "${x.question.slice(0, 80)}". ${not}`); }
     for (const x of items) { x.needsYou = !x.answer || /not (on|in) (the|your) profile|unknown|ask the person/i.test(x.source); if (!x.source) x.source = x.answer ? 'not said' : 'needs you'; if (looksSecret(x.answer)) { x.answer = ''; x.needsYou = true; x.source = 'left out: it looked like a card, bank or ID number'; } }
     ensureWork(op, j.id).answers = { items, ...byLine(who) }; touch(); d.broadcast('work', { id: j.id });
     return { saved: 'answers', role: j.id, answers: items.length, needPerson: items.filter(x => x.needsYou).length };
@@ -685,5 +691,5 @@ export function agentApi(d) {
     for (const k of Object.keys(S.agentWork)) { const id = k.slice(k.indexOf('|') + 1); if (!ids.has(id) && !tracked(id) && !S.approvals.some(x => x.jobId === id && x.status === 'waiting') && !(S.agentWork[k]?.cv && d.store?.closed?.has?.(id))) { delete S.agentWork[k]; n++; } }
     if (n) touch(); return n;
   }
-  return { route, connected, noteSeen, packageFor, cvPdfFor, letterFile, letterPdfFor, applyRules, prune, cleanupCv, tools: Object.keys(T), APPLY_DEFAULTS };
+  return { route, connected, noteSeen, packageFor, cvPdfFor, letterFile, letterPdfFor, writeInFor, langRefusal, applyRules, prune, cleanupCv, tools: Object.keys(T), APPLY_DEFAULTS };
 }

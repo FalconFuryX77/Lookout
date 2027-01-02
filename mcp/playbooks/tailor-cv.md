@@ -28,6 +28,7 @@ When the person presses **Make my CV for this role**, Lookout starts their agent
    - Projects: keep the two to four most relevant to the role. Each gets its name, its stack, and one to three lines on what it does and what came of it.
    - Experience: newest first. One to four lines a job, the ones that matter most to this role first.
    - Education: the degree, the school, the dates; a grade or coursework only if the profile has it and it helps.
+   - Keep the language of the profile's own entries, also for a posting in another language: Lookout checks each line against them, and leaves a translated one out.
    - Skills: grouped on a few lines ("Languages: ...", "Frameworks: ...", "Data: ...", "Tools: ..."), the skills the posting names first. Only skills on the profile.
    - You may shorten, reorder and reword. Every fact in a line (what was built, with what, for whom, numbers, dates, titles) must be in the entry it comes from or in that entry's `inResume`; one project's facts never go under another.
    - Never write a line that only repeats its entry's title, employer, stack or dates: those are printed as the entry's heading. `save_cv` leaves such a line out.

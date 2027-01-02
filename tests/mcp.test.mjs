@@ -198,6 +198,9 @@ try {
   const cl = await A.call('save_cover_letter', { role_id: ids.rich, text: 'Dear Quillfeather Labs team, I would like to apply for the Software Engineering Intern role. Your posting asks for Python and SQL, which I used at Quillfeather Labs.' });
   const ans = await A.call('save_answers', { role_id: ids.rich, answers: [{ question: 'Why do you want to work here?', answer: 'Your team builds the tools I used in my internship.', source: 'experience:0' }, { question: 'What is your notice period?', answer: '', source: 'needs you' }] });
   check('save_cover_letter and save_answers are kept for the role; an answer the profile cannot give is marked as needing the person', !cl.err && cl.data.words > 20 && !ans.err && ans.data.answers === 2 && ans.data.needPerson === 1);
+  { const de = 'Sehr geehrte Damen und Herren, ich bewerbe mich auf die Stelle in Ihrem Team. Ich habe mit Python und SQL gearbeitet und freue mich auf ein Gespräch mit Ihnen über die Aufgaben und das Team.';
+    const no = await A.call('save_cover_letter', { role_id: ids.rich, text: de }); const noA = await A.call('save_answers', { role_id: ids.rich, answers: [{ question: 'Warum wir?', answer: de, source: 'experience:0' }] }); const gr = await A.call('get_role', { role_id: ids.rich });
+    check('a letter or an answer in a language the person does not list is refused, and get_role names the language to write in', no.err && /written in German/.test(no.text) && noA.err && /written in German/.test(noA.text) && gr.data.writeIn?.language === 'English', `${no.text.slice(0, 200)} | ${noA.text.slice(0, 200)} | ${JSON.stringify(gr.data.writeIn)}`); }
   // form_seen: this agent read the form in its own browser (Approve is offered only for a form that was read, 2026-12-13)
   const prep = await A.call('prepare_application', { role_id: ids.rich, reason: 'Ask me first is on.', form_seen: true });
   const appr = (await api(B, '/api/approvals')).data;

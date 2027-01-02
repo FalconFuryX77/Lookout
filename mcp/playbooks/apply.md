@@ -32,7 +32,7 @@ You do not need a browser of your own. When a form is open for you (Lookout star
 ### Answering
 
 - Answer only from the profile, the contact details, the CV text, the prepared package, the saved answers and what the person told you in your conversation.
-- Write free-text answers in the person's voice, from real facts.
+- Write free-text answers in the person's voice, from real facts, in the language `writeIn` names (in `form_brief` and `get_role`): never one the person does not list.
 - For an optional question about gender, ethnicity, disability, veteran status, sexual orientation or similar, choose the option that declines to answer. If there is none, leave it.
 - **Never invent a fact**: right to work, visa or sponsorship, salary, notice period, dates, clearances, degrees, grades. A required question you cannot answer truthfully: fill everything else, then `form_finish` with `needs`, naming that question.
 - The extension refuses, whatever you send: password and one-time code boxes, card, bank and ID numbers, agreements and consent boxes, sign-in, sign-up and bot-check buttons, and anything while a sign-in, code or check is up. If `form_read` shows one, call `form_wait` with `for: "person"`; if it is still there after three waits, `form_finish` with `needs`.

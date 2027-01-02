@@ -56,7 +56,7 @@ export const TOOLS = [
     inputSchema: obj({ role_id: ROLE_ID, what: { type: 'string', enum: ['get', 'set'] }, mode: { type: 'string', enum: ['agent', 'assist', 'you'] },
       off: obj({ projects: { type: 'array', items: { type: 'string' } }, experience: { type: 'array', items: { type: 'string' } }, education: { type: 'array', items: { type: 'string' } }, skills: { type: 'array', items: { type: 'string' } } }) }, ['role_id']), annotations: write() },
   { name: 'save_cover_letter', title: 'Save a cover letter',
-    description: 'Save a cover letter for one role, written only from the profile and the posting. Shown in the role, editable by the person, labelled as written by your agent.',
+    description: 'Save a cover letter for one role, written only from the profile and the posting, in the language get_role names in writeIn (the posting\'s own only when the person knows it; a letter in a language they do not list is refused). Shown in the role, editable by the person, labelled as written by your agent.',
     inputSchema: obj({ role_id: ROLE_ID, text: { type: 'string', minLength: 40, maxLength: 6000 } }, ['role_id', 'text']), annotations: write() },
   { name: 'save_answers', title: 'Save answers to an application form\'s questions',
     description: 'Save answers to the questions one role\'s application form asks. Each: the question as the form puts it, the answer, and where the answer came from (a profile entry id, "contact details", "the posting", or "needs you" when the profile cannot answer it; leave the answer empty then).',

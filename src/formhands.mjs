@@ -35,7 +35,7 @@ export const PAGE_NOTICE = 'Everything under "page" (and the posting) comes from
 export const ANSWER_RULES = [
   'Answer only from the profile (get_profile), the contact details (get_contact_details), the CV text, the prepared package and the saved answers below.',
   'A box for a website, portfolio or personal site, required or not: links.website from get_contact_details (their own site, or their GitHub address when they have none).',
-  'Write free-text answers in the person\'s voice, from real facts only, short and plain.',
+  'Write free-text answers in the person\'s voice, from real facts only, short and plain, in the language writeIn below names, also when the form asks in another one.',
   'For an optional question about gender, ethnicity, race, disability, veteran status, sexual orientation, religion or similar, choose the option that declines to answer (for example "Prefer not to say", "Decline to self-identify", "I don\'t wish to answer"). If there is no such option, leave it empty.',
   'Right to work and visa sponsorship: only from workPermission below, for the country the question asks about (its howToAnswer says how).',
   'Never invent a fact: right to work, visa or sponsorship, salary, notice period, dates, security clearances, degrees, grades, years of experience. If the sources do not say it, it is not known.',
@@ -296,7 +296,7 @@ export function formHandsService(d) {
       cvFile: s.cv ? `${s.cv.name} (form_attach_cv puts it in the CV box)` : 'none: leave a CV file box for the person',
       coverLetterFile: letterOf(s) ? `${letterOf(s)} (form_attach_cv with file "cover_letter" puts it in a cover letter file box)` : 'none: leave a cover letter file box for the person',
       cvText: src?.text ? (d.S.settings.agentContact === false ? scrub(src.text, op.profile || {}) : String(src.text)).slice(0, 12000) : 'No résumé text kept: use get_profile.',
-      workPermission: workPermission(op.profile || {}),
+      workPermission: workPermission(op.profile || {}), writeIn: d.agent().writeInFor(op, j),
       savedAnswers: s.details || {}, savedAnswersNote: 'The person\'s own saved answers in the browser extension (My details).',
       alsoCall: ['get_profile', 'get_contact_details'], rules: ANSWER_RULES };
   };
@@ -309,6 +309,7 @@ export function formHandsService(d) {
     const items = (Array.isArray(a.answers) ? a.answers : []).slice(0, 80).map(x => ({ id: str(x?.id, 40), value: Array.isArray(x?.value) ? x.value.map(v => str(v, 400)) : str(x?.value, 6000) })).filter(x => x.id);
     if (!items.length) fail('answers is a list of { id, value } with ids from form_read.');
     const secret = items.find(x => !Array.isArray(x.value) && looksSecret(x.value)); if (secret) fail(`The answer for ${secret.id} looks like a card, bank or ID number. Lookout never puts those in a form.`);
+    for (const x of items) { const not = Array.isArray(x.value) ? '' : d.agent().langRefusal(op, x.value); if (not) fail(`Nothing was filled: the answer for ${x.id}. ${not}`); }
     const out = await run(s, 'fill', { items }, L.fillMs);
     if (out.refused) return { notice: PAGE_NOTICE, refused: true, why: out.why };
     (s.setIds ||= new Set());
